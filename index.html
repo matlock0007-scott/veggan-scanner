@@ -288,9 +288,22 @@ function vvVeganPhrase(type){return 'vegan '+vvAltNormalized(type);}
 function vvGeneralQueries(term,info,tags=[]){const words=vvAltWords(term).filter(w=>!['organic','natural','premium','delicious','fresh','family','pack','flavor','flavour','original','classic','new','free','gluten'].includes(w));const tail=words.length>2?words.slice(-2).join(' '):'';const preferred=info.rule?info.rule[2]:vvAltSearchTerms(term);const categoryNames=tags.map(t=>t.replace(/^en:/,'').replace(/-/g,' '));const type=vvPrimaryType(term,info,tags);const list=[vvVeganPhrase(type),type,...preferred,term,...categoryNames,(!info.known&&!info.rule?tail:'')];return [...new Set(list.map(q=>clean(q)).filter(Boolean))].slice(0,8);}
 function vvGeneralMatch(a,term,info,tags){const n=vvAltNormalized(a.name);if(info.rule){return info.rule[3].test(n)&&!(/\b(?:body lotion|shampoo|cleaner|soap|dog food|cat food)\b/.test(n))&&!(info.rule[1]==='pasta'&&/\b(?:sauce|seasoning|soup|salad|meal|dinner|kit|mix)\b/.test(n))&&!(info.rule[1].includes('sauce')&&/\b(?:chips?|crisps|popcorn|crackers?|nuts?|jerky|seasoning mix|flavou?red|recipe kit)\b/.test(n));}if(info.known||info.meal)return vvAltRelevant(a,term)&&(info.meal?vvAltCloseDish(a.name,term):vvAltSemanticMatch(a,term));if(vvAltMatches(a.name,term))return true;const tail=vvAltWords(term).filter(w=>!['organic','natural','premium','delicious','fresh','family','pack','flavor','flavour','original','classic','new','free','gluten'].includes(w)).slice(-2);if(tail.length===2&&tail.every(w=>w.length>2)&&vvAltMatches(a.name,tail.join(' '))&&!vvAltIsRecipeComponent(a.name))return true;const shared=tags.filter(t=>a.categories?.includes(t));return shared.some(t=>vvTagWords(t).length>0)&&!vvAltIsRecipeComponent(a.name);}
 const vvGeneralInFlight=new Map(),vvGeneralRecent=new Map();
-let vvSearchStarts=[],vvSearchBlockedUntil=0;
+// Do not impose a global per-minute cutoff on searches: a few category and
+// text lookups can otherwise disable every subsequent alternatives request.
+// Honor only a real upstream Retry-After, with a short bounded fallback.
+let vvSearchBlockedUntil=0;
 function vvSearchLimitError(){const e=Error('Search provider temporarily rate limited');e.status=429;return e;}
-async function vvSearchFetch(url,options){const now=Date.now();vvSearchStarts=vvSearchStarts.filter(t=>now-t<60000);if(now<vvSearchBlockedUntil||vvSearchStarts.length>=10)throw vvSearchLimitError();vvSearchStarts.push(now);const r=await fetch(url,options);if(r.status===429||r.status===503){const retry=r.headers?.get('Retry-After'),seconds=retry&&/^\d+$/.test(retry)?Number(retry)*1000:retry?Date.parse(retry)-Date.now():0;vvSearchBlockedUntil=Math.max(vvSearchBlockedUntil,Date.now()+Math.max(60000,Number.isFinite(seconds)?seconds:0));}return r;}
+async function vvSearchFetch(url,options){
+ if(Date.now()<vvSearchBlockedUntil)throw vvSearchLimitError();
+ const r=await fetch(url,options);
+ if(r.status===429||r.status===503){
+  const retry=r.headers?.get('Retry-After');
+  const ms=retry&&/^\d+$/.test(retry)?Number(retry)*1000:retry?Date.parse(retry)-Date.now():0;
+  const wait=Number.isFinite(ms)&&ms>0?Math.min(ms,60000):10000;
+  vvSearchBlockedUntil=Math.max(vvSearchBlockedUntil,Date.now()+wait);
+ }
+ return r;
+}
 
 const vvInternationalMarkets=['en:united-kingdom','en:canada','en:australia','en:france','en:germany','en:india','en:japan','en:brazil','en:south-africa'];
 function vvInternational(a){return (a.countries||[]).some(t=>/^en:[a-z][a-z-]+$/.test(t)&&!['en:united-states','en:world','en:unknown','en:international','en:other','en:unspecified'].includes(t));}
@@ -509,7 +522,7 @@ async function vvFindAlternatives(mode="scanned"){
      const focus=info.legacy==='egg'?'egg replacer':info.legacy==='milk'?'plant milk':queries[0];
      const primary=[run('text',focus),run('cloud',queries[1]),run('cloud',focus)];
      if(dynamicTags[0])primary.push(run('category',dynamicTags[0],1,region==='us'?'united-states':''));else primary.push(run('text',queries[1]));
-     const categoryTask=(async()=>{if(!isOther&&(!info.rule||!dynamicTags.length)){const initialType=vvPrimaryType(term,info,dynamicTags);const tags=await vvDiscoverCategory(barcode,$('productName').value,$('brand').value);if(!active())return;if(!info.rule&&!info.known&&!info.meal){for(const t of vvTypeTags(tags,term)){const label=t.replace(/^en:/,'').replace(/-/g,' ').replace(/\bsauces\b/g,'sauce').replace(/\bdressings\b/g,'dressing');const inferred=vvTypeInfo(label);if(inferred.rule){Object.assign(info,inferred);break;}}}dynamicTags=vvGeneralTags(info,[...dynamicTags,...tags],term);render(false);if(dynamicTags[0]){const inferredType=vvPrimaryType(term,info,dynamicTags);if(inferredType!==initialType)await Promise.all([run('text',vvVeganPhrase(inferredType)),run('text',inferredType),run('category',dynamicTags[0])]);else await run('category',dynamicTags[0]);}}})();
+     const categoryTask=(async()=>{if(!isOther&&(!info.rule||!dynamicTags.length)){const initialType=vvPrimaryType(term,info,dynamicTags);const tags=await vvDiscoverCategory(barcode,$('productName').value,$('brand').value).catch(()=>[]);if(!active())return;if(!info.rule&&!info.known&&!info.meal){for(const t of vvTypeTags(tags,term)){const label=t.replace(/^en:/,'').replace(/-/g,' ').replace(/\bsauces\b/g,'sauce').replace(/\bdressings\b/g,'dressing');const inferred=vvTypeInfo(label);if(inferred.rule){Object.assign(info,inferred);break;}}}dynamicTags=vvGeneralTags(info,[...dynamicTags,...tags],term);render(false);if(dynamicTags[0]){const inferredType=vvPrimaryType(term,info,dynamicTags);if(inferredType!==initialType)await Promise.all([run('text',vvVeganPhrase(inferredType)),run('text',inferredType),run('category',dynamicTags[0])]);else await run('category',dynamicTags[0]);}}})();
      await Promise.all([...primary,categoryTask]);if(!active())return;
      // A distinct follow-up avoids repeating the same high-ranking products and respects the shared provider budget.
      const expanded=vvGeneralQueries(term,info,dynamicTags);
