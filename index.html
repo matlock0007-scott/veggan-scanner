@@ -478,14 +478,14 @@ async function vvFindAlternatives(mode="scanned"){
  const cachePrefix=waterSearch?'vv-alt-water-label-v3:':pastaShapeSearch?'vv-alt-angel-hair-label-v3:':'vv-alt-general-label-v3:';const cacheKey=cachePrefix+region+':'+term;
  let cached=[];
  try{const saved=JSON.parse(localStorage.getItem(cacheKey)||'null');if(general&&saved&&Date.now()-saved.time<86400000)dynamicTags=vvSpecificTags(saved.tags);if(saved&&Array.isArray(saved.rows)&&Date.now()-saved.time<86400000)cached=saved.rows.filter(vvAltEligible);}catch{}
- {try{const other=JSON.parse(localStorage.getItem(cachePrefix+(region==='world'?'us:':'world:')+term)||'null');if(other&&Array.isArray(other.rows)&&Date.now()-other.time<86400000){const known=new Map(cached.map(a=>[vvCanonical(a.code),a]));for(const a of other.rows){if(vvAltEligible(a)&&!known.has(vvCanonical(a.code)))known.set(vvCanonical(a.code),a);}cached=[...known.values()];if(general)dynamicTags=vvSpecificTags([...dynamicTags,...(Array.isArray(other.tags)?other.tags:[])]);}}catch{}}
+ // Region-specific caches must not be merged: US-only listings must not leak into Rest of World.
  if(cached.length){rows=cached.slice();note.textContent='Showing saved matches while checking for more…';}
 
  let currentPage=0,lastRendered="",cardMemo=new Map(),renderPending=false;
  function scheduleRender(){if(renderPending)return;renderPending=true;requestAnimationFrame(()=>{if(!renderPending)return;renderPending=false;if(serial===(isOther?vvOtherSerial:vvAlternativeSerial))render(false);});}
  function render(final){
  if(final)renderPending=false;
- const region=regionEl.value,filtered=rows.filter(a=>vvMarketMatch(a,region));
+ const region=regionEl.value,filtered=rows.filter(a=>vvMarketMatch(a,region)&& (isOther || !(vvAltNormalized(a.brand)===vvAltNormalized($('brand').value)&&vvAltNormalized(a.name).replace(/\b(?:organic|raw|unfiltered)\b/g,'').trim()===vvAltNormalized($('productName').value).replace(/\b(?:organic|raw|unfiltered)\b/g,'').trim())));
  const eligible=filtered.filter(vvAltEligible);
  const type=vvPrimaryType(term,info||vvTypeInfo(term),dynamicTags);const exactType=a=>vvAltMatches(a.name,type)||(type==='eggs'&&/\begg\b/.test(vvAltNormalized(a.name)));const groups=general&&!meal?(()=>{const exact=vvAltRank(eligible,a=>vvGeneralMatch(a,term,info,dynamicTags)&&exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(eligible,a=>!seen.has(vvCanonical(a.code))&&vvGeneralMatch(a,term,info,dynamicTags),type),other:[],fallback:[]};})():vvAltGroups(eligible,term);
  const {exact,related,other,fallback}=groups,all=[];
@@ -554,6 +554,8 @@ async function vvFindAlternatives(mode="scanned"){
    const fresh=batches.flatMap(b=>b.rows);
    // Retain known verified matches when an upstream source is incomplete.
    const byCode=new Map();for(const a of [...cached,...fresh]){const key=vvCanonical(a.code);if(!key)continue;const prior=byCode.get(key);if(!prior||(!prior.image&&a.image)||(!prior.countries?.length&&a.countries?.length))byCode.set(key,a);}
+   // Keep verified matches from earlier successful searches instead of shrinking on partial provider responses.
+   for(const a of rows){const k=vvCanonical(a.code);if(k&&!byCode.has(k)&&vvAltEligible(a))byCode.set(k,a);}
    rows=[...byCode.values()];
    try{if(rows.length&&batches.some(b=>b.rows.length))localStorage.setItem(cacheKey,JSON.stringify({time:Date.now(),rows}));}catch{}
    render(true);
