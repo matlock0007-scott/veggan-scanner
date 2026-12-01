@@ -462,6 +462,33 @@ function vvAltSemanticMatch(a,term){
 }
 function vvAltGroups(rows,term){const meal=vvAlternativeCategory(term)!=='angel hair pasta'&&vvAltMeal(term),ingredient=vvAltIngredient(term),category=vvAlternativeCategory(term);const exact=vvAltRank(rows,a=>vvAltRelevant(a,term)&&vvAltSemanticMatch(a,term)&&vvAltMatches(a.name,term)&&(!meal||vvAltCloseDish(a.name,term)),term);const seen=new Set(exact.map(a=>vvCanonical(a.code)));const fresh=a=>!seen.has(vvCanonical(a.code));const take=(predicate)=>{const items=vvAltRank(rows,a=>fresh(a)&&predicate(a),term);items.forEach(a=>seen.add(vvCanonical(a.code)));return items;};const related=take(a=>vvAltRelevant(a,term)&&(meal?vvAltCloseDish(a.name,term):vvAltSemanticMatch(a,term)));const other=meal?take(a=>vvAltPrepared(a.name)&&(/\b(?:bowls?|dinners?|entrees?|ready meals?|frozen meals?|stews?|casseroles?|pot pies?)\b/.test(vvAltNormalized(a.name))||vvAltMealQueries(term).some(q=>vvAltMatches(a.name,q)))):[];const fallback=meal&&ingredient?take(a=>vvAltMatches(a.name,ingredient)&&!vvAltMeal(a.name)&&!vvAltIsRecipeComponent(a.name)&&!/\b(?:kits?|seasoning|broth|stock|sauce|gravy)\b/.test(vvAltNormalized(a.name))):[];return {exact,related,other,fallback};}
 function vvAltVariety(items,max=10000,type=''){const result=[],deferred=[],brands=new Set();for(const a of items){const b=clean(a.brand).toLowerCase();if(b&&brands.has(b))deferred.push(a);else{if(b)brands.add(b);result.push(a);}}const ordered=result.concat(deferred);if(type!=='milk')return ordered.slice(0,max);const buckets=new Map();for(const a of ordered){const base=vvAltNormalized(a.name).match(/\b(?:almond|oat|soy|soya|coconut|cashew|pea|rice|hemp|hazelnut|macadamia|flax)\b/)?.[0]||'other';const key=base==='soya'?'soy':base;if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(a);}const mixed=[];while(mixed.length<ordered.length)for(const bucket of buckets.values())if(bucket.length)mixed.push(bucket.shift());return mixed.slice(0,max);}
+// Scanned-product recommendations must stay within the scanned item's product family.
+// General vegan search deliberately retains its independent, broader matching rules.
+function vvScannedSameType(a,term,info,tags=[]){
+ const n=vvAltNormalized(a.name),t=vvAltNormalized(term),type=vvAltNormalized(vvPrimaryType(term,info,tags));
+ if(!n||!t)return false;
+ // Distinguish apple cider vinegar from cider drinks, vinegar-flavored chips,
+ // cleaning vinegar, and other unrelated products that share a category tag.
+ if(/\bapple cider vinegar\b/.test(t))return /\bapple cider vinegar\b/.test(n)&&!/\b(?:chips?|crisps|snacks?|flavou?red|seasoning|gummies|capsules?|tablets?|drink|beverage|cleaner|cleaning|shampoo|soap)\b/.test(n);
+ if(/\b(?:vinegar|vinaigre)\b/.test(t))return /\b(?:vinegar|vinaigre)\b/.test(n)&&!/\b(?:chips?|crisps|snacks?|flavou?red|seasoning|gummies|capsules?|tablets?|drink|beverage|cleaner|cleaning|shampoo|soap)\b/.test(n);
+ if(info.rule){
+   if(!vvGeneralMatch(a,term,info,[]))return false;
+   // A category such as "chips" must not turn potato chips into tortilla chips.
+   if(info.rule[1]==='chips'){
+     const subtype=t.match(/\b(?:potato|tortilla|corn|vegetable)\b/);
+     if(subtype&&!new RegExp('\\b'+subtype[0]+'\\b').test(n))return false;
+   }
+   return true;
+ }
+ if(info.known||info.meal)return vvAltRelevant(a,term)&&(info.meal?vvAltCloseDish(a.name,term):vvAltSemanticMatch(a,term));
+ // Unknown products must match their meaningful name/type, never a shared
+ // broad tag, brand, or a single incidental word such as "cider".
+ const stop=new Set(['organic','natural','original','classic','traditional','premium','raw','unfiltered','fresh','the','and','with','for','of','in','a','an']);
+ const words=vvAltWords(type).filter(w=>w.length>2&&!stop.has(w));
+ if(!words.length)return false;
+ const candidate=new Set(vvAltWords(n));
+ return words.every(w=>candidate.has(w))&&!vvAltIsRecipeComponent(a.name);
+}
 let vvOtherSerial=0;
 async function vvFindAlternatives(mode="scanned"){
  const isOther=mode==='other';const queryEl=$(isOther?'vvOtherQuery':'vvAlternativesQuery'),regionEl=$(isOther?'vvOtherRegion':'vvAlternativesRegion'),searchEl=$(isOther?'vvOtherSearch':'vvAlternativesSearch');
@@ -487,7 +514,7 @@ async function vvFindAlternatives(mode="scanned"){
  if(final)renderPending=false;
  const region=regionEl.value,filtered=rows.filter(a=>vvMarketMatch(a,region)&& (isOther || !(vvAltNormalized(a.brand)===vvAltNormalized($('brand').value)&&vvAltNormalized(a.name).replace(/\b(?:organic|raw|unfiltered)\b/g,'').trim()===vvAltNormalized($('productName').value).replace(/\b(?:organic|raw|unfiltered)\b/g,'').trim())));
  const eligible=filtered.filter(vvAltEligible);
- const type=vvPrimaryType(term,info||vvTypeInfo(term),dynamicTags);const exactType=a=>vvAltMatches(a.name,type)||(type==='eggs'&&/\begg\b/.test(vvAltNormalized(a.name)));const groups=general&&!meal?(()=>{const exact=vvAltRank(eligible,a=>vvGeneralMatch(a,term,info,dynamicTags)&&exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(eligible,a=>!seen.has(vvCanonical(a.code))&&vvGeneralMatch(a,term,info,dynamicTags),type),other:[],fallback:[]};})():vvAltGroups(eligible,term);
+ const type=vvPrimaryType(term,info||vvTypeInfo(term),dynamicTags);const exactType=a=>vvAltMatches(a.name,type)||(type==='eggs'&&/\begg\b/.test(vvAltNormalized(a.name)));const groups=!isOther?(()=>{const strict=eligible.filter(a=>vvScannedSameType(a,term,info||vvTypeInfo(term),dynamicTags));const exact=vvAltRank(strict,a=>exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(strict,a=>!seen.has(vvCanonical(a.code)),type),other:[],fallback:[]};})():general&&!meal?(()=>{const exact=vvAltRank(eligible,a=>vvGeneralMatch(a,term,info,dynamicTags)&&exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(eligible,a=>!seen.has(vvCanonical(a.code))&&vvGeneralMatch(a,term,info,dynamicTags),type),other:[],fallback:[]};})():vvAltGroups(eligible,term);
  const {exact,related,other,fallback}=groups,all=[];
  const addGroup=(label,items)=>vvRegionRank(vvAltVariety(items,10000,vvAlternativeCategory(term)),region).forEach(a=>all.push({label,a}));
  addGroup('Closest product matches',exact);
