@@ -891,9 +891,22 @@ async function vvStartIOSCamera(){
    recognized=true;
    await lookup(code);
   };
+  // iPhone-only diagnostic: distinguish live video, decoder attempts and decode failures.
+  let vvDecodeAttempts=0,vvLastDecodeError='',vvDiagnosticTimer=null;
+  const vvDecodeFailure=message=>{vvDecodeAttempts++;if(vvDecodeAttempts===1||vvDecodeAttempts%25===0)vvLastDecodeError=String(message||'No barcode decoded').slice(0,110);};
+  const vvUpdateDiagnostic=()=>{
+   if(!current()||scanner!==instance||recognized){clearInterval(vvDiagnosticTimer);return;}
+   const video=$('reader').querySelector('video');
+   const track=video?.srcObject?.getVideoTracks?.()[0];
+   const dimensions=video&&video.videoWidth?video.videoWidth+'×'+video.videoHeight:'not ready';
+   $('cameraNotice').textContent='iPhone scanner diagnostic — camera: '+(track?.readyState||'unknown')+
+    '; video: '+dimensions+'; decode attempts: '+vvDecodeAttempts+
+    (vvLastDecodeError?'; last result: '+vvLastDecodeError:'; waiting for decoder')+
+    '. Hold a barcode in view for 5 seconds and report these values.';
+  };
   const config={fps:10,disableFlip:false};
   const first=instance;
-  try{await first.start({facingMode:'environment'},config,code=>handleCode(first,code),()=>{});}
+  try{await first.start({facingMode:'environment'},config,code=>handleCode(first,code),vvDecodeFailure);}
   catch(firstError){
    if(!current())return;
    await vvIOSRelease(instance);
@@ -905,12 +918,12 @@ async function vvStartIOSCamera(){
    instance=new Html5Qrcode('reader',opts);scanner=instance;vvIOSStarting=instance;
    pendingCode=null;
    const fallback=instance;
-   await fallback.start(rear.id,config,code=>handleCode(fallback,code),()=>{});
+   await fallback.start(rear.id,config,code=>handleCode(fallback,code),vvDecodeFailure);
   }
   if(!current())return;
   vvIOSStarting=null;ready=true;
   vvIOSScanGuide(true);
-  $('cameraNotice').textContent='Point the rear camera at the barcode. Hold steady and move slightly closer or farther until it reads.';
+  vvUpdateDiagnostic();vvDiagnosticTimer=setInterval(vvUpdateDiagnostic,1200);
   requestAnimationFrame(()=>{if(current()&&scanner===instance)$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
   scanBusy=false;
   if(pendingCode!==null)void handleCode(instance,pendingCode);
