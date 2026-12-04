@@ -881,8 +881,9 @@ async function vvStartIOSCamera(){
   await loadScript('https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',()=>!!window.Html5Qrcode);
   if(!current())return;
   const formats=window.Html5QrcodeSupportedFormats;
+  // On iOS, allow the decoder's full supported barcode set rather than filtering
+  // formats before the decoder starts. Keep native BarcodeDetector disabled here.
   const opts={verbose:false,useBarCodeDetectorIfSupported:false,experimentalFeatures:{useBarCodeDetectorIfSupported:false}};
-  if(formats)opts.formatsToSupport=[formats.UPC_A,formats.UPC_E,formats.EAN_13,formats.EAN_8,formats.CODE_128,formats.CODE_39,formats.ITF].filter(v=>v!==undefined);
   instance=new Html5Qrcode('reader',opts);scanner=instance;vvIOSStarting=instance;
   const handleCode=async (source,code)=>{
    if(!current()||source!==instance||scanner!==source||recognized||!valid(code))return;
@@ -890,7 +891,7 @@ async function vvStartIOSCamera(){
    recognized=true;
    await lookup(code);
   };
-  const config={fps:15,disableFlip:false};
+  const config={fps:10,disableFlip:false};
   const first=instance;
   try{await first.start({facingMode:'environment'},config,code=>handleCode(first,code),()=>{});}
   catch(firstError){
