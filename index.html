@@ -854,9 +854,19 @@ async function stopCamera(){
  if(scanner){const s=scanner;scanner=null;try{await s.stop();}catch{}try{await s.clear();}catch{}}$('cameraBox').style.display='none';
 }
 async function loadScript(url,check){if(check())return;await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;let finished=false;const timer=setTimeout(()=>{if(!finished){finished=true;s.remove();reject(Error('Library loading timed out'));}},12000);s.onload=()=>{if(!finished){finished=true;clearTimeout(timer);resolve();}};s.onerror=()=>{if(!finished){finished=true;clearTimeout(timer);s.remove();reject(Error('Unable to load required library'));}};document.head.append(s);});}
+// iPhone-only visible scan guide: decorative; decoder continues reading the entire frame.
+function vvIOSScanGuide(show){
+ const box=$('cameraBox');if(!box)return;
+ let guide=document.getElementById('vvIOSScanGuide');
+ if(show){
+  if(!guide){guide=document.createElement('div');guide.id='vvIOSScanGuide';guide.setAttribute('aria-hidden','true');guide.style.cssText='position:absolute;left:12%;top:27%;width:76%;height:44%;border:3px solid #00c853;border-radius:12px;pointer-events:none;z-index:5;box-shadow:0 0 0 9999px rgba(0,0,0,.06)';$('reader').appendChild(guide);}
+  $('reader').style.position='relative';guide.style.display='block';
+ }else if(guide)guide.remove();
+}
 // Apple mobile: use the whole video frame (no forced 16:9 or cropped scan box),
 // with the bundled ZXing decoder instead of experimental native barcode detection.
 async function vvStartIOSCamera(){
+ vvIOSScanGuide(false);
  if(scanBusy)return;scanBusy=true;
  let instance=null,ready=false,recognized=false,pendingCode=null;
  const stopping=stopCamera();
@@ -880,7 +890,7 @@ async function vvStartIOSCamera(){
    recognized=true;
    await lookup(code);
   };
-  const config={fps:10,disableFlip:false};
+  const config={fps:15,disableFlip:false};
   const first=instance;
   try{await first.start({facingMode:'environment'},config,code=>handleCode(first,code),()=>{});}
   catch(firstError){
@@ -898,6 +908,7 @@ async function vvStartIOSCamera(){
   }
   if(!current())return;
   vvIOSStarting=null;ready=true;
+  vvIOSScanGuide(true);
   $('cameraNotice').textContent='Point the rear camera at the barcode. Hold steady and move slightly closer or farther until it reads.';
   requestAnimationFrame(()=>{if(current()&&scanner===instance)$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
   scanBusy=false;
