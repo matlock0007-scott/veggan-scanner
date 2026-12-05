@@ -452,7 +452,7 @@ async function vvFindAlternatives(mode="scanned"){
  if(general&&!isOther&&!info.rule&&!info.known&&!info.meal&&/^(?:(?:original|classic|traditional|special|signature|natural) )?(?:sauce|dressing|spread|condiment)$/.test(term)){const full=vvTypeInfo($('brand').value+' '+$('productName').value);if(full.rule)Object.assign(info,full);}
  const meal=general?info.meal:!pastaShapeSearch&&vvAltMeal(term);let unavailable=false,rows=[];
  const region=regionEl.value;
- const cacheKey='vv-alt-stable-v7:'+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
+ const cacheKey='vv-alt-stable-v8:'+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
  let cached=[],saved=null;
  try{saved=JSON.parse(localStorage.getItem(cacheKey)||'null');if(saved&&Array.isArray(saved.rows)&&Date.now()-(saved.originTime||saved.time)<86400000){cached=saved.rows.filter(vvAltEligible);if(general){dynamicTags=vvSpecificTags(saved.tags);const savedRule=vvTypeRules.find(r=>r[1]===saved.rule);if(savedRule&&!info.rule&&!info.known&&!info.meal)info.rule=savedRule;}}}catch{}
  if(cached.length){rows=cached.slice();note.textContent='Showing saved matches while checking for more…';}
@@ -504,13 +504,14 @@ async function vvFindAlternatives(mode="scanned"){
    const focus=general&&info.legacy==='egg'?'egg replacer':general&&info.legacy==='milk'?'plant milk':type;
    const extra=waterSearch?(waterKind==='still water'?'purified water':'carbonated water'):pastaShapeSearch?'angel hair pasta':general&&info.legacy==='milk'?'oat milk':general&&info.legacy==='egg'?'egg substitute':general&&info.legacy==='cheese'?'dairy free cheese':general&&info.legacy==='butter'?'plant based butter':queries.find(q=>vvAltNormalized(q)!==vvAltNormalized(focus))||focus;
    const localExtras=general&&info.legacy==='milk'?['almond milk','soy milk','oat drink']:general&&info.legacy==='butter'?['margarine','vegetable spread']:general&&info.legacy==='cheese'?['cheddar','mozzarella']:general&&info.legacy==='egg'?['egg alternative','just egg']:[];
-   const cloudTerms=[...new Set([focus,extra,waterSearch&&waterKind==='still water'?'spring water':waterSearch&&waterKind==='sparkling water'?'seltzer':type,...localExtras,...(info?.rule?.[2]||[]).slice(0,2)].map(vvAltNormalized).filter(Boolean))].slice(0,5);
+   const brandTerm=!isOther?vvAltNormalized($('brand').value).slice(0,65):'';
+   const cloudTerms=[...new Set([brandTerm?brandTerm+' '+focus:'',focus,extra,waterSearch&&waterKind==='still water'?'spring water':waterSearch&&waterKind==='sparkling water'?'seltzer':type,...localExtras,...(info?.rule?.[2]||[]).slice(0,2)].map(vvAltNormalized).filter(Boolean))].slice(0,8);
    const tag=waterSearch?(waterKind==='still water'?'en:waters':'en:carbonated-waters'):pastaShapeSearch?'en:spaghetti':dynamicTags[0];
    const plan=cloudTerms.map(q=>({kind:'cloud',q,page:1,market:''}));
-   // Fixed external budget: at most two searches, using the requested market for category searches.
-   plan.push({kind:'text',q:focus,page:1,market:''});
+   // Search same-brand variants and multiple category synonyms in both markets.
+   const externalTerms=[brandTerm?brandTerm+' '+focus:'',focus,extra,...queries].map(vvAltNormalized).filter(Boolean);
+   for(const q of [...new Set(externalTerms)].slice(0,6))plan.push({kind:'text',q,page:1,market:''});
    if(tag)plan.push({kind:'category',q:tag,page:1,market:region==='us'?'united-states':''});
-   else if(vvAltNormalized(extra)!==vvAltNormalized(focus))plan.push({kind:'text',q:extra,page:1,market:''});
    function combine(batches){
      const map=new Map();for(const a of batches.flat()){if(!vvAltEligible(a))continue;const k=vvCanonical(a.code),old=map.get(k);
        if(!old){map.set(k,a);continue;}
@@ -533,7 +534,7 @@ async function vvFindAlternatives(mode="scanned"){
      batches[i]=q.kind==='cloud'?first.rows:await vvExcludeCloudConflicts(first.rows);if(!active())return;rows=combine([...batches.filter(Boolean),cached]);scheduleRender();
      // Search the complete matching Supabase result set, not a fixed 200-product sample.
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
-     if(q.kind==='cloud'&&first.more){let page=2,more=true;const found=batches[i].slice();while(more&&page<=50){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...next.rows);if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
+     if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind==='cloud'?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...next.rows);if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
    }catch(e){failed.add(i);}};
    const cloudJobs=plan.map((q,i)=>q.kind==='cloud'?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'?i:-1).filter(i=>i>=0);let cursor=0;await Promise.all([...externalJobs.map(run),...Array.from({length:Math.min(3,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
    if(!active())return;
@@ -767,7 +768,7 @@ const hasData=metrics.some(([,k])=>nutritionAmount(nutrition[k])!=null||nutritio
 controls.style.display=hasData?'block':'none';if(!hasData){out.textContent='Nutrition information not available.';return;}
 const selector=$('nutritionPortion'),mode=selector.value;
 const base=nutritionPortions(nutritionMeta),wholeMode=mode==='whole'||mode==='half';
-$('vvPackageServingsWrap').hidden=!(wholeMode&&base.packageSize==null&&base.count==null);
+$('vvPackageServingsWrap').hidden=!(wholeMode&&base.count==null);
 const manualCount=$('vvPackageServingsWrap').hidden?null:nutritionCount($('vvPackageServings').value);
 const {unit,serving:derivedServing,packageSize:derivedPackage,count}=nutritionPortions({...nutritionMeta,servings_count:base.count??manualCount});
 let amount=null,label='';
