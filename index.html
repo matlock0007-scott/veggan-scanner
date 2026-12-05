@@ -276,14 +276,44 @@ function vvGeneralMatch(a,term,info,tags){const n=vvAltNormalized(a.name);if(inf
 const vvGeneralInFlight=new Map(),vvGeneralRecent=new Map();
 let vvSearchStarts=[],vvSearchBlockedUntil=0;
 function vvSearchLimitError(){const e=Error('Search provider temporarily rate limited');e.status=429;return e;}
-async function vvSearchFetch(url,options){const now=Date.now();vvSearchStarts=vvSearchStarts.filter(t=>now-t<60000);if(now<vvSearchBlockedUntil)throw vvSearchLimitError();vvSearchStarts.push(now);const r=await fetch(url,options);if(r.status===429||r.status===503){const retry=r.headers?.get('Retry-After'),seconds=retry&&/^\d+$/.test(retry)?Number(retry)*1000:retry?Date.parse(retry)-Date.now():0;vvSearchBlockedUntil=Math.max(vvSearchBlockedUntil,Date.now()+Math.max(60000,Number.isFinite(seconds)?seconds:0));}return r;}
+async function vvSearchFetch(url,options){
+ const signal=options?.signal;
+ const wait=ms=>new Promise((resolve,reject)=>{
+  if(signal?.aborted)return reject(new DOMException('Search cancelled','AbortError'));
+  let timer;
+  const cancelled=()=>{clearTimeout(timer);reject(new DOMException('Search cancelled','AbortError'));};
+  timer=setTimeout(()=>{signal?.removeEventListener('abort',cancelled);resolve();},ms);
+  signal?.addEventListener('abort',cancelled,{once:true});
+ });
+ for(let attempt=0;attempt<3;attempt++){
+  if(signal?.aborted)throw new DOMException('Search cancelled','AbortError');
+  const now=Date.now();
+  vvSearchStarts=vvSearchStarts.filter(t=>now-t<60000);
+  if(now<vvSearchBlockedUntil)throw vvSearchLimitError();
+  vvSearchStarts.push(now);
+  try{
+   const r=await fetch(url,options);
+   if(r.status!==429&&r.status!==503)return r;
+   const retry=r.headers?.get('Retry-After');
+   const parsed=retry&&/^\d+$/.test(retry)?Number(retry)*1000:retry?Date.parse(retry)-Date.now():NaN;
+   const delay=Math.max(15000,Number.isFinite(parsed)?parsed:15000*(attempt+1));
+   vvSearchBlockedUntil=Math.max(vvSearchBlockedUntil,Date.now()+delay);
+   // Respect the provider's cooldown; do not immediately retry into a blocked window.
+   // The caller may retry on a later user action after the cooldown expires.
+   return r;
+  }catch(e){
+   if(signal?.aborted||e?.name==='AbortError'||attempt===2)throw e;
+   await wait(1000*(attempt+1));
+  }
+ }
+}
 
 const vvInternationalMarkets=['en:united-kingdom','en:canada','en:australia','en:france','en:germany','en:india','en:japan','en:brazil','en:south-africa'];
 function vvInternational(a){return (a.countries||[]).some(t=>/^en:[a-z][a-z-]+$/.test(t)&&!['en:united-states','en:world','en:unknown','en:international','en:other','en:unspecified'].includes(t));}
 function vvMarketMatch(a,region){return region==='world'?vvInternational(a):(a.countries||[]).includes('en:united-states');}
 function vvRegionRank(rows,region){return rows.filter(a=>vvMarketMatch(a,region));}
 
-async function vvGeneralSource(kind,q,region,page=1,market=''){const key=[kind,q,kind==='category'?(market||'global'):kind==='text'?region:'shared',page].join('|');const saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const fields='code,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,countries_tags,categories_tags,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images,nutriments';if(kind==='cloud'||kind==='cloudBrand'){const words=vvAltNormalized(q).split(' ').filter(w=>w&&w!=='and'&&w!=='with');if(!words.length)return {rows:[],more:false};const pageSize=1000;const field=kind==='cloudBrand'?'brand':'product_name';const rows=await request('/rest/v1/products?select=*&vegan_status=ilike.Vegan&'+field+'=ilike.'+encodeURIComponent('*'+words.join('*')+'*')+'&order=barcode.asc&limit='+pageSize+'&offset='+((page-1)*pageSize));return {rows:(Array.isArray(rows)?rows:[]).map(p=>vvAltRow(p,'Verified Vegan')).filter(Boolean),more:Array.isArray(rows)&&rows.length===pageSize};}const params=new URLSearchParams({page_size:'100',page:String(page),fields});let url;if(kind==='category'){params.set('categories_tags',q);if(market)params.set('countries_tags','en:'+market);url='https://world.openfoodfacts.org/api/v2/search?'+params;}else{params.set('search_terms',q);if(region==='us'){params.set('tagtype_0','countries');params.set('tag_contains_0','contains');params.set('tag_0','united-states');}params.set('search_simple','1');params.set('action','process');params.set('json','1');url='https://world.openfoodfacts.org/cgi/search.pl?'+params;}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok){const error=Error('Search HTTP '+r.status);error.status=r.status;throw error;}const data=await r.json();if(!Array.isArray(data.products))throw Error('Invalid product search response');return {rows:data.products.map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean),more:Number.isFinite(Number(data.count))?Number(data.count)>page*100:data.products.length===100};}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}}
+async function vvGeneralSource(kind,q,region,page=1,market=''){const key=[kind,q,kind==='category'?(market||'global'):kind==='text'?region:'shared',page].join('|');const saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const fields='code,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,countries_tags,categories_tags,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images,nutriments';if(kind==='cloud'){const words=vvAltNormalized(q).split(' ').filter(w=>w&&w!=='and'&&w!=='with');if(!words.length)return {rows:[],more:false};const pageSize=1000;const rows=await request('/rest/v1/products?select=*&vegan_status=ilike.Vegan&product_name=ilike.'+encodeURIComponent('*'+words.join('*')+'*')+'&order=barcode.asc&limit='+pageSize+'&offset='+((page-1)*pageSize));return {rows:(Array.isArray(rows)?rows:[]).map(p=>vvAltRow(p,'Verified Vegan')).filter(Boolean),more:Array.isArray(rows)&&rows.length===pageSize};}const params=new URLSearchParams({page_size:'100',page:String(page),fields});let url;if(kind==='category'){params.set('categories_tags',q);if(market)params.set('countries_tags','en:'+market);url='https://world.openfoodfacts.org/api/v2/search?'+params;}else{params.set('search_terms',q);if(region==='us'){params.set('tagtype_0','countries');params.set('tag_contains_0','contains');params.set('tag_0','united-states');}params.set('search_simple','1');params.set('action','process');params.set('json','1');url='https://world.openfoodfacts.org/cgi/search.pl?'+params;}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok){const error=Error('Search HTTP '+r.status);error.status=r.status;throw error;}const data=await r.json();if(!Array.isArray(data.products))throw Error('Invalid product search response');return {rows:data.products.map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean),more:Number.isFinite(Number(data.count))?Number(data.count)>page*100:data.products.length===100};}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}}
 function vvSameBrand(a,brand){
  const tokens=x=>vvAltNormalized(x).split(/\s+/).filter(w=>w&&!['the','company','foods','food','inc','llc'].includes(w));
  const want=tokens(brand),have=tokens(a.brand||'');
@@ -389,7 +419,7 @@ card.append(body);vvAttachAltPhoto(card,a,photoAdd);return card;}
 async function vvAltSearch(term,region='world',waterCategory=''){
  const fields='code,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,countries_tags,categories_tags,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images,nutriments';
  const cloudSearch=waterCategory?Promise.resolve([]):request('/rest/v1/products?select=*&vegan_status=ilike.Vegan&product_name=ilike.'+encodeURIComponent('*'+vvAltNormalized(term).split(' ').filter(w=>w&&w!=='and'&&w!=='with').join('*')+'*')+'&limit=150').then(rows=>(Array.isArray(rows)?rows:[]).map(p=>vvAltRow(p,'Verified Vegan')).filter(Boolean));
- const fetchOff=async(url)=>{const key='legacy|'+barcode+'|'+url,saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6500);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok)throw Error('Search HTTP '+r.status);const data=await r.json();return (data.products||[]).map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean);}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}};
+ const fetchOff=async(url)=>{const key='legacy|'+barcode+'|'+url,saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok)throw Error('Search HTTP '+r.status);const data=await r.json();return (data.products||[]).map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean);}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}};
  const legacy=new URLSearchParams({search_terms:term,search_simple:'1',action:'process',json:'1',page_size:'100',fields});
  const modern=new URLSearchParams({search_terms:term,page_size:'100',fields});
  const categoryParams=new URLSearchParams({categories_tags:waterCategory,page_size:'100',fields});
@@ -514,9 +544,9 @@ async function vvFindAlternatives(mode="scanned"){
    const extra=waterSearch?(waterKind==='still water'?'purified water':'carbonated water'):pastaShapeSearch?'angel hair pasta':general&&info.legacy==='milk'?'oat milk':general&&info.legacy==='egg'?'egg substitute':general&&info.legacy==='cheese'?'dairy free cheese':general&&info.legacy==='butter'?'plant based butter':queries.find(q=>vvAltNormalized(q)!==vvAltNormalized(focus))||focus;
    const localExtras=general&&info.legacy==='milk'?['almond milk','soy milk','oat drink']:general&&info.legacy==='butter'?['margarine','vegetable spread']:general&&info.legacy==='cheese'?['cheddar','mozzarella']:general&&info.legacy==='egg'?['egg alternative','just egg']:[];
    const brandTerm=!isOther?vvAltNormalized($('brand').value).slice(0,65):'';
-   const cloudTerms=[...new Set([focus,extra,waterSearch&&waterKind==='still water'?'spring water':waterSearch&&waterKind==='sparkling water'?'seltzer':type,...localExtras,...(info?.rule?.[2]||[]).slice(0,2)].map(vvAltNormalized).filter(Boolean))].slice(0,8);
+   const cloudTerms=[...new Set([brandTerm?brandTerm+' '+focus:'',focus,extra,waterSearch&&waterKind==='still water'?'spring water':waterSearch&&waterKind==='sparkling water'?'seltzer':type,...localExtras,...(info?.rule?.[2]||[]).slice(0,2)].map(vvAltNormalized).filter(Boolean))].slice(0,8);
    const tag=waterSearch?(waterKind==='still water'?'en:waters':'en:carbonated-waters'):pastaShapeSearch?'en:spaghetti':dynamicTags[0];
-   const plan=[...(brandTerm?[{kind:'cloudBrand',q:brandTerm,page:1,market:''}]:[]),...cloudTerms.map(q=>({kind:'cloud',q,page:1,market:''}))];
+   const plan=cloudTerms.map(q=>({kind:'cloud',q,page:1,market:''}));
    // Search same-brand variants and multiple category synonyms in both markets.
    const externalTerms=[brandTerm?brandTerm+' '+focus:'',focus,extra,...queries].map(vvAltNormalized).filter(Boolean);
    for(const q of [...new Set(externalTerms)].slice(0,6))plan.push({kind:'text',q,page:1,market:''});
@@ -540,12 +570,12 @@ async function vvFindAlternatives(mode="scanned"){
        first=await vvGeneralSource(q.kind,q.q,region,q.page,q.market);
      }
      if(!active())return;
-     batches[i]=q.kind.startsWith('cloud')?first.rows:await vvExcludeCloudConflicts(first.rows);if(!active())return;rows=combine([...batches.filter(Boolean),cached]);scheduleRender();
+     batches[i]=q.kind==='cloud'?first.rows:await vvExcludeCloudConflicts(first.rows);if(!active())return;rows=combine([...batches.filter(Boolean),cached]);scheduleRender();
      // Search the complete matching Supabase result set, not a fixed 200-product sample.
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
-     if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind.startsWith('cloud')?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...next.rows);if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
+     if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind==='cloud'?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...next.rows);if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
    }catch(e){failed.add(i);}};
-   const cloudJobs=plan.map((q,i)=>q.kind.startsWith('cloud')?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>!q.kind.startsWith('cloud')?i:-1).filter(i=>i>=0);let cursor=0;await Promise.all([...Array.from({length:Math.min(2,externalJobs.length)},async(_,worker)=>{for(let j=worker;j<externalJobs.length;j+=2){if(!active())break;await run(externalJobs[j]);}}),...Array.from({length:Math.min(3,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
+   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'?i:-1).filter(i=>i>=0);let cursor=0;await Promise.all([...(externalJobs.length?[ (async()=>{for(const i of externalJobs){if(!active())break;await run(i);}})() ]:[]),...Array.from({length:Math.min(3,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
    if(!active())return;
    unavailable=failed.size>0;
    // Fresh successful rows take precedence, and previously confirmed matches survive a partial response.
