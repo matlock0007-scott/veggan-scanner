@@ -546,7 +546,7 @@ async function vvFindAlternatives(mode="scanned"){
    const tag=waterSearch?(waterKind==='still water'?'en:waters':'en:carbonated-waters'):pastaShapeSearch?'en:spaghetti':dynamicTags[0];
    const plan=cloudTerms.map(q=>({kind:'cloud',q,page:1,market:''}));
    // Search same-brand variants and multiple category synonyms in both markets.
-   const externalTerms=[brandTerm?brandTerm+' '+focus:'',focus,extra,...queries].map(vvAltNormalized).filter(Boolean);
+   const externalTerms=[brandTerm?brandTerm+' '+focus:'',brandTerm,focus,extra,...queries].map(vvAltNormalized).filter(Boolean);
    for(const q of [...new Set(externalTerms)].slice(0,6))plan.push({kind:'text',q,page:1,market:''});
    if(tag)plan.push({kind:'category',q:tag,page:1,market:region==='us'?'united-states':''});
    function combine(batches){
@@ -573,7 +573,7 @@ async function vvFindAlternatives(mode="scanned"){
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
      if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind==='cloud'?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...next.rows);if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
    }catch(e){failed.add(i);}};
-   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'?i:-1).filter(i=>i>=0);let cursor=0;await Promise.all([...(externalJobs.length?[ (async()=>{for(const i of externalJobs){if(!active())break;await run(i);}})() ]:[]),...Array.from({length:Math.min(3,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
+   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;await Promise.all([...Array.from({length:Math.min(2,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(3,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
    if(!active())return;
    unavailable=failed.size>0;
    // Fresh successful rows take precedence, and previously confirmed matches survive a partial response.
