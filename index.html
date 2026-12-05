@@ -479,7 +479,7 @@ async function vvFindAlternatives(mode="scanned"){
    if(general){
      // Category inference finishes before choosing queries, not in competition with them.
      if(!isOther&&!info.rule&&!info.known&&!info.meal){
-       const tags=await vvDiscoverCategory(barcode,$('productName').value,$('brand').value);
+       const tags=await Promise.race([vvDiscoverCategory(barcode,$('productName').value,$('brand').value).catch(()=>[]),new Promise(resolve=>setTimeout(()=>resolve([]),1800))]);
        if(!active())return;
        dynamicTags=vvGeneralTags(info,[...dynamicTags,...tags],term);
        for(const t of vvTypeTags(tags,term)){const inferred=vvTypeInfo(t.replace(/^en:/,'').replace(/-/g,' '));if(inferred.rule){Object.assign(info,inferred);break;}}
@@ -507,7 +507,14 @@ async function vvFindAlternatives(mode="scanned"){
    }
    const batches=Array(plan.length).fill(null),failed=new Set();
    const run=async(i)=>{const q=plan[i];try{
-     const first=await vvGeneralSource(q.kind,q.q,region,q.page,q.market);
+     let first;
+     try{first=await vvGeneralSource(q.kind,q.q,region,q.page,q.market);}
+     catch(error){
+       // Retry a transient provider failure once, without discarding other successful sources.
+       if(!active())return;
+       await new Promise(resolve=>setTimeout(resolve,350));
+       first=await vvGeneralSource(q.kind,q.q,region,q.page,q.market);
+     }
      if(!active())return;
      batches[i]=q.kind==='cloud'?first.rows:await vvExcludeCloudConflicts(first.rows);if(!active())return;rows=combine([...batches.filter(Boolean),cached]);scheduleRender();
      // Search the complete matching Supabase result set, not a fixed 200-product sample.
