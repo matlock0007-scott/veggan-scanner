@@ -1174,7 +1174,7 @@ function enhancedImage(source,mode){
   for(let k=0;k<256;k++){weight+=hist[k];if(!weight||weight===n)continue;back+=k*hist[k];const v=weight*(n-weight)*Math.pow(back/weight-(total-back)/(n-weight),2);if(v>best){best=v;threshold=k;}}
  }
  for(let i=0;i<pixels.length;i+=4){const v=.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2];
-  const adjusted=mode==='contrast'?Math.max(0,Math.min(255,(v-mean)*1.85+128)):mode==='otsu'?(v>threshold?255:0):v;
+  const adjusted=mode==='contrast'?Math.max(0,Math.min(255,(v-mean)*1.35+128)):mode==='otsu'?(v>threshold?255:0):v;
   pixels[i]=pixels[i+1]=pixels[i+2]=adjusted;
  }
  g.putImageData(d,0,0);return c;
@@ -1218,19 +1218,22 @@ function mergeIngredientPhotos(oldText,newText){
  for(let n=Math.min(aw.length,bw.length,35);n>=3;n--){if(normalize(aw.slice(-n).join(' '))===normalize(bw.slice(0,n).join(' '))){overlap=n;break;}}
  return a.replace(/[,;\s]+$/,'')+(overlap?' ':'; ')+bw.slice(overlap).join(' ');
 }
-// Confidence alone is not proof that OCR recovered a real ingredient list.
-const ocrIngredientWords=new Set(('water alcohol sorbitol poloxamer flavor flavour zinc chloride benzoic acid sodium benzoate saccharin sucralose red blue yellow green glycerin glycerol aqua parfum fragrance potassium calcium magnesium citrate citric sulfate sulphate laureth lauryl cocamidopropyl betaine disodium tetrasodium edta glycine glucose dextrose xanthan gum starch protein oil extract juice powder salt stevia cellulose sorbate phosphate polysorbate glycol methyl ethyl propyl phenoxyethanol tocopherol vitamin niacinamide panthenol aloe coconut organic cane seed fruit leaf root hydrogenated hydrolyzed titanium dioxide silica sodium fluoride menthol eucalyptol thymol methylsalicylate active inactive ingredients').split(' '));
+// OCR confidence and cross-pass agreement are more useful than a short ingredient
+// vocabulary: unfamiliar real ingredients must not be penalized for being unfamiliar.
 function ocrQuality(t,confidence){
- const tokens=(t.toLowerCase().match(/[a-z]+/g)||[]);
- const long=tokens.filter(w=>w.length>=3);
- const known=long.filter(w=>ocrIngredientWords.has(w)).length;
- const suspicious=long.filter(w=>/[^aeiouy]{5}|[aeiou]{5}/.test(w)).length;
- const punctuation=(t.match(/[@|~=+\[\]{}<>]/g)||[]).length;
+ const words=t.toLowerCase().match(/[a-z]{2,}/g)||[];
+ const noise=(t.match(/[@|~=+\[\]{}<>]/g)||[]).length;
  const fragments=(t.match(/\b[a-z]\b/gi)||[]).length;
- const numericNoise=(t.match(/\b\d{5,}\b/g)||[]).length;
- const score=confidence*.28+Math.min(known,20)*6+Math.min(long.length,40)*.4-suspicious*7-punctuation*10-fragments*3-numericNoise*8;
- const reliable=long.length>=3&&confidence>=58&&punctuation<=1&&fragments<=Math.max(1,long.length*.12)&&suspicious<=Math.max(1,long.length*.12)&&(known>=2||known>=1&&long.length<=5);
- return {score,reliable,known,long:long.length};
+ const suspicious=words.filter(w=>/[^aeiouy]{6}|[aeiou]{5}/.test(w)).length;
+ const reliable=words.length>=5&&confidence>=70&&noise===0&&fragments<=Math.max(1,words.length*.05)&&suspicious<=Math.max(1,words.length*.06);
+ return {score:confidence*.7+Math.min(words.length,80)*.2-noise*12-fragments*5-suspicious*9,reliable,words};
+}
+function ocrAgreement(a,b){
+ const words=x=>(x.toLowerCase().match(/[a-z]{3,}/g)||[]);
+ const x=words(a),y=words(b);if(x.length<5||y.length<5)return 0;
+ const counts=new Map();for(const w of y)counts.set(w,(counts.get(w)||0)+1);
+ let common=0;for(const w of x){const n=counts.get(w)||0;if(n){common++;counts.set(w,n-1);}}
+ return common/Math.max(x.length,y.length);
 }
 let vvOCRInit=null;
 function vvPrepareOCR(){if(ocrWorker)return Promise.resolve(ocrWorker);if(vvOCRInit)return vvOCRInit;vvOCRInit=(async()=>{await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',()=>!!window.Tesseract);ocrWorker=await Tesseract.createWorker('eng');return ocrWorker;})().finally(()=>{vvOCRInit=null;});return vvOCRInit;}
@@ -1241,9 +1244,10 @@ async function readOCR(image,append=false,selected=true){
   await vvPrepareOCR();
   if(run!==ingredientOCRRequest||bar!==barcode)return;
   let best='',bestScore=-Infinity,bestConfidence=0,bestReliable=false;
-  // Test different page segmentation and contrast modes, keeping the strongest candidate.
-  // Small label text often needs a different segmentation from a normal paragraph.
-  const attempts=[['contrast','6'],['original','6'],['gray','6'],['contrast','11'],['otsu','6'],['original','11']];
+  const candidates=[];
+  // Use original pixels, a locally normalized grayscale copy, and a high-contrast
+  // copy. Never choose a pass just because it contains familiar ingredient words.
+  const attempts=[['gray','6'],['original','6'],['contrast','6'],['gray','11']];
   for(let i=0;i<attempts.length;i++){
    if(run!==ingredientOCRRequest||bar!==barcode)return;
    const [mode,psm]=attempts[i];message.textContent=`Reading selected ingredients (${i+1} of ${attempts.length})…`;
@@ -1253,33 +1257,28 @@ async function readOCR(image,append=false,selected=true){
    if(run!==ingredientOCRRequest||bar!==barcode)return;
    const confidence=Number(result.data?.confidence)||0;
    const candidate=repairLabelOCR(extractIngredientOCR(result.data?.text||'',selected));
+   if(!candidate)continue;
    const quality=ocrQuality(candidate,confidence);
-   const score=quality.score+(quality.reliable?100:0);
-   if(candidate&&score>bestScore){best=candidate;bestScore=score;bestConfidence=confidence;bestReliable=quality.reliable;}
-   if(quality.reliable&&confidence>=90&&quality.known>=5)break;
+   candidates.push({candidate,confidence,quality});
+  }
+  for(const item of candidates){
+   const agreement=Math.max(0,...candidates.filter(other=>other!==item).map(other=>ocrAgreement(item.candidate,other.candidate)));
+   const score=item.quality.score+agreement*35;
+   if(score>bestScore){best=item.candidate;bestScore=score;bestConfidence=item.confidence;bestReliable=item.quality.reliable&&agreement>=.65;}
   }
   if(run!==ingredientOCRRequest||bar!==barcode)return;
   const words=best.match(/[A-Za-z]{2,}/g)||[];
-  const incomplete=!bestReliable||words.length===0||bestConfidence<58||/\b(?:[A-Z]{1,3})$/.test(best)||((best.match(/\(/g)||[]).length!==(best.match(/\)/g)||[]).length);
-  $('ocrExtracted').value=best;
-  $('ocrReviewBox').style.display=best?'block':'none';
-  if(incomplete){
-   message.textContent='The reader cannot reliably recognize this photograph. No ingredients were changed. The text below is only a draft: correct every word against the label, or take a closer, sharper photo. Do not verify garbled text.';
-   if(best)$('ocrReviewBox').scrollIntoView({behavior:'smooth',block:'center'});
-   return;
-  }
+  const incomplete=!bestReliable||words.length===0||bestConfidence<70||/[,;:]\s*$/.test(best)||((best.match(/\(/g)||[]).length!==(best.match(/\)/g)||[]).length);
   const existing=clean($('ingredients').value);
   const proposed=append?mergeIngredientPhotos(existing,best):best;
   $('ocrExtracted').value=proposed;
-  if(!existing || append){
-   $('ingredients').value=proposed;
-   $('ingredients').dispatchEvent(new Event('input',{bubbles:true}));
-   $('confirmed').checked=false;
-   message.textContent='Ingredients filled in automatically. Compare EVERY word with the package, correct mistakes, and check the confirmation box before verifying.';
+  $('ocrReviewBox').style.display=best?'block':'none';
+  if(incomplete){
+   message.textContent='The reader cannot reliably recognize this photograph. No ingredients were changed. The text below is only a draft: correct every word against the label, or take a closer, sharper photo. Do not verify garbled text.';
   }else{
-   message.textContent='New ingredient text found. Your existing list was preserved. Review the text below and tap Use This Text Instead only if you want to replace it.';
+   message.textContent=existing?'Your saved ingredients were preserved. Compare the new draft with the package; use it only after correcting every word.':'Ingredient text is ready for review. Compare every word with the package, then use the reviewed text before verifying.';
   }
-  $('ocrReviewBox').scrollIntoView({behavior:'smooth',block:'center'});
+  if(best)$('ocrReviewBox').scrollIntoView({behavior:'smooth',block:'center'});
  }catch(e){if(run===ingredientOCRRequest)message.textContent='Ingredient photo reading failed: '+e.message+'. Try a sharper photograph or type the ingredients.';}
 }
 $('useOCRText').onclick=()=>{
@@ -1321,7 +1320,7 @@ function cropSelectionToImage(){
  if(!sourceImage||!crop||crop.w<15||crop.h<15)return null;
  const sx=sourceImage.width/canvas.width,sy=sourceImage.height/canvas.height;
  // Extend crop a little to avoid cutting off letters at the edges of curved labels.
- const padX=Math.max(3,crop.w*sx*.018),padY=Math.max(3,crop.h*sy*.035);
+ const padX=Math.max(8,crop.w*sx*.04),padY=Math.max(10,crop.h*sy*.10);
  const x=Math.max(0,Math.floor(crop.x*sx-padX)),y=Math.max(0,Math.floor(crop.y*sy-padY));
  const right=Math.min(sourceImage.width,Math.ceil((crop.x+crop.w)*sx+padX));
  const bottom=Math.min(sourceImage.height,Math.ceil((crop.y+crop.h)*sy+padY));
