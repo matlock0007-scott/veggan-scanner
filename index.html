@@ -272,7 +272,7 @@ function vvPrimaryType(term,info=vvTypeInfo(term),tags=[]){
  return n.replace(/\b(?:original|classic|traditional|signature|premium|organic|natural)\b/g,' ').replace(/\s+/g,' ').trim()||n;
 }
 function vvVeganPhrase(type){return 'vegan '+vvAltNormalized(type);}
-function vvGeneralQueries(term,info,tags=[]){const words=vvAltWords(term).filter(w=>!['organic','natural','premium','delicious','fresh','family','pack','flavor','flavour','original','classic','new','free','gluten'].includes(w));const tail=words.length>2?words.slice(-2).join(' '):'';const preferred=info.rule?info.rule[2]:vvAltSearchTerms(term);const categoryNames=tags.map(t=>t.replace(/^en:/,'').replace(/-/g,' '));const type=vvPrimaryType(term,info,tags);const list=[vvVeganPhrase(type),type,...preferred,term,...categoryNames,(!info.known&&!info.rule?tail:'')];return [...new Set(list.map(q=>clean(q)).filter(Boolean))].slice(0,8);}
+function vvGeneralQueries(term,info,tags=[]){const words=vvAltWords(term).filter(w=>!['organic','natural','premium','delicious','fresh','family','pack','flavor','flavour','original','classic','new','free','gluten'].includes(w));const tail=words.length>2?words.slice(-2).join(' '):'';const preferred=info.rule?info.rule[2]:vvAltSearchTerms(term);const categoryNames=tags.map(t=>t.replace(/^en:/,'').replace(/-/g,' '));const type=vvPrimaryType(term,info,tags);const list=[term,vvVeganPhrase(term),vvVeganPhrase(type),type,...preferred,...categoryNames,(!info.known&&!info.rule?tail:'')];return [...new Set(list.map(q=>clean(q)).filter(Boolean))].slice(0,8);}
 function vvGeneralMatch(a,term,info,tags){const n=vvAltNormalized(a.name);if(info.rule){return info.rule[3].test(n)&&!(/\b(?:body lotion|shampoo|cleaner|soap|dog food|cat food)\b/.test(n))&&!(info.rule[1]==='pasta'&&/\b(?:sauce|seasoning|soup|salad|meal|dinner|kit|mix)\b/.test(n))&&!(info.rule[1].includes('sauce')&&/\b(?:chips?|crisps|popcorn|crackers?|nuts?|jerky|seasoning mix|flavou?red|recipe kit)\b/.test(n));}if(info.known||info.meal)return vvAltRelevant(a,term)&&(info.meal?vvAltCloseDish(a.name,term):vvAltSemanticMatch(a,term));if(vvAltMatches(a.name,term))return true;const tail=vvAltWords(term).filter(w=>!['organic','natural','premium','delicious','fresh','family','pack','flavor','flavour','original','classic','new','free','gluten'].includes(w)).slice(-2);if(tail.length===2&&tail.every(w=>w.length>2)&&vvAltMatches(a.name,tail.join(' '))&&!vvAltIsRecipeComponent(a.name))return true;const shared=tags.filter(t=>a.categories?.includes(t));return shared.some(t=>vvTagWords(t).length>0)&&!vvAltIsRecipeComponent(a.name);}
 const vvGeneralInFlight=new Map(),vvGeneralRecent=new Map();
 // Search cooldowns are per provider, so one failing source does not block another.
@@ -498,6 +498,12 @@ async function vvFindAlternatives(mode="scanned"){
  const region=regionEl.value,filtered=rows.filter(a=>vvMarketMatch(a,region));
  const eligible=filtered.filter(vvAltEligible);
  const type=vvPrimaryType(term,info||vvTypeInfo(term),dynamicTags);const exactType=a=>vvAltMatches(a.name,type)||(type==='eggs'&&/\begg\b/.test(vvAltNormalized(a.name)));const groups=general&&!meal?(()=>{const exact=vvAltRank(eligible,a=>vvGeneralMatch(a,term,info,dynamicTags)&&exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(eligible,a=>!seen.has(vvCanonical(a.code))&&vvGeneralMatch(a,term,info,dynamicTags),type),other:[],fallback:[]};})():vvAltGroups(eligible,term);
+ // Universal full-name relevance: prioritize matching the complete product description,
+ // rather than a single shared ingredient, for every scanned product type.
+ const fullWords=[...new Set(vvAltWords(term).filter(w=>w.length>2&&!['organic','natural','premium','original','classic','flavor','flavour','dark','light','free'].includes(w)))];
+ const fullScore=a=>{const words=new Set(vvAltWords(a.name));return fullWords.filter(w=>words.has(w)).length;};
+ const byFullMatch=items=>items.slice().sort((a,b)=>fullScore(b)-fullScore(a));
+ groups.exact=byFullMatch(groups.exact);groups.related=byFullMatch(groups.related);
  const {exact,related,other,fallback}=groups,all=[];
  const brandFocus=!isOther?$('brand').value:'';
  const sameBrand=brandFocus?vvAltRank(eligible,a=>vvSameBrand(a,brandFocus)&&vvGeneralMatch(a,term,info||vvTypeInfo(term),dynamicTags),type):[];
