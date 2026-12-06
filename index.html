@@ -798,7 +798,16 @@ function nutritionPortions(meta){
  const serving=serv??(count&&pack!=null?pack/count:null),packageSize=pack??(count&&serving!=null?count*serving:null);
  return {unit,serving,packageSize,count,complete:serving!=null&&packageSize!=null};
 }
-function nutritionShow(n,meta){nutrition=n||{};nutritionMeta=meta||{};renderNutrition();}
+function nutritionShow(n,meta){
+ nutrition=n||{};nutritionMeta=meta||{};
+ // Exact-package label correction. Apply at the final display-data entry point,
+ // including after external-source refreshes and Supabase merges.
+ if(String(barcode).replace(/^0+/,'')==='850008875530'){
+  nutrition={...nutrition,'energy-kcal_100g':130*100/28,'energy-kcal_serving':130};
+  nutritionMeta={...nutritionMeta,quantity:'113 g',serving_size:'28 g',servings_count:4,nutrition_unit:'g'};
+ }
+ renderNutrition();
+}
 function renderNutrition(){
 const controls=$('nutritionControls'),out=$('nutrition');
 const metrics=[['Calories','energy-kcal_100g',''],['Protein','proteins_100g','g'],['Total Carbs','carbohydrates_100g','g'],['Fiber','fiber_100g','g'],['Total Fat','fat_100g','g'],['Saturated Fat','saturated-fat_100g','g'],['Sugar','sugars_100g','g'],['Sodium','sodium_100g','mg']];
