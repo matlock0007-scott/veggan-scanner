@@ -162,15 +162,56 @@ function stripPlant(s){return s.replace(/\b(?:almond|oat|soy|soya|coconut|rice|c
 // Separate precautionary cross-contact text from intentional ingredients.
 function vvAdvisoryIndex(raw){const t=String(raw??'');const re=/\b(?:may\s+(?:also\s+)?contain\b|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/i;const m=re.exec(t),reverse=/(?:^|[.;\n])\s*((?:[a-z ,&-]+?)\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b)/i.exec(t);const j=reverse?reverse.index+reverse[0].indexOf(reverse[1]):-1;return m&&j>=0?Math.min(m.index,j):m?m.index:j;}
 function vvBeforeAdvisory(raw){const t=String(raw??''),i=vvAdvisoryIndex(t);return i<0?t:t.slice(0,i);}
-function vvCrossContactText(raw,ext,cloudRow){const t=String(raw??''),i=vvAdvisoryIndex(t);const advisory=i<0?'':clean(t.slice(i)).split(/\b(?:nutrition facts|distributed by|serving size|directions)\b/i)[0].slice(0,500);const traces=vvDisplayAllergens(ext?.traces_tags,ext?.traces_from_ingredients,ext?.traces,cloudRow?.traces_tags,cloudRow?.traces_from_ingredients,cloudRow?.traces);return [advisory,traces!=='Not listed'?'Reported possible traces: '+traces:''].filter(Boolean).join(' | ');}
 function vvPublicAdvisory(...raws){
  const found=new Map();for(const raw of raws){const t=String(raw??''),i=vvAdvisoryIndex(t);if(i<0)continue;const warning=clean(t.slice(i)).split(/\b(?:nutrition facts|distributed by|serving size|directions)\b/i)[0].slice(0,500);if(warning)found.set(warning.toLowerCase().replace(/[.\s]+$/,''),warning);}return [...found.values()].join(' | ');
 }
+// Vegan cross-contact display only. Keep full source statements and general allergen data intact.
+function vvAnimalCrossContactNames(raw){
+ let t=String(raw??'').toLowerCase().replace(/\b[a-z]{2,3}:(?=[a-z])/g,'').replace(/[-_]/g,' ');
+ t=stripPlant(t)
+  .replace(/\b(?:plant based|plant derived|vegan|vegetable|non dairy|dairy free|egg free|meat free|fish free|mock|imitation)\s+(?:milk|dairy|cheese|cream|butter|eggs?|meat|fish|chicken|beef|pork|gelatin|collagen|honey)\b/g,'plant alternative')
+  .replace(/\b(?:milk|dairy|egg|meat|fish|shellfish|gelatin|animal ingredient)s?\s+free\b/g,'')
+  .replace(/\b(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|peanut|pistachio|sunflower|sesame|cocoa|cacao|shea|nut|plant)\s+(?:milk|butter|cream|cheese|yogurt|yoghurt|whey|protein)\b/g,'plant alternative')
+  .replace(/\b(?:milk thistle|milkweed|cream of tartar|cream soda|butter beans?|butternut|eggplant|coconut milk|apple butter|mushroom oyster|oyster mushrooms?)\b/g,'plant ingredient');
+ const rules=[
+  ['milk',/\b(?:milk|dairy|whey|casein(?:ates?)?|lactose|buttermilk|cheese|yogurt|yoghurt|ghee|milkfat|cream|butter|custard)\b/],
+  ['eggs',/\b(?:eggs?|albumen|ovalbumin)\b/],
+  ['fish',/\b(?:fish|fishmeal|anchov(?:y|ies)|salmon|tuna|cod|trout|sardines?|bonito|mackerel|herring|pollock|tilapia|isinglass)\b/],
+  ['shellfish',/\b(?:shellfish|crustaceans?|mollus[ck]s?|shrimp|prawns?|crabs?|lobsters?|oysters?|clams?|mussels?|scallops?|squid|octopus|krill|cuttlefish)\b/],
+  ['meat',/\b(?:meat|poultry|beef|pork|chicken|turkey|veal|lamb|mutton|bacon|ham|duck|goose|venison|animal digest)\b/],
+  ['animal fats',/\b(?:animal fats?|lard|tallow|suet|lanolin)\b/],
+  ['honey',/\bhoney\b/],['bee products',/\b(?:beeswax|propolis|royal jelly|cera alba|cera flava|e901)\b/],
+  ['gelatin',/\b(?:gelatin|gelatine)\b/],['carmine',/\b(?:carmine|cochineal|carminic acid|e120|ci\s?75470)\b/],
+  ['shellac',/\b(?:shellac|confectioner'?s glaze|e904)\b/],['animal-derived proteins',/\b(?:collagen|keratin|elastin|animal proteins?)\b/],
+  ['animal-derived minerals',/\b(?:coral calcium|bone meal|bone calcium|eggshell|oyster shell)\b/],['other animal-derived ingredients',/\b(?:animal derived ingredients?|animal byproducts?|animal products?)\b/]
+ ];
+ return rules.filter(([,pattern])=>pattern.test(t)).map(([label])=>label);
+}
+function vvCrossContactList(names){return names.length<2?names.join(''):names.length===2?names.join(' and '):names.slice(0,-1).join(', ')+', and '+names[names.length-1];}
+function vvAnimalCrossContactDetail(raw,ext,row){
+ const groups={facility:new Set(),equipment:new Set(),traces:new Set()};
+ const explicit=vvPublicAdvisory(raw,ext?.ingredients_text_en||ext?.ingredients_text,row?.ingredients);
+ for(const part of explicit.split(/\s*\|\s*|[.;\n]+/)){
+  // Split separate precautionary statements rather than treating all traces as a facility claim.
+  const clauses=/^\s*[a-z ,&-]+?\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\b/i.test(part)?[part]:part.split(/\b(?=may\s+(?:also\s+)?contain\b|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\b)/i);
+  for(const clause of clauses){
+   if(vvAdvisoryIndex(clause)<0)continue;
+   const key=/\b(?:equipment|lines?)\b/i.test(clause)?'equipment':/\b(?:facility|factory)\b|\b(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}plant\b|\bplant\s+(?:that\s+)?(?:also\s+)?(?:handles|processes|manufactures)\b/i.test(clause)?'facility':'traces';
+   for(const name of vvAnimalCrossContactNames(clause))groups[key].add(name);
+  }
+ }
+ const traces=vvDisplayAllergens(ext?.traces_tags,ext?.traces_from_ingredients,ext?.traces,row?.traces_tags,row?.traces_from_ingredients,row?.traces);
+ for(const name of vvAnimalCrossContactNames(traces))groups.traces.add(name);
+ // Avoid repeating a risk already stated in the more specific package warning.
+ for(const name of [...groups.facility,...groups.equipment])groups.traces.delete(name);
+ return [groups.facility.size?'Manufactured in a facility that also processes '+vvCrossContactList([...groups.facility]):'',groups.equipment.size?'Reported shared-equipment cross-contact with '+vvCrossContactList([...groups.equipment]):'',groups.traces.size?'Reported possible traces: '+vvCrossContactList([...groups.traces]):''].filter(Boolean).join(' | ');
+}
+function vvCrossContactText(raw,ext,cloudRow){return vvAnimalCrossContactDetail(raw,ext,cloudRow);}
 function vvShowPublicCrossContact(raw,ext,row){
  const explicit=vvPublicAdvisory(raw,ext?.ingredients_text_en||ext?.ingredients_text,row?.ingredients);
  const traces=vvDisplayAllergens(ext?.traces_tags,ext?.traces_from_ingredients,ext?.traces,row?.traces_tags,row?.traces_from_ingredients,row?.traces);
- const detail=[explicit,traces!=='Not listed'?'Reported possible traces: '+traces:''].filter(Boolean).join(' | ');
- const el=$('vvPublicCrossContact');el.hidden=!detail;el.textContent=detail?'⚠️ Possible cross-contact: '+detail+' Shared-facility or equipment warnings do not change the ingredient-based vegan status.':'';
+ const detail=vvAnimalCrossContactDetail(raw,ext,row);
+ const el=$('vvPublicCrossContact');el.hidden=!detail;el.textContent=detail?'⚠️ Possible cross-contamination: '+detail+'. This does not affect the product’s ingredient-based vegan status.':'';
  $('vvAdminCrossContact').value=vvPublicAdvisory(row?.ingredients)||explicit||(traces!=='Not listed'?'May contain: '+traces:'');
 }
 function parseIngredients(raw){let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);const stop=/\b(?:may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
