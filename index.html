@@ -1204,6 +1204,50 @@ async function vvIOSFocus(track,current){
   await track.applyConstraints({...previous,advanced:[...(previous.advanced||[]),{focusMode:'continuous'}]});
  }catch{} // Camera remains usable if Safari does not expose or accept focus controls.
 }
+// Independent iOS-only UPC-A/EAN-13/EAN-8 reader. No additional network dependency.
+// Reads native camera pixels, checks guard patterns, quiet zones, parity and GTIN checksum.
+const vvIOSRetailL=['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'];
+const vvIOSRetailParity=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+const vvIOSRetailPatterns=vvIOSRetailL.flatMap((p,d)=>[{d,t:'L',w:[...p].map(Number)},{d,t:'G',w:[...p].reverse().map(Number)}]);
+function vvIOSRetailChecksum(code){let sum=0;for(let i=code.length-2,k=3;i>=0;i--,k=4-k)sum+=Number(code[i])*k;return (10-sum%10)%10===Number(code.at(-1));}
+function vvIOSRetailRuns(line,threshold){const runs=[];let dark=line[0]<threshold,n=1;for(let i=1;i<line.length;i++){const b=line[i]<threshold;if(b===dark)n++;else{runs.push({dark,n});dark=b;n=1;}}runs.push({dark,n});return runs;}
+function vvIOSRetailDecodeRuns(r){
+ const sum=(i,n)=>{let s=0;for(let j=i;j<i+n;j++)s+=r[j].n;return s;};
+ const guard=(i,n,u)=>{for(let j=i;j<i+n;j++)if(Math.abs(r[j].n/u-1)>.55)return false;return true;};
+ const digit=(i,u,allowG)=>{const total=sum(i,4),local=total/7;if(local/u<.70||local/u>1.40)return null;let best=null,score=Infinity,second=Infinity;for(const p of vvIOSRetailPatterns){if(!allowG&&p.t==='G')continue;let e=0,max=0;for(let j=0;j<4;j++){const v=Math.abs(r[i+j].n/local-p.w[j]);e+=v;max=Math.max(max,v);}if(max>.72)continue;if(e<score){second=score;score=e;best=p;}else if(e<second)second=e;}return score<=1.65&&second-score>.12?best:null;};
+ const found=new Set();
+ for(let i=1;i+42<r.length;i++){
+  if(!r[i].dark||r[i-1].dark)continue;
+  const u=sum(i,3)/3;if(u<1.1||r[i-1].n<4*u||!guard(i,3,u))continue;
+  for(const half of [6,4]){
+   const mid=i+3+half*4,end=mid+5+half*4,after=end+3;
+   if(after>=r.length||r[after].dark||r[after].n<4*u||!guard(mid,5,u)||!guard(end,3,u))continue;
+   let left='',right='',parity='',ok=true;
+   for(let j=0;j<half;j++){const a=digit(i+3+j*4,u,half===6),b=digit(mid+5+j*4,u,false);if(!a||!b){ok=false;break;}left+=a.d;right+=b.d;parity+=a.t;}
+   if(!ok)continue;
+   const lead=half===6?vvIOSRetailParity.indexOf(parity):0;if(lead<0)continue;
+   const code=(half===6?String(lead):'')+left+right;
+   if(vvIOSRetailChecksum(code))found.add(code.length===13&&code[0]==='0'?code.slice(1):code);
+  }
+ }
+ return [...found];
+}
+function vvIOSRetailDecodeLine(line){let lo=255,hi=0;for(const x of line){lo=Math.min(lo,x);hi=Math.max(hi,x);}if(hi-lo<45)return [];const found=new Set();for(const f of [.50,.38,.62]){const runs=vvIOSRetailRuns(line,lo+(hi-lo)*f);for(const code of vvIOSRetailDecodeRuns(runs))found.add(code);for(const code of vvIOSRetailDecodeRuns(runs.slice().reverse()))found.add(code);}return [...found];}
+function vvIOSRetailReadPixels(data,w,h){
+ const votes=new Map();
+ for(const vertical of [false,true]){
+  const length=vertical?h:w,cross=vertical?w:h;
+  for(const pos of [.2,.3,.4,.45,.5,.55,.6,.7,.8]){
+   for(const slope of [0,-.075,.075]){
+    const row=new Uint8Array(length);const center=Math.round((cross-1)*pos);
+    for(let i=0;i<length;i++){const j=Math.max(0,Math.min(cross-1,Math.round(center+(i-(length-1)/2)*slope)));const k=4*(vertical?i*w+j:j*w+i);row[i]=(data[k]*77+data[k+1]*150+data[k+2]*29)>>8;}
+    for(const code of vvIOSRetailDecodeLine(row)){if(!votes.has(code))votes.set(code,new Set());votes.get(code).add((vertical?'v':'h')+pos);}
+   }
+  }
+ }
+ const winners=[...votes].filter(([,v])=>v.size>=2).sort((a,b)=>b[1].size-a[1].size);
+ return winners.length===1?winners[0][0]:null;
+}
 async function vvStartIOSCamera(){
  vvIOSScanGuide(false);
  if(scanBusy)return;scanBusy=true;
@@ -1233,6 +1277,23 @@ async function vvStartIOSCamera(){
   // iPhone-only diagnostic: distinguish live video, decoder attempts and decode failures.
   let vvDecodeAttempts=0,vvOriginalAttempts=0,vvLastDecodeError='',vvDiagnosticTimer=null;
   let vvOriginalReadyAt=0;
+  let vvRetailAttempts=0,vvRetailTimer=null,vvRetailCanvas=null,vvRetailPrevious=null,vvRetailPreviousAt=0;
+  const vvReadRetail=()=>{
+   if(!current()||scanner!==instance||recognized){clearInterval(vvRetailTimer);return;}
+   const video=$('reader').querySelector('video');
+   if(!ready||!video||video.readyState<2||!video.videoWidth||!video.videoHeight)return;
+   try{
+    if(!vvRetailCanvas)vvRetailCanvas=document.createElement('canvas');
+    const w=video.videoWidth,h=video.videoHeight;
+    if(vvRetailCanvas.width!==w)vvRetailCanvas.width=w;
+    if(vvRetailCanvas.height!==h)vvRetailCanvas.height=h;
+    const ctx=vvRetailCanvas.getContext('2d',{willReadFrequently:true});if(!ctx)return;
+    ctx.drawImage(video,0,0,w,h);vvRetailAttempts++;
+    const code=vvIOSRetailReadPixels(ctx.getImageData(0,0,w,h).data,w,h),now=Date.now();
+    if(code&&code===vvRetailPrevious&&now-vvRetailPreviousAt<1800){void handleCode(instance,code);return;}
+    vvRetailPrevious=code;vvRetailPreviousAt=now;
+   }catch{vvRetailPrevious=null;}
+  };
   const vvDecodeFailure=message=>{vvDecodeAttempts++;if(vvDecodeAttempts===1||vvDecodeAttempts%25===0)vvLastDecodeError=String(message||'No barcode decoded').slice(0,110);};
   const vvUpdateDiagnostic=()=>{
    if(!current()||scanner!==instance||recognized){clearInterval(vvDiagnosticTimer);return;}
@@ -1241,6 +1302,7 @@ async function vvStartIOSCamera(){
    const dimensions=video&&video.videoWidth?video.videoWidth+'×'+video.videoHeight:'not ready';
    $('cameraNotice').textContent='iPhone scanner diagnostic — camera: '+(track?.readyState||'unknown')+
     '; video: '+dimensions+'; decode attempts: '+vvDecodeAttempts+'; original-frame attempts: '+vvOriginalAttempts+
+    '; independent UPC/EAN attempts: '+vvRetailAttempts+
     '; focus: '+(track?.getSettings?.().focusMode||'automatic / not reported')+
     (vvLastDecodeError?'; last result: '+vvLastDecodeError:'; waiting for decoder')+
     '. Hold a barcode in view for 5 seconds and report these values.';
@@ -1275,6 +1337,7 @@ async function vvStartIOSCamera(){
   void vvIOSFocus(track,()=>current()&&scanner===instance&&!recognized);
   vvIOSScanGuide(true);
   vvUpdateDiagnostic();vvDiagnosticTimer=setInterval(vvUpdateDiagnostic,1200);
+  vvRetailTimer=setInterval(vvReadRetail,450);
   requestAnimationFrame(()=>{if(current()&&scanner===instance)$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
   scanBusy=false;
   if(pendingCode!==null)void handleCode(instance,pendingCode);
