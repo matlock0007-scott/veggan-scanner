@@ -322,7 +322,7 @@ function vvInternational(a){return (a.countries||[]).some(t=>/^en:[a-z][a-z-]+$/
 function vvMarketMatch(a,region){return region==='world'?vvInternational(a):(a.countries||[]).includes('en:united-states');}
 function vvRegionRank(rows,region){return rows.filter(a=>vvMarketMatch(a,region));}
 
-async function vvGeneralSource(kind,q,region,page=1,market=''){const key=[kind,q,kind==='category'?(market||'global'):kind==='text'?(market?region+':'+market:region):'shared',page].join('|');const saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const fields='code,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,countries_tags,categories_tags,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images,nutriments';if(kind==='cloud'){const words=vvAltNormalized(q).split(' ').filter(w=>w&&w!=='and'&&w!=='with');if(!words.length)return {rows:[],more:false};const pageSize=1000;const rows=await request('/rest/v1/products?select=*&vegan_status=ilike.Vegan&product_name=ilike.'+encodeURIComponent('*'+words.join('*')+'*')+'&order=barcode.asc&limit='+pageSize+'&offset='+((page-1)*pageSize));return {rows:(Array.isArray(rows)?rows:[]).map(p=>vvAltRow(p,'Verified Vegan')).filter(Boolean),more:Array.isArray(rows)&&rows.length===pageSize};}const params=new URLSearchParams({page_size:'100',page:String(page),fields});let url;if(kind==='category'){params.set('categories_tags',q);if(market)params.set('countries_tags','en:'+market);url='https://world.openfoodfacts.org/api/v2/search?'+params;}else{params.set('search_terms',q);if(region==='us'||market){params.set('tagtype_0','countries');params.set('tag_contains_0','contains');params.set('tag_0',region==='us'?'united-states':market);}params.set('search_simple','1');params.set('action','process');params.set('json','1');url='https://world.openfoodfacts.org/cgi/search.pl?'+params;}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok){const error=Error('Search HTTP '+r.status);error.status=r.status;throw error;}const data=await r.json();if(!Array.isArray(data.products))throw Error('Invalid product search response');return {rows:data.products.map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean),more:Number.isFinite(Number(data.count))?Number(data.count)>page*100:data.products.length===100};}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}}
+async function vvGeneralSource(kind,q,region,page=1,market=''){const key=[kind,q,kind==='category'?(market||'global'):kind==='text'?region:'shared',page].join('|');const saved=vvGeneralRecent.get(key);if(saved&&Date.now()-saved.time<300000)return saved.data;if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);const job=(async()=>{const fields='code,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,countries_tags,categories_tags,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images,nutriments';if(kind==='cloud'){const words=vvAltNormalized(q).split(' ').filter(w=>w&&w!=='and'&&w!=='with');if(!words.length)return {rows:[],more:false};const pageSize=1000;const rows=await request('/rest/v1/products?select=*&vegan_status=ilike.Vegan&product_name=ilike.'+encodeURIComponent('*'+words.join('*')+'*')+'&order=barcode.asc&limit='+pageSize+'&offset='+((page-1)*pageSize));return {rows:(Array.isArray(rows)?rows:[]).map(p=>vvAltRow(p,'Verified Vegan')).filter(Boolean),more:Array.isArray(rows)&&rows.length===pageSize};}const params=new URLSearchParams({page_size:'100',page:String(page),fields});let url;if(kind==='category'){params.set('categories_tags',q);if(market)params.set('countries_tags','en:'+market);url='https://world.openfoodfacts.org/api/v2/search?'+params;}else{params.set('search_terms',q);if(region==='us'){params.set('tagtype_0','countries');params.set('tag_contains_0','contains');params.set('tag_0','united-states');}params.set('search_simple','1');params.set('action','process');params.set('json','1');url='https://world.openfoodfacts.org/cgi/search.pl?'+params;}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const r=await vvSearchFetch(url,{signal:controller.signal,headers:{Accept:'application/json'}});if(!r.ok){const error=Error('Search HTTP '+r.status);error.status=r.status;throw error;}const data=await r.json();if(!Array.isArray(data.products))throw Error('Invalid product search response');return {rows:data.products.map(p=>vvAltRow(p,'Open Food Facts')).filter(Boolean),more:Number.isFinite(Number(data.count))?Number(data.count)>page*100:data.products.length===100};}finally{clearTimeout(timer);}})();vvGeneralInFlight.set(key,job);try{const data=await job;vvGeneralRecent.set(key,{time:Date.now(),data});if(vvGeneralRecent.size>40)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return data;}finally{vvGeneralInFlight.delete(key);}}
 function vvSameBrand(a,brand){
  const tokens=x=>vvAltNormalized(x).split(/\s+/).filter(w=>w&&!['the','company','foods','food','inc','llc'].includes(w));
  const want=tokens(brand),have=tokens(a.brand||'');
@@ -505,27 +505,28 @@ function vvAltOrderedGroups(groups,term,type,brand){
  const ordered=pool.sort(compare);const close=ordered.filter(a=>tier(a)===0),related=ordered.filter(a=>tier(a)!==0);
  return {sameBrand:close.filter(a=>vvSameBrand(a,brand)),exact:close.filter(a=>!vvSameBrand(a,brand)),related,other:groups.other,fallback:groups.fallback};
 }
-// International search: target the specific product before broad category queries.
-function vvWorldFocusedJobs(term,type,brand){
- const specific=vvAltWords(term).filter(w=>!['organic','natural','premium','original','classic','traditional','signature','mix','flavor','flavour','pack'].includes(w)).join(' ');
- const queries=[...new Set([specific||term,brand?brand+' '+(specific||term):''].map(vvAltNormalized).filter(Boolean))];
- const jobs=[];
- for(const market of vvInternationalMarkets.slice(0,3).map(t=>t.slice(3))){
-   for(const q of queries)jobs.push({kind:'text',q,page:1,market});
- }
- return jobs;
-}
-function vvWorldOrderedGroups(groups,term,type,brand){
+// International relevance: preserve a specific product's distinguishing words.
+// Broad category matches alone are not a successful specific-product search.
+function vvWorldQualifiedGroups(groups,term,type,brand){
  const base=vvAltOrderedGroups(groups,term,type,brand);
- const words=vvAltWords(term).filter(w=>!['organic','natural','premium','original','classic','traditional','signature','mix','flavor','flavour','pack'].includes(w));
- const hit=a=>{const have=new Set(vvAltWords(a.name));return words.filter(w=>have.has(w)).length;};
- const strict=a=>words.length>0&&hit(a)===words.length;
+ const qualifiers=vvAltQualifierWords(term,type);
+ if(!qualifiers.length)return base;
  const all=[...base.sameBrand,...base.exact,...base.related];
- const close=all.filter(strict),rest=all.filter(a=>!strict(a));
- if(!close.length)return base;
- const closeCodes=new Set(close.map(a=>vvCanonical(a.code)));
- const compare=(a,b)=>hit(b)-hit(a)||Number(vvSameBrand(b,brand))-Number(vvSameBrand(a,brand))||Number(b.source==='Verified Vegan')-Number(a.source==='Verified Vegan')||vvCanonical(a.code).localeCompare(vvCanonical(b.code));
- return {...base,sameBrand:close.filter(a=>vvSameBrand(a,brand)).sort(compare),exact:close.filter(a=>!vvSameBrand(a,brand)).sort(compare),related:rest.filter(a=>!closeCodes.has(vvCanonical(a.code))).sort(compare)};
+ const has=a=>{const words=new Set(vvAltWords(a.name));return qualifiers.filter(w=>words.has(w)).length;};
+ const strict=all.filter(a=>has(a)===qualifiers.length);
+ const partial=all.filter(a=>has(a)>0&&has(a)<qualifiers.length&&vvAltWords(a.name).includes(qualifiers[qualifiers.length-1]));
+ const rest=all.filter(a=>!strict.includes(a)&&!partial.includes(a));
+ // Only display generic category fallback after a genuine specific match exists.
+ // An empty specific result is more useful than unrelated items presented alone.
+ return {sameBrand:strict.filter(a=>vvSameBrand(a,brand)),exact:strict.filter(a=>!vvSameBrand(a,brand)),related:[...partial,...(strict.length?rest:[])],other:strict.length?base.other:[],fallback:strict.length?base.fallback:[]};
+}
+function vvWorldSpecificQueries(term,type){
+ const qualifiers=vvAltQualifierWords(term,type);
+ if(!qualifiers.length)return [];
+ const words=vvAltWords(term).filter(w=>!['organic','natural','premium','traditional','signature','mix','seasoning','spice','blend','powder','flavor','flavour','pack'].includes(w));
+ // Preserve the original name order, then try a shorter core phrase and a
+ // meaningful partial phrase (e.g. a flavor plus the product type).
+ return [...new Set([words.join(' '),qualifiers.join(' ')+' '+type,qualifiers[qualifiers.length-1]+' '+type].map(vvAltNormalized).filter(Boolean))];
 }
 async function vvFindAlternatives(mode="scanned"){
  const isOther=mode==='other';const queryEl=$(isOther?'vvOtherQuery':'vvAlternativesQuery'),regionEl=$(isOther?'vvOtherRegion':'vvAlternativesRegion'),searchEl=$(isOther?'vvOtherSearch':'vvAlternativesSearch');
@@ -539,7 +540,7 @@ async function vvFindAlternatives(mode="scanned"){
  if(general&&!isOther&&!info.rule&&!info.known&&!info.meal&&/^(?:(?:original|classic|traditional|special|signature|natural) )?(?:sauce|dressing|spread|condiment)$/.test(term)){const full=vvTypeInfo($('brand').value+' '+$('productName').value);if(full.rule)Object.assign(info,full);}
  const meal=general?info.meal:!pastaShapeSearch&&vvAltMeal(term);let unavailable=false,rows=[];
  const region=regionEl.value;
- const cacheKey=(region==='world'?'vv-alt-world-v11:':'vv-alt-stable-v10:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
+ const cacheKey=(region==='world'?'vv-alt-world-v12:':'vv-alt-stable-v10:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
  let cached=[],saved=null;
  try{saved=JSON.parse(localStorage.getItem(cacheKey)||'null');if(saved&&Array.isArray(saved.rows)&&Date.now()-(saved.originTime||saved.time)<86400000){cached=saved.rows.filter(vvAltEligible);if(general){dynamicTags=vvSpecificTags(saved.tags);const savedRule=vvTypeRules.find(r=>r[1]===saved.rule);if(savedRule&&!info.rule&&!info.known&&!info.meal)info.rule=savedRule;}}}catch{}
  if(cached.length){rows=cached.slice();note.textContent='Showing saved matches while checking for more…';}
@@ -552,7 +553,7 @@ async function vvFindAlternatives(mode="scanned"){
  const eligible=filtered.filter(vvAltEligible);
  const type=vvPrimaryType(term,info||vvTypeInfo(term),dynamicTags);const exactType=a=>vvAltMatches(a.name,type)||(type==='eggs'&&/\begg\b/.test(vvAltNormalized(a.name)));const groups=general&&!meal?(()=>{const exact=vvAltRank(eligible,a=>vvGeneralMatch(a,term,info,dynamicTags)&&exactType(a),type),seen=new Set(exact.map(a=>vvCanonical(a.code)));return {exact,related:vvAltRank(eligible,a=>!seen.has(vvCanonical(a.code))&&vvGeneralMatch(a,term,info,dynamicTags),type),other:[],fallback:[]};})():vvAltGroups(eligible,term);
  const brandFocus=!isOther?$('brand').value:'';
- const {sameBrand,exact,related,other,fallback}=(region==='world'?vvWorldOrderedGroups:vvAltOrderedGroups)(groups,term,type,brandFocus),all=[];
+ const {sameBrand,exact,related,other,fallback}=(region==='world'&&general?vvWorldQualifiedGroups:vvAltOrderedGroups)(groups,term,type,brandFocus),all=[];
  const addGroup=(label,items)=>vvRegionRank(items,region).forEach(a=>all.push({label,a}));
  addGroup('Same-brand closest product matches',sameBrand);
  addGroup('Closest product matches',exact);
@@ -572,7 +573,7 @@ async function vvFindAlternatives(mode="scanned"){
  const next=document.createElement('button');next.type='button';next.className='secondary';next.textContent='Next 10';next.disabled=currentPage>=pages-1;next.onclick=()=>{currentPage++;render(true);};nav.append(prev,indicator,jump,next);results.append(nav);}
  cardMemo=nextCards;}
  if(!final){note.textContent=all.length?'Showing available matches; checking remaining sources…':'Searching for vegan alternatives…';return;}
- note.textContent=all.length?all.length+' matching products found in searched records; showing up to 10 per page. Ingredient screening is not certification; check current packaging. Products without ingredient lists require verification. Results are independent of advertising.'+(unavailable?' Some sources were unavailable; showing confirmed matches only. Try again to check remaining sources.':''):(unavailable?'Search incomplete: a database is unavailable or temporarily rate limited. No matches confirmed yet; try again later.':'No matching products found in available databases.')+(region==='us'?' Try Outside the US for more results.':'');}
+ note.textContent=all.length?all.length+' matching products found in searched records; showing up to 10 per page. Ingredient screening is not certification; check current packaging. Products without ingredient lists require verification. Results are independent of advertising.'+(unavailable?' Some sources were unavailable; showing confirmed matches only. Try again to check remaining sources.':''):(unavailable?'Search incomplete: a database is unavailable or temporarily rate limited. No matches confirmed yet; try again later.':(region==='world'&&general&&vvAltQualifierWords(term,type).length?'No close matching products with confirmed non-US market information found in available databases.':'No matching products found in available databases.'))+(region==='us'?' Try Outside the US for more results.':'');}
 
  try{
    const active=()=>serial===(isOther?vvOtherSerial:vvAlternativeSerial);
@@ -600,11 +601,12 @@ async function vvFindAlternatives(mode="scanned"){
    const plan=cloudTerms.map(q=>({kind:'cloud',q,page:1,market:''}));
    // Search same-brand variants and multiple category synonyms in both markets.
    const externalTerms=[brandTerm?brandTerm+' '+term:'',term,focus,extra,...queries,brandTerm].map(vvAltNormalized).filter(Boolean);
-   const textJobs=[...new Set(externalTerms)].slice(0,6).map(q=>({kind:'text',q,page:1,market:''}));
-   if(region==='world'){
-     // Retain the global queries; interleave country-targeted full-product searches ahead of broad terms.
-     plan.push(...textJobs.slice(0,2),...vvWorldFocusedJobs(term,type,brandTerm),...textJobs.slice(2));
-   }else plan.push(...textJobs);
+   if(region==='world'&&general){
+     const focused=vvWorldSpecificQueries(term,type);
+     // Do not let broad category/brand queries crowd the specific queries out.
+     const ordered=[...new Set([term,...focused,...externalTerms])];
+     for(const q of ordered.slice(0,Math.max(6,focused.length+6)))plan.push({kind:'text',q,page:1,market:''});
+   }else for(const q of [...new Set(externalTerms)].slice(0,6))plan.push({kind:'text',q,page:1,market:''});
    if(tag)plan.push({kind:'category',q:tag,page:1,market:region==='us'?'united-states':''});
    function combine(batches){
      const map=new Map();for(const a of batches.flat()){if(!vvAltEligible(a))continue;const k=vvCanonical(a.code),old=map.get(k);
@@ -628,7 +630,7 @@ async function vvFindAlternatives(mode="scanned"){
      batches[i]=q.kind==='cloud'?first.rows:await vvExcludeCloudConflicts(first.rows);if(!active())return;rows=combine([...batches.filter(Boolean),cached]);scheduleRender();
      // Search the complete matching Supabase result set, not a fixed 200-product sample.
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
-     if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind==='cloud'?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...(region==='world'&&q.kind==='text'&&q.market?await vvExcludeCloudConflicts(next.rows):next.rows));if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
+     if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=q.kind==='cloud'?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...(region==='world'&&q.kind!=='cloud'?await vvExcludeCloudConflicts(next.rows):next.rows));if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
    }catch(e){failed.add(i);}};
    const cloudJobs=plan.map((q,i)=>q.kind==='cloud'?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;await Promise.all([...Array.from({length:Math.min(3,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(4,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
    if(!active())return;
@@ -982,6 +984,43 @@ function vvIOSScanGuide(show){
 }
 // Apple mobile: use the whole video frame (no forced 16:9 or cropped scan box),
 // with the bundled ZXing decoder instead of experimental native barcode detection.
+// The live library resamples to preview size. A second, offscreen file decoder
+// periodically reads the original camera pixels without altering the live preview.
+let vvIOSFileDecoder=null,vvIOSFileBusy=false;
+async function vvIOSReadOriginalFrame(video,opts,current){
+ if(vvIOSFileBusy||!current()||!video||video.readyState<2||!video.videoWidth||!video.videoHeight)return null;
+ vvIOSFileBusy=true;
+ try{
+  const canvas=document.createElement('canvas');
+  const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
+  canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+  const context=canvas.getContext('2d');if(!context)return null;
+  context.drawImage(video,0,0,canvas.width,canvas.height);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  if(!blob||!current())return null;
+  if(!vvIOSFileDecoder){
+   let host=document.getElementById('vvIOSOriginalFrameReader');
+   if(!host){host=document.createElement('div');host.id='vvIOSOriginalFrameReader';host.hidden=true;host.style.display='none';host.setAttribute('aria-hidden','true');document.body.appendChild(host);}
+   vvIOSFileDecoder=new Html5Qrcode(host.id,opts);
+  }
+  if(typeof vvIOSFileDecoder.scanFileV2!=='function')return null;
+  const result=await vvIOSFileDecoder.scanFileV2(new File([blob],'barcode.png',{type:'image/png'}),false);
+  return current()?result?.decodedText||null:null;
+ }catch{return null;}
+ finally{
+  try{vvIOSFileDecoder?.clear();}catch{}
+  vvIOSFileBusy=false;
+ }
+}
+async function vvIOSFocus(track,current){
+ try{
+  if(!track||!current()||!track.getCapabilities||!track.applyConstraints)return;
+  const caps=track.getCapabilities();
+  if(!Array.isArray(caps.focusMode)||!caps.focusMode.includes('continuous')||track.getSettings?.().focusMode==='continuous')return;
+  const previous=track.getConstraints?.()||{};
+  await track.applyConstraints({...previous,advanced:[...(previous.advanced||[]),{focusMode:'continuous'}]});
+ }catch{} // Camera remains usable if Safari does not expose or accept focus controls.
+}
 async function vvStartIOSCamera(){
  vvIOSScanGuide(false);
  if(scanBusy)return;scanBusy=true;
@@ -1009,7 +1048,8 @@ async function vvStartIOSCamera(){
    await lookup(code);
   };
   // iPhone-only diagnostic: distinguish live video, decoder attempts and decode failures.
-  let vvDecodeAttempts=0,vvLastDecodeError='',vvDiagnosticTimer=null;
+  let vvDecodeAttempts=0,vvOriginalAttempts=0,vvLastDecodeError='',vvDiagnosticTimer=null;
+  let vvOriginalReadyAt=0;
   const vvDecodeFailure=message=>{vvDecodeAttempts++;if(vvDecodeAttempts===1||vvDecodeAttempts%25===0)vvLastDecodeError=String(message||'No barcode decoded').slice(0,110);};
   const vvUpdateDiagnostic=()=>{
    if(!current()||scanner!==instance||recognized){clearInterval(vvDiagnosticTimer);return;}
@@ -1017,13 +1057,21 @@ async function vvStartIOSCamera(){
    const track=video?.srcObject?.getVideoTracks?.()[0];
    const dimensions=video&&video.videoWidth?video.videoWidth+'×'+video.videoHeight:'not ready';
    $('cameraNotice').textContent='iPhone scanner diagnostic — camera: '+(track?.readyState||'unknown')+
-    '; video: '+dimensions+'; decode attempts: '+vvDecodeAttempts+
+    '; video: '+dimensions+'; decode attempts: '+vvDecodeAttempts+'; original-frame attempts: '+vvOriginalAttempts+
+    '; focus: '+(track?.getSettings?.().focusMode||'automatic / not reported')+
     (vvLastDecodeError?'; last result: '+vvLastDecodeError:'; waiting for decoder')+
     '. Hold a barcode in view for 5 seconds and report these values.';
+   if(ready&&Date.now()>=vvOriginalReadyAt&&!vvIOSFileBusy&&video?.readyState>=2&&video.videoWidth&&video.videoHeight){
+    vvOriginalAttempts++;
+    const source=instance;
+    const active=()=>current()&&scanner===source&&!recognized;
+    void vvIOSReadOriginalFrame(video,opts,active).then(code=>{if(code&&active())return handleCode(source,code);}).catch(()=>{});
+   }
   };
   const config={fps:10,disableFlip:false};
+  const highResolutionConfig={...config,videoConstraints:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}};
   const first=instance;
-  try{await first.start({facingMode:'environment'},config,code=>handleCode(first,code),vvDecodeFailure);}
+  try{await first.start({facingMode:'environment'},highResolutionConfig,code=>handleCode(first,code),vvDecodeFailure);}
   catch(firstError){
    if(!current())return;
    await vvIOSRelease(instance);
@@ -1039,6 +1087,9 @@ async function vvStartIOSCamera(){
   }
   if(!current())return;
   vvIOSStarting=null;ready=true;
+  vvOriginalReadyAt=Date.now()+2400;
+  const track=$('reader').querySelector('video')?.srcObject?.getVideoTracks?.()[0];
+  void vvIOSFocus(track,()=>current()&&scanner===instance&&!recognized);
   vvIOSScanGuide(true);
   vvUpdateDiagnostic();vvDiagnosticTimer=setInterval(vvUpdateDiagnostic,1200);
   requestAnimationFrame(()=>{if(current()&&scanner===instance)$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
