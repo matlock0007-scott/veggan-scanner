@@ -909,7 +909,7 @@ async function vvFoodLookup(b){
  if(!found.length)return null;
  const score=p=>(quality(p.ingredients_text_en||p.ingredients_text)?100:0)+(p.image_front_url?30:0)+(p.product_name?15:0)+(p.brands?10:0)+(Object.keys(p.nutriments||{}).length?15:0);
  found.sort((a,b)=>score(b)-score(a));
- const best={...found[0],nutriments:{...(found[0].nutriments||{})},_vvNutritionRecords:found};
+ const best={...found[0],nutriments:{...(found[0].nutriments||{})}};
  for(const other of found.slice(1)){
   // Fill missing fields only from records of the same exact barcode.
   for(const key of ['product_name','product_name_en','generic_name','generic_name_en','brands','ingredients_text_en','ingredients_text','image_front_url','image_url','serving_size','quantity','product_quantity','product_quantity_unit','serving_quantity','serving_quantity_unit','servings_count','servings_per_container','nutrition_data_per','net_weight','net_quantity','package_size','package_weight','package_weight_unit','allergens_tags','traces_tags','allergens','traces','allergens_from_ingredients','traces_from_ingredients','ingredients_analysis_tags','categories','countries'])if(!best[key]&&other[key])best[key]=other[key];
@@ -949,7 +949,7 @@ async function externalLookup(b){
   if(p&&p._vvType!=='food')return p;
   if(p&&quality(p.ingredients_text_en||p.ingredients_text)&&p.image_front_url&&Object.keys(p.nutriments||{}).length&&nutritionPortions(nutritionMetadata(p,null)).complete)return p;
   const fallback=await vvFoodLookup(b);
-  if(fallback&&p&&p._vvType==='food'&&sameBarcode(fallback.code||b,p.code||b)){const merged={...fallback};for(const [k,v] of Object.entries(p))if(!['labels_tags','sources'].includes(k)&&(merged[k]==null||merged[k]==='')&&v!=null&&v!=='')merged[k]=v;merged.nutriments={...(p.nutriments||{}),...(fallback.nutriments||{})};merged._vvCertEvidence=[fallback,p];merged._vvNutritionRecords=[fallback,p,...(fallback._vvNutritionRecords||[])];return merged;}
+  if(fallback&&p&&p._vvType==='food'&&sameBarcode(fallback.code||b,p.code||b)){const merged={...fallback};for(const [k,v] of Object.entries(p))if(!['labels_tags','sources'].includes(k)&&(merged[k]==null||merged[k]==='')&&v!=null&&v!=='')merged[k]=v;merged.nutriments={...(p.nutriments||{}),...(fallback.nutriments||{})};merged._vvCertEvidence=[fallback,p];return merged;}
   return fallback||p||await vvOtherExactSources(b);
  })();
  vvExternalPending.set(key,job);
@@ -1041,10 +1041,7 @@ async function vvScanSourceLookup(b){
   result._vvPhotoSource=otherImage?otherImage._source:'';
  }
  // Nutrition metadata may be recovered from other matching catalog rows without changing identity or vegan evidence.
- const nutritionCompatible=r=>{const rel=vvImportedIdentityRelation(primary,r);return rel==='match'||rel==='incomplete';};
- const nutritionRows=rows.filter(nutritionCompatible);
- const nutritionExternal=external&&external.code&&sameBarcode(external.code,b)&&(!external._vvType||external._vvType==='food')&&nutritionCompatible(external);
- result._vvNutritionRecords=[...new Set([primary,...nutritionRows])].flatMap(r=>r._vvNutritionRecords||[]).concat(nutritionExternal?[external,...(external._vvNutritionRecords||[]),...(external._vvCertEvidence||[])]:[]);
+ result._vvNutritionRecords=[...new Set([primary,...matching])].flatMap(r=>r._vvNutritionRecords||[]).concat(compatible?[external,...(external._vvCertEvidence||[])]:[]);
  const exactExternal=external&&external.code&&sameBarcode(external.code,b)?external:null;
  result._vvCatalogIssues=vvImportedCatalogIssues(primary,rows,exactExternal);
  result._vvCatalogConflict=result._vvCatalogIssues.length>0;
@@ -1093,7 +1090,7 @@ function vvAllergenText(ext,cloudRow){
 function nutritionAmount(raw){if(raw==null||String(raw).trim()==='')return null;const v=Number(raw);return Number.isFinite(v)&&v>=0?v:null;}
 function nutritionPositive(raw){const n=nutritionAmount(raw);return n>0?n:null;}
 function nutritionMeasure(raw){
- const text=String(raw??'').replace(/(\d),(\d)/g,'$1.$2').replace(/\bfluid\s+ounces?\b/gi,'fl oz').replace(/\bmillilit(?:er|re)s?\b/gi,'ml').replace(/\blit(?:er|re)s?\b/gi,'l').replace(/\bkilograms?\b/gi,'kg').replace(/\bgrams?\b/gi,'g').replace(/\bounces?\b/gi,'oz').replace(/\bpounds?\b/gi,'lb');
+ const text=String(raw??'').replace(/(\d),(\d)/g,'$1.$2');
  const matches=[...text.matchAll(/(\d+(?:\.\d+)?)\s*(fl\.?\s*oz|kg|mg|g|ml|cl|dl|l|lbs?|oz)\b/gi)];
  const metric=matches.find(m=>/^(kg|mg|g|ml|cl|dl|l)$/i.test(m[2]));const m=metric||matches[0];if(!m)return null;
  let v=Number(m[1]),u=m[2].toLowerCase().replace(/[.\s]/g,'');
@@ -1113,7 +1110,7 @@ function nutritionCount(raw){
 function vvNutritionPackage(r){
  const text=v=>{if(typeof v!=='string')return null;return nutritionMeasure(v.replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1'));};
  const structured=(v,u)=>u?nutritionStructured(v,u):null;
- const declared=structured(r.product_quantity,r.product_quantity_unit)||structured(r.net_content,r.net_content_unit)||text(r.net_content)||text(r.netContent)||text(r.packageWeight)||text(r.package_description)||text(r.packageDescription)||text(r.quantity)||text(r.package_weight)||text(r.packageWeight)||text(r.net_weight)||text(r.net_quantity)||text(r.package_size)||structured(r.package_weight,r.package_weight_unit)||structured(r.net_weight,r.net_weight_unit)||structured(r.net_quantity,r.net_quantity_unit);
+ const declared=structured(r.product_quantity,r.product_quantity_unit)||text(r.quantity)||text(r.package_weight)||text(r.packageWeight)||text(r.net_weight)||text(r.net_quantity)||text(r.package_size)||structured(r.package_weight,r.package_weight_unit)||structured(r.net_weight,r.net_weight_unit)||structured(r.net_quantity,r.net_quantity_unit);
  if(declared)return declared;
  for(const value of [r.product_name_en,r.product_name,r.name]){
   const name=String(value||'');
@@ -1121,33 +1118,18 @@ function vvNutritionPackage(r){
   const explicit=name.match(new RegExp(String.raw`\bnet\s+(?:weight|wt\.?|contents?)\s*[:(]?\s*(`+amount+`)`,'i'));
   if(explicit){const v=text(explicit[1]);if(v)return v;}
   // An isolated size suffix is accepted only when it is not a serving/dosage description.
-  if(/\b(?:servings?|per|dose|dosage)\b/i.test(name))continue;
+  if(/\b(?:servings?|per|dose|dosage|protein|fiber|fibre|sugar|caffeine)\b/i.test(name))continue;
   const suffix=name.match(new RegExp(String.raw`(?:[,;]\s*|\(\s*)(`+amount+String.raw`)\s*\)?\s*$`,'i'));
   if(suffix){const v=text(suffix[1]);if(v)return v;}
  }
  return null;
 }
-// Read commonly used nested nutrition/label data without altering the source records.
-function vvNutritionRecordList(ext,cloudRow){
- const e=ext||{},c=cloudRow||{},out=[],seen=new Set();
- const visit=(r,depth=0)=>{if(!r||typeof r!=='object'||seen.has(r)||depth>3)return;seen.add(r);out.push(r);
-  for(const k of ['_vvNutritionRecords','nutrition','nutrition_facts','nutritionFacts','label','label_data','labelData','product_data','raw_data','raw','metadata','data','product']){
-   let v=r[k];if(typeof v==='string'&&/^\s*\{/.test(v)){try{v=JSON.parse(v);}catch{continue;}}if(Array.isArray(v)){for(const x of v)visit(x,depth+1);}else visit(v,depth+1);
-  }
- };visit(e);visit(c);return out;
-}
-// Manufacturer label, keyed strictly to the consumer UPC. Volume, not mass.
-// https://www.torani.com/sugar-free-almond-roca-syrup.html?pr_rd_page=4
-function vvManufacturerNutrition(code){
- if(String(code||'').replace(/^0+/,'')!=='89036321051')return null;
- return {meta:{quantity:'750 ml',serving_size:'30 ml',servings_count:25,nutrition_unit:'ml',carbs_include_fiber:true,carbUpperPerServing:1,nutritionLabelSource:'Torani manufacturer label'},values:{'energy-kcal_serving':5,proteins_serving:0,fiber_serving:0,fat_serving:0,'saturated-fat_serving':0,sugars_serving:0,sodium_serving:.005}};
-}
 function vvNutritionServing(r,unit=null){
- const candidates=[nutritionMeasure(r.serving_size),nutritionMeasure(r.servingSize),nutritionStructured(r.serving_quantity,r.serving_quantity_unit||nutritionMeasure(r.serving_size)?.unit||unit||'g'),(r.serving_size_unit||r.servingSizeUnit)?nutritionStructured(r.serving_size??r.servingSize,r.serving_size_unit||r.servingSizeUnit):null,nutritionMeasure(r.household_serving_fulltext),nutritionMeasure(r.householdServingFullText)];
+ const candidates=[nutritionMeasure(r.serving_size),nutritionMeasure(r.servingSize),nutritionStructured(r.serving_quantity,r.serving_quantity_unit||unit||'g'),(r.serving_size_unit||r.servingSizeUnit)?nutritionStructured(r.serving_size??r.servingSize,r.serving_size_unit||r.servingSizeUnit):null,nutritionMeasure(r.household_serving_fulltext),nutritionMeasure(r.householdServingFullText)];
  return candidates.find(m=>m&&(!unit||m.unit===unit))||null;
 }
 function vvNutritionServings(r){
- for(const value of [r.servings_count,r.servings_per_container,r.servingsPerContainer,r.servingsPerPackage,r.ServingPerContainer,r.servings_per_package,r.nutriments?.servings_per_container]){const n=nutritionCount(value);if(n!=null)return n;}
+ for(const value of [r.servings_count,r.servings_per_container,r.servingsPerContainer,r.nutriments?.servings_per_container]){const n=nutritionCount(value);if(n!=null)return n;}
  for(const value of [r.household_serving_fulltext,r.householdServingFullText,r.serving_size]){
   const m=String(value||'').match(/\b(?:about\s+)?(\d+(?:[.,]\d+)?)\s+servings?\s+per\s+(?:container|package|pack)\b|\bservings?\s+per\s+(?:container|package|pack)\s*[:=]\s*(?:about\s+)?(\d+(?:[.,]\d+)?)/i);
   if(m){const n=nutritionCount(m[1]||m[2]);if(n!=null)return n;}
@@ -1155,10 +1137,9 @@ function vvNutritionServings(r){
  return null;
 }
 function nutritionMetadata(ext,cloudRow,code=''){
- const e=ext||{},c=cloudRow||{},manufacturer=vvManufacturerNutrition(code);
- if(manufacturer)return manufacturer.meta;
- const records=vvNutritionRecordList(e,c);
- const basis=records.map(r=>String(r.nutrition_data_per||r.nutriments?.nutrition_data_per||r.nutrition_unit||'').toLowerCase().replace(/\s+/g,'')).find(x=>/^(?:100ml|ml|100g|g)$/.test(x))||'';
+ const e=ext||{},c=cloudRow||{};
+ const basis=String(e.nutrition_data_per||e.nutriments?.nutrition_data_per||c.nutrition_data_per||c.nutrition_unit||'').toLowerCase().replace(/\s+/g,'');
+ const records=[e,c,...(Array.isArray(e._vvNutritionRecords)?e._vvNutritionRecords:[])].filter(r=>r&&typeof r==='object');
  const unit=/^(?:100ml|ml)$/.test(basis)?'ml':/^(?:100g|g)$/.test(basis)?'g':(records.map(r=>vvNutritionServing(r)).find(Boolean)||records.map(vvNutritionPackage).find(Boolean))?.unit||'g';
  const same=x=>x?.unit===unit;
  const serv=records.map(r=>vvNutritionServing(r,unit)).find(same)||null;
@@ -1186,16 +1167,13 @@ function vvNutritionValues(ext,cloud){
  const e=ext||{},c=cloud||{},out={};
  const keys=['energy-kcal','proteins','carbohydrates','fiber','fat','saturated-fat','sugars','sodium','salt'];
  const aliases={'energy-kcal':['energy_kcal','calories','kcal'],proteins:['protein'],carbohydrates:['carb','carbs'],fiber:['fibre'],'saturated-fat':['saturated_fat'],sugars:['sugar']};
- const records=vvNutritionRecordList(e,c);
+ const records=[e,...(Array.isArray(e._vvNutritionRecords)?e._vvNutritionRecords:[]),c];
  for(const r of records){
   const n=r.nutriments&&typeof r.nutriments==='object'?r.nutriments:{};
   for(const k of keys)for(const suffix of ['_100g','_serving']){
    const target=k+suffix;if(nutritionAmount(out[target])!=null)continue;
    const names=[k,...(aliases[k]||[])].map(a=>a+suffix);
-   const labelKey={'energy-kcal':'calories',proteins:'protein',carbohydrates:'carbohydrates',fiber:'fiber',fat:'fat','saturated-fat':'saturatedFat',sugars:'sugars',sodium:'sodium'}[k];
-   const labelRaw=suffix==='_serving'&&labelKey?r.labelNutrients?.[labelKey]?.value:null;
-   const labelValue=nutritionAmount(labelRaw);
-   const v=[...names.map(a=>n[a]),...names.map(a=>r[a]),labelValue==null?null:k==='sodium'?labelValue/1000:labelValue].map(nutritionAmount).find(x=>x!=null);
+   const v=[...names.map(a=>n[a]),...names.map(a=>r[a])].map(nutritionAmount).find(x=>x!=null);
    if(v!=null)out[target]=v;
   }
  }
@@ -1234,7 +1212,7 @@ const factor=amount==null?null:amount/100;
 const scaled=k=>{const per100=nutritionAmount(nutrition[k]),perServing=nutritionAmount(nutrition[k.replace('_100g','_serving')]);if((mode==='serving'||mode==='custom')&&servings!=null&&perServing!=null)return perServing*servings;if(factor!=null&&per100!=null)return per100*factor;if(mode!=='100'&&servings!=null&&perServing!=null)return perServing*servings;if(mode==='100'&&derivedServing!=null&&perServing!=null)return perServing*100/derivedServing;return null;};
 const rows=[];
 const add=(name,value,suffix,emphasis=false)=>{if(value==null)return;const v=Math.round(value*10)/10;rows.push('<tr><td style="padding:8px;border-bottom:1px solid #e4eee6;'+(emphasis?'font-weight:800;':'')+'">'+name+'</td><td style="text-align:right;padding:8px;border-bottom:1px solid #e4eee6;'+(emphasis?'font-weight:800;':'')+'">'+v.toLocaleString()+(suffix?' '+suffix:'')+'</td></tr>');};
-for(const [name,key,suffix] of metrics){if(name==='Total Carbs'&&nutritionMeta.carbUpperPerServing&&servings!=null){const upper=nutritionMeta.carbUpperPerServing*servings;const rounded=Math.ceil(upper*10)/10;rows.push('<tr><td style="padding:8px;border-bottom:1px solid #e4eee6">Total Carbs</td><td style="text-align:right;padding:8px;border-bottom:1px solid #e4eee6">&lt; '+rounded.toLocaleString()+' g</td></tr>');continue;}if(name==='Sodium'){let sodium=scaled(key);if(sodium==null){const salt=scaled('salt_100g');if(salt!=null)sodium=salt/2.5;}add(name,sodium==null?null:sodium*1000,'mg');continue;}
+for(const [name,key,suffix] of metrics){if(name==='Sodium'){let sodium=scaled(key);if(sodium==null){const salt=scaled('salt_100g');if(salt!=null)sodium=salt/2.5;}add(name,sodium==null?null:sodium*1000,'mg');continue;}
 add(name,scaled(key),suffix);
 if(name==='Fiber'){const carb=scaled('carbohydrates_100g'),fiber=scaled('fiber_100g');if(carb!=null){const net=nutritionMeta.carbs_include_fiber===true&&fiber!=null?Math.max(0,carb-fiber):nutritionMeta.carbs_include_fiber===false?carb:null;if(net!=null)add('Net Carbs',net,'g',true);else rows.push('<tr><td style="padding:8px;border-bottom:1px solid #e4eee6;font-weight:800">Net Carbs</td><td style="text-align:right;padding:8px;border-bottom:1px solid #e4eee6">Unavailable</td></tr>');}}}
 if(!rows.length){
@@ -1253,7 +1231,7 @@ if(!rows.length){
  }
  out.textContent=label+' needs the missing amount from the exact package label. Enter it above when available; the app will not guess.';return;
 }
-out.innerHTML='<div style="font-weight:700;margin:10px 0">'+label+(amount==null?'':' ('+Math.round(amount*10)/10+' '+unit+')')+'</div><table style="width:100%;border-collapse:collapse;color:#173b2a">'+rows.join('')+'</table><p class="small muted">Calculated from available nutrition data; values may be rounded. Net carbs are shown only when the carbohydrate definition is known.'+(nutritionMeta.nutritionLabelSource?' Source: '+nutritionMeta.nutritionLabelSource+'.':'')+'</p>';
+out.innerHTML='<div style="font-weight:700;margin:10px 0">'+label+(amount==null?'':' ('+Math.round(amount*10)/10+' '+unit+')')+'</div><table style="width:100%;border-collapse:collapse;color:#173b2a">'+rows.join('')+'</table><p class="small muted">Calculated from available nutrition data; values may be rounded. Net carbs are shown only when the carbohydrate definition is known.</p>';
 }
 $('vvPackageWeight').addEventListener('input',renderNutrition);$('vvServingWeight').addEventListener('input',renderNutrition);$('vvPackageServings').addEventListener('input',renderNutrition);$('nutritionPortion').addEventListener('change',renderNutrition);$('nutritionCustom').addEventListener('input',renderNutrition);
 function setPicture(url){url=url||'';const img=$('productPhoto');if(url&&photoUrl===url&&img.getAttribute('src')===url&&!img.hidden)return;photoUrl=url;img.decoding='async';img.hidden=true;img.removeAttribute('src');$('photoPlaceholder').style.display='block';if(url){img.onload=()=>{img.hidden=false;$('photoPlaceholder').style.display='none';};img.onerror=()=>{$('photoPlaceholder').textContent='Product image unavailable';};img.src=url;}else $('photoPlaceholder').textContent='No product picture available';}
@@ -1279,7 +1257,7 @@ function reset(){
 // Shelf-tag lookup only. Do not change the live scanner, decode timing or formats.
 const vvAisleUnsupported='Aisle label not supported — try product UPC';
 function vvShelfEquivalent(raw){const code=String(raw??'').trim();if(!/^0\d{13}$/.test(code))return '';let sum=0;for(let i=0;i<13;i++)sum+=Number(code[i])*(i%2===0?3:1);if((10-sum%10)%10!==Number(code[13]))return '';return code.startsWith('00')?code.slice(2):code.slice(1);}
-async function lookup(b,trackScan=true,allowShelfFallback=true){if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{cloud=await cloudLookup(barcode);}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=parseIngredients(ingredients);vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url);$('source').textContent=cloud?.image_url?'Photo: Supabase saved product':url?'Photo: '+(ext?._vvPhotoSource||ext?._source||'Open Food Facts'):cloud?'Product: Supabase':'';vvShowPublicCrossContact(ingredients,ext,cloud);const contact=vvCrossContactText([ingredients,ext?.ingredients_text_en||ext?.ingredients_text||''].filter(Boolean).join('\n'),ext,cloud);$('allergens').textContent=[vvAllergenText(ext,cloud),contact?'⚠️ Possible cross-contact (not an intentional ingredient): '+contact:''].filter(Boolean).join(' | ');nutritionShow(vvManufacturerNutrition(barcode)?.values||{...vvNutritionValues(ext,cloud),...Object.fromEntries(Object.entries(ext?.nutriments||{}).filter(([,v])=>nutritionAmount(v)!=null)),...Object.fromEntries([['proteins_100g','protein_100g'],['carbohydrates_100g','carb_100g'],['sugars_100g','sugar_100g'],['fat_100g','fat_100g'],['fiber_100g','fiber_100g'],['salt_100g','salt_100g']].filter(([k,v])=>cloud?.[v]!=null).map(([k,v])=>[k,cloud[v]]))},nutritionMetadata(ext,cloud,barcode));
+async function lookup(b,trackScan=true,allowShelfFallback=true){if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{cloud=await cloudLookup(barcode);}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=parseIngredients(ingredients);vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url);$('source').textContent=cloud?.image_url?'Photo: Supabase saved product':url?'Photo: '+(ext?._vvPhotoSource||ext?._source||'Open Food Facts'):cloud?'Product: Supabase':'';vvShowPublicCrossContact(ingredients,ext,cloud);const contact=vvCrossContactText([ingredients,ext?.ingredients_text_en||ext?.ingredients_text||''].filter(Boolean).join('\n'),ext,cloud);$('allergens').textContent=[vvAllergenText(ext,cloud),contact?'⚠️ Possible cross-contact (not an intentional ingredient): '+contact:''].filter(Boolean).join(' | ');nutritionShow({...vvNutritionValues(ext,cloud),...Object.fromEntries(Object.entries(ext?.nutriments||{}).filter(([,v])=>nutritionAmount(v)!=null)),...Object.fromEntries([['proteins_100g','protein_100g'],['carbohydrates_100g','carb_100g'],['sugars_100g','sugar_100g'],['fat_100g','fat_100g'],['fiber_100g','fiber_100g'],['salt_100g','salt_100g']].filter(([k,v])=>cloud?.[v]!=null).map(([k,v])=>[k,cloud[v]]))},nutritionMetadata(ext,cloud,barcode));
 const corrected=packageIngredients(barcode);
 if(corrected&&!normalizedStatus(cloud?.vegan_status)){const evaluated=classify(corrected);showResult({...evaluated,explanation:'Ingredient list transcribed from the photographed package for this exact barcode.',caution:'If the package formulation changes, check its current ingredient panel.'});rememberVerified(barcode,corrected,evaluated);$('message').textContent='Package ingredient correction applied for this barcode; conflicting saved and imported recipes ignored.';return;}
 const identityEvidence=vvIdentityEvidence(name);const cloudStatus=normalizedStatus(cloud?.vegan_status);const certification=vvCertSaved(cloud,barcode,name,ingredients)||vvMainCertification(ext,barcode,name,brand,ingredients,cloud||saved);if(ext?._vvCatalogConflict&&!cloudStatus&&!certification&&!normalizedStatus(saved?.status)){showResult({status:'Needs Verification',reasons:['Imported or live product records disagree.',...(ext._vvCatalogIssues||[])],explanation:'Confirm the identity and current ingredients on the exact package before relying on a vegan determination.',caution:'Conflicting catalog evidence requires review.'});}else if(certification){showResult(certification);}else if(identityEvidence?.status==='Not Vegan'){showResult(identityEvidence);if(cloudStatus==='Not Vegan')rememberVerified(barcode,ingredients,identityEvidence);}else if(cloudStatus){const r=vvSavedResult(cloud,ingredients);showResult(r);rememberVerified(barcode,ingredients,r);}else if(cloud&&clean(cloud.vegan_status).toLowerCase()==='needs verification'){const pending=vvSavedResult(cloud,ingredients);const externalLabel=!quality(cloud?.ingredients)&&!quality(saved?.ingredients);const externalNonFood=externalLabel&&ext?._vvType&&ext._vvType!=='food';const screened=externalNonFood?vvNonFoodResult(ingredients,ext):classify(ingredients);const labelLanguage=externalLabel&&ext?(clean(ext.ingredients_text_en)?'en':ext.lang||ext.lc||''):'';const conflictingExternal=externalLabel&&Array.isArray(ext?.ingredients_analysis_tags)&&ext.ingredients_analysis_tags.some(t=>/^(?:en:)?non-vegan$/.test(t));const usableVegan=screened.status==='Vegan'&&!conflictingExternal&&(externalNonFood||!!vvLabelScreen(ingredients,labelLanguage));showResult(pending.status==='Not Vegan'?pending:screened.status==='Not Vegan'||usableVegan?screened:pending);rememberVerified(barcode,ingredients,{status:'Needs Verification'});}else if(!cloud&&saved&&normalizedStatus(saved.status)&&classify(ingredients).status!=='Not Vegan'){showResult({status:normalizedStatus(saved.status),reasons:quality(saved.ingredients)?classify(saved.ingredients).reasons:['Previously saved product verification'],explanation:'Previously verified result saved on this device.',caution:'Check the current package if its formulation has changed.'});}else if(quality(ingredients)){const externalNonFood=ext?._vvType&&ext._vvType!=='food'&&!quality(cloud?.ingredients)&&!quality(saved?.ingredients);const evaluated=externalNonFood?vvNonFoodResult(ingredients,ext):classify(ingredients);showResult(evaluated);// External screening is not a saved administrator verification.
