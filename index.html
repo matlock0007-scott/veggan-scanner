@@ -1463,18 +1463,33 @@ function vvIOSRetailDecodeRuns(r){
 function vvIOSRetailDecodeLine(line){let lo=255,hi=0;for(const x of line){lo=Math.min(lo,x);hi=Math.max(hi,x);}if(hi-lo<45)return [];const found=new Set();for(const f of [.50,.38,.62]){const runs=vvIOSRetailRuns(line,lo+(hi-lo)*f);for(const code of vvIOSRetailDecodeRuns(runs))found.add(code);for(const code of vvIOSRetailDecodeRuns(runs.slice().reverse()))found.add(code);}return [...found];}
 function vvIOSRetailReadPixels(data,w,h){
  const votes=new Map();
- for(const vertical of [false,true]){
-  const length=vertical?h:w,cross=vertical?w:h;
-  for(const pos of [.2,.3,.4,.45,.5,.55,.6,.7,.8]){
-   for(const slope of [0,-.075,.075]){
-    const row=new Uint8Array(length);const center=Math.round((cross-1)*pos);
-    for(let i=0;i<length;i++){const j=Math.max(0,Math.min(cross-1,Math.round(center+(i-(length-1)/2)*slope)));const k=4*(vertical?i*w+j:j*w+i);row[i]=(data[k]*77+data[k+1]*150+data[k+2]*29)>>8;}
-    for(const code of vvIOSRetailDecodeLine(row)){if(!votes.has(code))votes.set(code,new Set());votes.get(code).add((vertical?'v':'h')+pos);}
+ const sample=(slopes,positions)=>{
+  for(const vertical of [false,true]){
+   const length=vertical?h:w,cross=vertical?w:h;
+   for(const pos of positions){
+    for(const slope of slopes){
+     const center=Math.round((cross-1)*pos),mid=(length-1)/2;
+     // Intersect the slanted scanline with the image rather than repeating edge pixels.
+     let first=0,last=length-1;
+     if(slope){const a=mid-center/slope,b=mid+(cross-1-center)/slope;first=Math.max(first,Math.ceil(Math.min(a,b)));last=Math.min(last,Math.floor(Math.max(a,b)));}
+     if(last-first<95)continue;
+     const row=new Uint8Array(last-first+1);
+     for(let i=first;i<=last;i++){const j=Math.max(0,Math.min(cross-1,Math.round(center+(i-mid)*slope)));const k=4*(vertical?i*w+j:j*w+i);row[i-first]=(data[k]*77+data[k+1]*150+data[k+2]*29)>>8;}
+     for(const code of vvIOSRetailDecodeLine(row)){if(!votes.has(code))votes.set(code,new Set());votes.get(code).add((vertical?'v':'h')+pos);}
+    }
    }
   }
- }
- const winners=[...votes].filter(([,v])=>v.size>=2).sort((a,b)=>b[1].size-a[1].size);
- return winners.length===1?winners[0][0]:null;
+ };
+ const winners=()=>[...votes].filter(([,v])=>v.size>=2).sort((a,b)=>b[1].size-a[1].size);
+ sample([0,-.075,.075],[.2,.3,.4,.45,.5,.55,.6,.7,.8]);
+ let found=winners();
+ if(found.length===1)return found[0][0];
+ if(found.length>1)return null;
+ // Real handheld barcodes may be tilted or low in a portrait frame. Search both axes
+ // up to 45 degrees, with more rows near the bottom and top of the live preview.
+ sample([0,-.075,.075,-.15,.15,-.25,.25,-.4,.4,-.6,.6,-.7,.7,-.8,.8,-1,1],Array.from({length:81},(_,i)=>(i+10)/100));
+ found=winners();
+ return found.length===1?found[0][0]:null;
 }
 async function vvStartIOSCamera(){
  vvIOSScanGuide(false);
@@ -1530,7 +1545,7 @@ async function vvStartIOSCamera(){
    const dimensions=video&&video.videoWidth?video.videoWidth+'×'+video.videoHeight:'not ready';
    $('cameraNotice').textContent=(vvForceIOS?'iPhone scanner diagnostic [forced test] — camera: ':'iPhone scanner diagnostic — camera: ')+(track?.readyState||'unknown')+
     '; video: '+dimensions+'; decode attempts: '+vvDecodeAttempts+'; original-frame attempts: '+vvOriginalAttempts+
-    '; independent UPC/EAN attempts: '+vvRetailAttempts+
+    '; independent UPC/EAN angle sweep attempts: '+vvRetailAttempts+
     '; focus: '+(track?.getSettings?.().focusMode||'automatic / not reported')+
     (vvLastDecodeError?'; last result: '+vvLastDecodeError:'; waiting for decoder')+
     '. Hold a barcode in view for 5 seconds and report these values.';
