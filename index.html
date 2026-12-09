@@ -970,11 +970,40 @@ async function vvImportedBarcodeLookup(b){
  const errors=results.filter(r=>r.status==='rejected').length;
  return {matches,errors};
 }
-function vvImportedIdentityMatch(a,b){
- const norm=x=>clean(x).toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^a-z0-9]+/g,' ').trim();
- const name=x=>norm(x.product_name_en||x.product_name),brand=x=>norm(x.brands);
- const unbrand=x=>{const n=name(x),b=brand(x);return b&&n.startsWith(b+' ')?n.slice(b.length+1):n;};
- return !!(brand(a)&&brand(a)===brand(b)&&unbrand(a)&&unbrand(a)===unbrand(b));
+// Compare identity separately from missing metadata. Only exact-barcode records reach this check.
+function vvImportedIdentityRelation(a,b){
+ const norm=x=>clean(x).toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const brandList=x=>clean(x.brands).split(/[,;]+/).map(v=>norm(v).replace(/\s+(?:incorporated|inc|llc|ltd|limited|corporation|corp)\.?$/,'')).filter(v=>v&&!/^(?:unknown|unbranded|not available|n a)$/.test(v));
+ const ab=brandList(a),bb=brandList(b),common=ab.filter(v=>bb.includes(v));
+ if(ab.length&&bb.length&&!common.length)return 'conflict';
+ const brands=[...new Set([...ab,...bb])].sort((x,y)=>y.length-x.length);
+ const words=v=>{
+  let n=norm(clean(v).replace(/\b\d+(?:[.,]\d+)?\s*(?:fl\.?\s*oz|oz|ounces?|g|kg|ml|l|lb|lbs|pounds?)\b/gi,' '));
+  for(const brand of brands){if(n.startsWith(brand+' ')){n=n.slice(brand.length+1);break;}}
+  return [...new Set(n.split(' ').filter(w=>w&&!['the','a','an','of','and','premium','quality'].includes(w)))].sort();
+ };
+ const names=x=>[x.product_name_en,x.product_name].filter(v=>!vvGenericIdentity(v)).map(words).filter(w=>w.length);
+ const aa=names(a),ba=names(b);
+ if(!aa.length||!ba.length)return 'incomplete';
+ const equal=(x,y)=>x.length===y.length&&x.every(w=>y.includes(w));
+ if(aa.some(x=>ba.some(y=>equal(x,y))))return common.length?'match':'incomplete';
+ // A shorter label may omit details. Do not merge photos or other metadata on partial identity.
+ if(aa.some(x=>ba.some(y=>x.every(w=>y.includes(w))||y.every(w=>x.includes(w)))))return 'incomplete';
+ return 'conflict';
+}
+function vvImportedIdentityMatch(a,b){return vvImportedIdentityRelation(a,b)==='match';}
+function vvImportedCatalogConflict(primary,rows,external){
+ const records=[...rows,...(external?[external]:[])];
+ if(records.some(r=>vvImportedIdentityRelation(primary,r)==='conflict'||(r._vvType&&r._vvType!=='food')))return true;
+ // Missing or partial identity is not a contradiction, but contrary ingredient evidence still matters.
+ const statuses=new Set();
+ for(const r of records){
+  const raw=r.ingredients_text_en||r.ingredients_text||'';
+  if(quality(parseIngredients(raw)))statuses.add(classify(raw).status);
+  // A missing or truncated label must not hide explicit animal ingredients or declared allergens.
+  if(vvCertConflict(raw,r.product_name_en||r.product_name,r))statuses.add('Not Vegan');
+ }
+ return statuses.size>1;
 }
 async function vvScanSourceLookup(b){
  const catalog=await vvImportedBarcodeLookup(b);
@@ -1001,9 +1030,8 @@ async function vvScanSourceLookup(b){
   result.image_front_url=otherImage?.image_front_url||'';
   result._vvPhotoSource=otherImage?otherImage._source:'';
  }
- const evidence=[...matching,...(compatible?[external]:[])].map(r=>r.ingredients_text_en||r.ingredients_text).filter(quality);
- const labels=new Set(evidence.map(x=>classify(x).status));
- result._vvCatalogConflict=rows.some(r=>!vvImportedIdentityMatch(primary,r))||!!(external&&external.code&&sameBarcode(external.code,b)&&!compatible&&!vvGenericIdentity(external.product_name_en||external.product_name))||labels.size>1;
+ const exactExternal=external&&external.code&&sameBarcode(external.code,b)?external:null;
+ result._vvCatalogConflict=vvImportedCatalogConflict(primary,rows,exactExternal);
  return {product:result,notice};
 }
 // Non-food labels require a separate conservative screen: food terms such as cream or milk
