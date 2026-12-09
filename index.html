@@ -942,7 +942,7 @@ async function vvOtherExactSources(b){const sources=[['beauty','world.openbeauty
 async function vvImportExactVegan(code,ext){if(!isAdmin||!user||!ext||!sameBarcode(ext.code,code)||ext._vvType&&ext._vvType!=='food')return null;const name=clean(ext.product_name_en||ext.product_name),brand=clean(ext.brands),raw=ext.ingredients_text_en||ext.ingredients_text,lang=ext.ingredients_text_en?'en':ext.lang||ext.lc||'',ingredients=vvLabelScreen(raw,lang),image=vvAltImage(ext.image_front_url||ext.image_url);if(!name||!brand||!ingredients||!image||vvIdentityEvidence(name)?.status==='Not Vegan'||vvAltHasAnimalEvidence({name,categories:ext.categories_tags,analysisTags:ext.ingredients_analysis_tags,allergenTags:ext.allergens_tags}))return null;if(await checkAdmin()!==true)return null;const existing=await cloudLookup(code);if(existing)return null;const result=classify(ingredients);if(result.status!=='Vegan')return null;const rows=await request('/rest/v1/products',{method:'POST',authenticated:true,body:{barcode:digits(code),product_name:name,brand,ingredients,vegan_status:'Vegan',vegan_reason:'External exact-barcode ingredient screening; not manufacturer certification.',image_url:image},extra:{Prefer:'return=representation'}});if(!rows?.[0])throw Error('Database did not confirm import.');const saved=await cloudLookup(code);if(!saved||normalizedStatus(saved.vegan_status)!=='Vegan'||clean(saved.ingredients)!==ingredients)throw Error('Database import readback failed.');vvGeneralRecent.clear();return saved;}
 async function externalLookup(b){
  const key=digits(b).replace(/^0(?=\d{12}$)/,''),cached=vvExternalMemo.get(key);
- if(cached&&Date.now()-cached.time<120000)return cached.product;
+ if(cached&&Date.now()-cached.time<120000&&nutritionPortions(nutritionMetadata(cached.product,null,b)).complete)return cached.product;
  if(vvExternalPending.has(key))return vvExternalPending.get(key);
  const job=(async()=>{
   const p=await vvUniversalLookup(b);
@@ -965,13 +965,21 @@ async function vvImportedBarcodeLookup(b){
   const params=new URLSearchParams({select:'*',code:'in.('+codes.join(',')+')',order:'code.asc,country.asc',limit:'100'});
   let rows;
   try{rows=await request('/rest/v1/'+table+'?'+params.toString());}
-  catch{params.set('select','code,name,brand,category,ingredients,country,url,image');rows=await request('/rest/v1/'+table+'?'+params.toString());}
+  catch{
+   // Retry the full projection without optional sorting before falling back to identity-only fields.
+   params.delete('order');
+   try{rows=await request('/rest/v1/'+table+'?'+params.toString());}
+   catch{params.set('select','code,name,brand,category,ingredients,country,url,image');rows=await request('/rest/v1/'+table+'?'+params.toString());}
+  }
   if(!Array.isArray(rows))throw Error('Invalid catalog response');
-  return rows.filter(r=>valid(r.code)&&digits(r.code).padStart(14,'0')===canonical&&clean(r.name)&&clean(r.brand)).map(r=>({code:scanned,product_name:r.name,brands:r.brand,ingredients_text:r.ingredients,lang:'en',image_front_url:vvAltImage(r.image),countries_tags:[r.country],_source:source,_vvType:'food',_vvImported:true,_vvCatalogCode:r.code,_vvNutritionRecords:[r]}));
+  const exact=rows.filter(r=>valid(r.code)&&digits(r.code).padStart(14,'0')===canonical);
+  const map=r=>({code:scanned,product_name:r.name,brands:r.brand,ingredients_text:r.ingredients,lang:'en',image_front_url:vvAltImage(r.image),countries_tags:[r.country],_source:source,_vvType:'food',_vvImported:true,_vvCatalogCode:r.code,_vvNutritionRecords:[r]});
+  return {matches:exact.filter(r=>clean(r.name)&&clean(r.brand)).map(map),nutritionRows:exact.map(map)};
  }));
- const matches=results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+ const matches=results.flatMap(r=>r.status==='fulfilled'?r.value.matches:[]);
+ const nutritionRows=results.flatMap(r=>r.status==='fulfilled'?r.value.nutritionRows:[]);
  const errors=results.filter(r=>r.status==='rejected').length;
- return {matches,errors};
+ return {matches,nutritionRows,errors};
 }
 function vvImportedIdentityRelation(a,b){
  const norm=x=>clean(x).toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -1021,7 +1029,13 @@ async function vvScanSourceLookup(b){
  let external=null;try{external=await externalLookup(b);}catch{}
  const notice=catalog.errors?' Imported catalog lookup incomplete ('+catalog.errors+' source request(s) failed).':'';
  const rows=catalog.matches;
- if(!rows.length)return {product:external,notice};
+ if(!rows.length){
+  if(external&&external.code&&sameBarcode(external.code,b)&&(!external._vvType||external._vvType==='food')){
+   const partial=catalog.nutritionRows.filter(r=>['match','incomplete'].includes(vvImportedIdentityRelation(external,r)));
+   if(partial.length)external={...external,_vvNutritionRecords:[...(external._vvNutritionRecords||[]),...partial.flatMap(r=>r._vvNutritionRecords||[])]};
+  }
+  return {product:external,notice};
+ }
  const rank=r=>Number(quality(r.ingredients_text))*4+Number(!!r.image_front_url)*2+Number(r._vvCatalogCode===digits(b));
  rows.sort((a,c)=>rank(c)-rank(a));
  const primary=rows[0],compatible=external&&external.code&&sameBarcode(external.code,b)&&(!external._vvType||external._vvType==='food')&&vvImportedIdentityMatch(primary,external);
@@ -1043,7 +1057,7 @@ async function vvScanSourceLookup(b){
  }
  // Nutrition metadata may be recovered from other matching catalog rows without changing identity or vegan evidence.
  const nutritionCompatible=r=>{const rel=vvImportedIdentityRelation(primary,r);return rel==='match'||rel==='incomplete';};
- const nutritionRows=rows.filter(nutritionCompatible);
+ const nutritionRows=catalog.nutritionRows.filter(nutritionCompatible);
  const nutritionExternal=external&&external.code&&sameBarcode(external.code,b)&&(!external._vvType||external._vvType==='food')&&nutritionCompatible(external);
  result._vvNutritionRecords=[...new Set([primary,...nutritionRows])].flatMap(r=>r._vvNutritionRecords||[]).concat(nutritionExternal?[external,...(external._vvNutritionRecords||[]),...(external._vvCertEvidence||[])]:[]);
  const exactExternal=external&&external.code&&sameBarcode(external.code,b)?external:null;
@@ -1114,7 +1128,7 @@ function nutritionCount(raw){
 function vvNutritionPackage(r){
  const text=v=>{if(typeof v!=='string')return null;return nutritionMeasure(v.replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1'));};
  const structured=(v,u)=>u?nutritionStructured(v,u):null;
- const declared=structured(r.packageSize,r.packageSizeUnit)||structured(r.netContent,r.netContentUnit)||structured(r.netWeight,r.netWeightUnit)||text(r.packageSize)||text(r.netWeight)||structured(r.product_quantity,r.product_quantity_unit)||structured(r.net_content,r.net_content_unit)||text(r.net_content)||text(r.netContent)||text(r.packageWeight)||text(r.package_description)||text(r.packageDescription)||text(r.quantity)||text(r.package_weight)||text(r.packageWeight)||text(r.net_weight)||text(r.net_quantity)||text(r.package_size)||structured(r.package_weight,r.package_weight_unit)||structured(r.net_weight,r.net_weight_unit)||structured(r.net_quantity,r.net_quantity_unit);
+ const declared=structured(r.packageSize,r.packageSizeUnit)||structured(r.netContent,r.netContentUnit)||structured(r.netWeight,r.netWeightUnit)||text(r.packageSize)||text(r.netWeight)||structured(r.product_quantity,r.product_quantity_unit)||structured(r.net_content,r.net_content_unit)||text(r.net_content)||text(r.netContent)||text(r.packageWeight)||text(r.package_description)||text(r.packageDescription)||text(r.quantity)||text(r.package_weight)||text(r.packageWeight)||text(r.net_weight)||text(r.net_quantity)||text(r.package_size)||structured(r.package_weight,r.package_weight_unit)||structured(r.net_weight,r.net_weight_unit)||structured(r.net_quantity,r.net_quantity_unit)||structured(r.package_quantity,r.package_quantity_unit)||structured(r.package_amount,r.package_amount_unit)||structured(r.netContentValue,r.netContentUnit)||text(r.package_quantity)||text(r.package_amount)||text(r.package_size_text)||text(r.net_content_text);
  if(declared)return declared;
  for(const value of [r.product_name_en,r.product_name,r.name]){
   const name=String(value||'');
@@ -1132,7 +1146,7 @@ function vvNutritionPackage(r){
 function vvNutritionRecordList(ext,cloudRow){
  const e=ext||{},c=cloudRow||{},out=[],seen=new Set();
  const visit=(r,depth=0)=>{if(!r||typeof r!=='object'||seen.has(r)||depth>3)return;seen.add(r);out.push(r);
-  for(const k of ['_vvNutritionRecords','nutrition','nutrition_facts','nutritionFacts','label','label_data','labelData','product_data','raw_data','raw','metadata','data','product','food','brandedFood','branded_food','nutritionData','nutrition_data','labelNutrition']){
+  for(const k of ['_vvNutritionRecords','nutrition','nutrition_facts','nutritionFacts','label','label_data','labelData','product_data','raw_data','raw','metadata','data','product','food','brandedFood','branded_food','nutritionData','nutrition_data','labelNutrition','raw_json','rawJson','source_data','sourceData','payload','product_json','food_data','foodData']){
    let v=r[k];if(typeof v==='string'&&/^\s*\{/.test(v)){try{v=JSON.parse(v);}catch{continue;}}if(Array.isArray(v)){for(const x of v)visit(x,depth+1);}else visit(v,depth+1);
   }
  };visit(e);visit(c);return out;
@@ -1140,15 +1154,20 @@ function vvNutritionRecordList(ext,cloudRow){
 // Manufacturer label, keyed strictly to the consumer UPC. Volume, not mass.
 // https://www.torani.com/sugar-free-almond-roca-syrup.html?pr_rd_page=4
 function vvManufacturerNutrition(code){
- if(String(code||'').replace(/^0+/,'')!=='89036321051')return null;
+ const key=String(code||'').replace(/^0+/,'');
+ // Physical package label supplied by user, UPC 089036322669.
+ if(key==='89036322669'){
+  return {meta:{quantity:'750 ml',serving_size:'30 ml',servings_count:25,nutrition_unit:'ml',carbs_include_fiber:true,nutritionLabelSource:'Torani physical package label (rounded per-serving values; zero on the label does not guarantee exact zero for larger portions)'},values:{'energy-kcal_serving':0,proteins_serving:0,carbohydrates_serving:0,fiber_serving:0,fat_serving:0,'saturated-fat_serving':0,sugars_serving:0,sodium_serving:.005}};
+ }
+ if(key!=='89036321051')return null;
  return {meta:{quantity:'750 ml',serving_size:'30 ml',servings_count:25,nutrition_unit:'ml',carbs_include_fiber:true,carbUpperPerServing:1,nutritionLabelSource:'Torani manufacturer label'},values:{'energy-kcal_serving':5,proteins_serving:0,fiber_serving:0,fat_serving:0,'saturated-fat_serving':0,sugars_serving:0,sodium_serving:.005}};
 }
 function vvNutritionServing(r,unit=null){
- const candidates=[nutritionMeasure(r.serving_size),nutritionMeasure(r.servingSize),nutritionStructured(r.serving_quantity,r.serving_quantity_unit||nutritionMeasure(r.serving_size)?.unit||unit||'g'),(r.serving_size_unit||r.servingSizeUnit)?nutritionStructured(r.serving_size??r.servingSize,r.serving_size_unit||r.servingSizeUnit):null,nutritionMeasure(r.household_serving_fulltext),nutritionMeasure(r.householdServingFullText),nutritionMeasure(r.serving_description),nutritionMeasure(r.servingDescription),nutritionStructured(r.serving_amount,r.serving_unit||r.serving_amount_unit),nutritionStructured(r.servingAmount,r.servingUnit||r.servingAmountUnit)];
+ const candidates=[nutritionMeasure(r.serving_size),nutritionMeasure(r.servingSize),nutritionStructured(r.serving_quantity,r.serving_quantity_unit||nutritionMeasure(r.serving_size)?.unit||unit||'g'),(r.serving_size_unit||r.servingSizeUnit)?nutritionStructured(r.serving_size??r.servingSize,r.serving_size_unit||r.servingSizeUnit):null,nutritionMeasure(r.household_serving_fulltext),nutritionMeasure(r.householdServingFullText),nutritionMeasure(r.serving_description),nutritionMeasure(r.servingDescription),nutritionStructured(r.serving_amount,r.serving_unit||r.serving_amount_unit),nutritionStructured(r.servingAmount,r.servingUnit||r.servingAmountUnit),nutritionStructured(r.serving_size_value,r.serving_size_unit||r.servingSizeUnit),nutritionMeasure(r.serving_size_text),nutritionMeasure(r.serving_label)];
  return candidates.find(m=>m&&(!unit||m.unit===unit))||null;
 }
 function vvNutritionServings(r){
- for(const value of [r.servings_count,r.servings_per_container,r.servingsPerContainer,r.servingsPerPackage,r.ServingPerContainer,r.servings_per_package,r.nutriments?.servings_per_container]){const n=nutritionCount(value);if(n!=null)return n;}
+ for(const value of [r.servings_count,r.servings_per_container,r.servingsPerContainer,r.servingsPerPackage,r.ServingPerContainer,r.servings_per_package,r.servingsPerPack,r.servings_per_pack,r.serving_count,r.servingCount,r.nutriments?.servings_per_container]){const n=nutritionCount(value);if(n!=null)return n;}
  for(const value of [r.household_serving_fulltext,r.householdServingFullText,r.serving_size]){
   const m=String(value||'').match(/\b(?:about\s+)?(\d+(?:[.,]\d+)?)\s+servings?\s+per\s+(?:container|package|pack)\b|\bservings?\s+per\s+(?:container|package|pack)\s*[:=]\s*(?:about\s+)?(\d+(?:[.,]\d+)?)/i);
   if(m){const n=nutritionCount(m[1]||m[2]);if(n!=null)return n;}
