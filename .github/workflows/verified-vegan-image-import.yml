@@ -1,0 +1,126 @@
+name: Verified Vegan product image import
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Import the reviewed 26,358 photo candidates from preview #1'
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  import:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download and verify the exact reviewed preview artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vv-image-import"
+          cd "$RUNNER_TEMP/vv-image-import"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/matlock0007-scott/veggan-scanner/actions/artifacts/16365306708/zip -o candidates.zip
+          echo '34c6d97b1506019eacf4acf616326a8743426041c76b761aca5e15746e37ab0e  candidates.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import csv, io, json, re, zipfile
+          from collections import Counter
+          from urllib.parse import urlsplit
+          from pathlib import Path
+          fields=['source','code','country','name','brand','url','photo_url','photo_source','photo_license']
+          with zipfile.ZipFile('candidates.zip') as z:
+              assert set(z.namelist()) == {'image-candidates.csv','summary.json','IMAGE-LICENSE.txt'}, 'Unexpected preview archive layout'
+              raw=z.read('image-candidates.csv')
+              report=json.loads(z.read('summary.json'))
+              assert report['candidate_rows']=={'OFF':24905,'USDA':1453}
+              assert report['unique_candidate_barcodes']==20159 and report['ambiguous_rows_excluded']==0
+              rd=csv.DictReader(io.StringIO(raw.decode('utf-8'),newline=''))
+              assert rd.fieldnames==fields
+              rows=list(rd)
+              assert Counter(r['source'] for r in rows)=={'OFF':24905,'USDA':1453}
+              keys=set(); barcodes=set()
+              for r in rows:
+                  assert all(r[k] for k in ['code','country','name','brand','photo_url','photo_source','photo_license'])
+                  key=(r['source'],r['code'],r['country'])
+                  assert key not in keys
+                  keys.add(key)
+                  code=r['code']
+                  assert re.fullmatch(r'(?:\d{8}|\d{12}|\d{13}|\d{14})',code)
+                  assert (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0
+                  barcodes.add(code.zfill(14))
+                  u=urlsplit(r['photo_url'])
+                  assert u.scheme=='https' and u.netloc=='images.openfoodfacts.org' and not u.query and not u.fragment
+                  m=re.fullmatch(r'/images/products/((?:\d{3}/\d{3}/\d{3}/\d{1,5}|\d{8}))/front(?:_[a-z]{2,3})?\.\d+\.(?:100|200|400)\.jpg',u.path)
+                  assert m and m.group(1).replace('/','').lstrip('0')==code.lstrip('0')
+                  assert r['photo_source'].startswith('https://world.openfoodfacts.org/product/')
+                  assert r['photo_source'].split('/')[-1].isdigit() and r['photo_source'].split('/')[-1].lstrip('0')==code.lstrip('0')
+                  assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
+                  if r['source']=='OFF': assert r['url'].rstrip('/')==r['photo_source']
+              assert len(barcodes)==20159
+              Path('image-candidates.csv').write_bytes(raw)
+          print('Verified exact reviewed artifact: 26358 rows / 20159 barcodes.')
+          PY
+      - name: Fill only still-empty catalog photo URLs and preserve attribution
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL" || { echo 'Missing database secret; nothing imported.'; exit 1; }
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          cd "$RUNNER_TEMP/vv-image-import"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee "$RUNNER_TEMP/vv-image-import/result.log"
+          BEGIN;
+          SET LOCAL lock_timeout='10s';
+          SET LOCAL statement_timeout='5min';
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds conservative 350 MiB limit'; END IF; END $$;
+          CREATE TEMP TABLE stage_photos (
+            source text NOT NULL CHECK(source IN ('OFF','USDA')),
+            code text NOT NULL, country text NOT NULL, name text NOT NULL, brand text NOT NULL,
+            url text, photo_url text NOT NULL, photo_source text NOT NULL, photo_license text NOT NULL,
+            PRIMARY KEY(source,code,country)
+          ) ON COMMIT DROP;
+          \copy stage_photos(source,code,country,name,brand,url,photo_url,photo_source,photo_license) FROM 'image-candidates.csv' WITH (FORMAT csv, HEADER true)
+          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos WHERE source='OFF')<>24905 OR (SELECT count(*) FROM stage_photos WHERE source='USDA')<>1453 THEN RAISE EXCEPTION 'Unexpected staged totals'; END IF; END $$;
+          CREATE TABLE IF NOT EXISTS public.vv_bulk_image_attribution (
+            source text NOT NULL CHECK(source IN ('OFF','USDA')),
+            code text NOT NULL, country text NOT NULL, photo_url text NOT NULL,
+            photo_source text NOT NULL, photo_license text NOT NULL,
+            preview_run_id bigint NOT NULL, imported_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY(source,code,country)
+          );
+          ALTER TABLE public.vv_bulk_image_attribution ENABLE ROW LEVEL SECURITY;
+          CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
+          WITH changed AS (
+            UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
+            WHERE s.source='OFF' AND t.code::text=s.code AND t.country::text=s.country
+              AND t.name IS NOT DISTINCT FROM s.name AND t.brand IS NOT DISTINCT FROM s.brand
+              AND t.url IS NOT DISTINCT FROM s.url AND COALESCE(btrim(t.image),'')=''
+            RETURNING s.source,s.code,s.country,s.name,s.brand,s.url,s.photo_url,s.photo_source,s.photo_license
+          ) INSERT INTO updated_photos SELECT * FROM changed;
+          WITH changed AS (
+            UPDATE public.vv_bulk_usda t SET image=s.photo_url FROM stage_photos s
+            WHERE s.source='USDA' AND t.code::text=s.code AND t.country::text=s.country
+              AND t.name IS NOT DISTINCT FROM s.name AND t.brand IS NOT DISTINCT FROM s.brand
+              AND t.url IS NOT DISTINCT FROM s.url AND COALESCE(btrim(t.image),'')=''
+            RETURNING s.source,s.code,s.country,s.name,s.brand,s.url,s.photo_url,s.photo_source,s.photo_license
+          ) INSERT INTO updated_photos SELECT * FROM changed;
+          INSERT INTO public.vv_bulk_image_attribution(source,code,country,photo_url,photo_source,photo_license,preview_run_id)
+          SELECT source,code,country,photo_url,photo_source,photo_license,48469608461 FROM updated_photos
+          ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
+          SELECT 'OFF' AS source,count(*) AS photos_updated FROM updated_photos WHERE source='OFF'
+          UNION ALL SELECT 'USDA',count(*) FROM updated_photos WHERE source='USDA';
+          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes,26358-count(*) AS reviewed_rows_skipped FROM updated_photos;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds conservative 350 MiB limit; import rolled back'; END IF; END $$;
+          COMMIT;
+          \echo Image URL import committed. Existing nonempty images were not overwritten.
+          SQL
+          cat "$RUNNER_TEMP/vv-image-import/result.log" >> "$GITHUB_STEP_SUMMARY"
