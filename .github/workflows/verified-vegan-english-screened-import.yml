@@ -1,0 +1,144 @@
+name: Verified Vegan English screened catalog import
+'on':
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Import reviewed English-screened products only
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  import:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: db56a140f98f909a5341ab4586e5a708148cbd32
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Extract original screening rules at preview commit
+      run: |
+        set -euo pipefail
+        python - <<'PY'
+        import pathlib, re
+        src = pathlib.Path('.github/workflows/verified-vegan-bulk.yml').read_text()
+        dest = pathlib.Path('vv-bulk-setup')
+        dest.mkdir(exist_ok=True)
+        expected = {'screen.cjs','import.cjs','import.py','test_import.py','check_publish.py','DATA-LICENSES.txt'}
+        found = set()
+        for m in re.finditer(r"^          cat > vv-bulk-setup/([^\s]+) <<'(VV_FILE_\d+_END)'\n(.*?)^          \2\s*$", src, re.M | re.S):
+            filename, _, body = m.groups()
+            if filename not in expected or filename in found:
+                raise SystemExit('Unexpected importer file: ' + filename)
+            lines = body.splitlines(keepends=True)
+            if any(line.strip() and not line.startswith('          ') for line in lines):
+                raise SystemExit('Unexpected importer indentation')
+            (dest / filename).write_text(''.join(line[10:] if line.startswith('          ') else line for line in lines))
+            found.add(filename)
+        if found != expected:
+            raise SystemExit('Importer layout changed; inspect before proceeding. Missing: ' + str(expected-found))
+        print('Recovered all six original importer files without changes.')
+        PY
+    - name: Validate unchanged importer
+      run: |
+        node --check vv-bulk-setup/import.cjs
+        python vv-bulk-setup/test_import.py
+    - name: Verify exact saved preview and re-screen English rows
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/vv-english-import"
+        cd "$RUNNER_TEMP/vv-english-import"
+        curl --fail --silent --show-error --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/matlock0007-scott/veggan-scanner/actions/artifacts/16374237515/zip -o preview.zip
+        python - preview.zip . <<'PYTHON'
+        import csv, hashlib, io, json, re, sys, zipfile
+        from pathlib import Path
+        archive=Path(sys.argv[1]); out=Path(sys.argv[2]); out.mkdir(parents=True,exist_ok=True)
+        assert hashlib.sha256(archive.read_bytes()).hexdigest()=='8fe15f968a092d847401b069df19e265889d9015d251091b7633d709e3ac8dd3', 'Preview archive checksum mismatch'
+        fields=['code','name','brand','category','ingredients','country','url','image','source_date']
+        with zipfile.ZipFile(archive) as z:
+            assert set(z.namelist())=={'DATA-LICENSES.txt','foreign-review-only.csv','english-screened-candidates.csv','summary.json'}, 'Unexpected archive contents'
+            report=json.loads(z.read('summary.json'))
+            assert report['english_screened_new_market_rows']==26663 and report['english_screened_additional_unique_barcodes']==13707
+            rd=csv.DictReader(io.StringIO(z.read('english-screened-candidates.csv').decode('utf-8'),newline=''))
+            assert rd.fieldnames==fields
+            rows=list(rd)
+            assert len(rows)==26663
+            keys=set()
+            for r in rows:
+                assert None not in r and all(v is not None for v in r.values())
+                code=r['code']; country=r['country']
+                assert re.fullmatch(r'[0-9]{14}',code)
+                assert (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0
+                assert re.fullmatch(r'en:[a-z][a-z-]+',country) and country not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}
+                assert 0<len(r['name'])<=300 and 0<len(r['brand'])<=200 and 0<len(r['ingredients'])<=3500 and r['category']
+                assert not r['image']
+                m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',r['url'])
+                assert m and m[1].zfill(14)==code
+                key=(code,country); assert key not in keys; keys.add(key)
+            assert len({k[0] for k in keys})==22253
+            with (out/'screened.csv').open('w',encoding='utf-8',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=fields,quoting=csv.QUOTE_ALL);w.writeheader();w.writerows(rows)
+            with (out/'rescreen.jsonl').open('w',encoding='utf-8') as f:
+                for r in rows:f.write(json.dumps(r,ensure_ascii=False)+'\n')
+            (out/'DATA-LICENSES.txt').write_bytes(z.read('DATA-LICENSES.txt'))
+        print('Validated exact preview artifact: 26,663 market records; 22,253 candidate barcodes. Foreign review file excluded.')
+        PYTHON
+        cat > "$GITHUB_WORKSPACE/vv-bulk-setup/rescreen.cjs" <<'NODE'
+        const readline=require('node:readline');
+        const {vvLabelScreen}=require('./screen.cjs');
+        (async()=>{let n=0;for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
+         const r=JSON.parse(line);if(!vvLabelScreen(r.ingredients,'en'))throw Error('Re-screen failed for '+r.code+' / '+r.country);n++;
+        }if(n!==26663)throw Error('Wrong re-screen count: '+n);console.log('All 26,663 rows passed the unchanged English screen.');})().catch(e=>{console.error(e.message);process.exitCode=1;});
+        NODE
+        node --check "$GITHUB_WORKSPACE/vv-bulk-setup/rescreen.cjs"
+        node "$GITHUB_WORKSPACE/vv-bulk-setup/rescreen.cjs" < rescreen.jsonl
+    - name: Append reviewed English rows only
+      env:
+        VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+        PGSSLMODE: require
+        PGCONNECT_TIMEOUT: '20'
+      run: |
+        set -euo pipefail
+        test -n "$VV_DATABASE_URL" || { echo 'Missing database secret; nothing imported.'; exit 1; }
+        command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+        cd "$RUNNER_TEMP/vv-english-import"
+        psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee result.log
+        BEGIN;
+        SET LOCAL lock_timeout='10s';
+        SET LOCAL statement_timeout='5min';
+        LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+        CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
+        \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'screened.csv' WITH (FORMAT csv, HEADER true)
+        DO $$ BEGIN IF (SELECT count(*) FROM stage_off)<>26663 OR (SELECT count(DISTINCT (code,country)) FROM stage_off)<>26663 THEN RAISE EXCEPTION 'Invalid staged row count'; END IF; END $$;
+        DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds 350 MiB safety threshold'; END IF; END $$;
+        CREATE TEMP TABLE vv_before AS SELECT count(DISTINCT lpad(code::text,14,'0')) AS unique_codes FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda) x;
+        CREATE TEMP TABLE vv_inserted AS SELECT code,country FROM stage_off WITH NO DATA;
+        WITH added AS (
+         INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+         SELECT s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date FROM stage_off s
+         WHERE NOT EXISTS (SELECT 1 FROM public.vv_bulk_off t WHERE lpad(t.code::text,14,'0')=lpad(s.code::text,14,'0') AND t.country=s.country)
+         ON CONFLICT DO NOTHING RETURNING code,country
+        ) INSERT INTO vv_inserted SELECT * FROM added;
+        SELECT count(*) AS inserted_catalog_rows,26663-count(*) AS skipped_existing_or_conflicts FROM vv_inserted;
+        SELECT 'OFF' AS source,count(*) AS rows_after FROM public.vv_bulk_off UNION ALL SELECT 'USDA',count(*) FROM public.vv_bulk_usda;
+        WITH totals AS (SELECT count(DISTINCT lpad(code::text,14,'0')) AS unique_codes FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda) x)
+        SELECT b.unique_codes AS unique_barcodes_before,t.unique_codes AS unique_barcodes_after,t.unique_codes-b.unique_codes AS additional_unique_barcodes FROM totals t CROSS JOIN vv_before b;
+        SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+        DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds 350 MiB safety threshold after append; rolled back'; END IF; END $$;
+        COMMIT;
+        \echo Import committed. Existing records and photos were not overwritten. Foreign review candidates were not imported.
+        SQL
+        cat result.log >> "$GITHUB_STEP_SUMMARY"
