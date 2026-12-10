@@ -1,0 +1,125 @@
+name: Verified Vegan catalog expansion
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Append new rows (only after reviewing a preview)'
+        type: boolean
+        default: false
+      max_new:
+        description: 'Maximum new rows PER source when publishing'
+        type: choice
+        options:
+          - '5000'
+          - '10000'
+          - '20000'
+        default: '5000'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Extract existing validated importer without changing it
+        run: |
+          python - <<'PY'
+          import pathlib, re, textwrap
+          src = pathlib.Path('.github/workflows/verified-vegan-bulk.yml').read_text()
+          dest = pathlib.Path('vv-bulk-setup')
+          dest.mkdir(exist_ok=True)
+          expected = {'screen.cjs','import.cjs','import.py','test_import.py','check_publish.py','DATA-LICENSES.txt'}
+          found = set()
+          for m in re.finditer(r"^          cat > vv-bulk-setup/([^\s]+) <<'(VV_FILE_\d+_END)'\n(.*?)^          \2\s*$", src, re.M | re.S):
+              filename, _, body = m.groups()
+              if filename not in expected or filename in found:
+                  raise SystemExit('Unexpected importer file: ' + filename)
+              lines = body.splitlines(keepends=True)
+              if any(line.strip() and not line.startswith('          ') for line in lines):
+                  raise SystemExit('Unexpected importer indentation')
+              (dest / filename).write_text(''.join(line[10:] if line.startswith('          ') else line for line in lines))
+              found.add(filename)
+          if found != expected:
+              raise SystemExit('Importer layout changed; inspect before proceeding. Missing: ' + str(expected-found))
+          print('Recovered all six original importer files.')
+          PY
+      - name: Validate original importer
+        run: python vv-bulk-setup/test_import.py
+      - name: Fetch same official sources as current import
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vv"
+          curl --fail --location --retry 3 --retry-delay 10 --max-time 1800 https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz -o "$RUNNER_TEMP/vv/off.tsv.gz"
+          curl --fail --location --retry 3 --retry-delay 10 --max-time 1800 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_2026-04-30.zip -o "$RUNNER_TEMP/vv/usda.zip"
+      - name: Build expanded screened catalogs
+        env:
+          VV_PER_FAMILY: '2000'
+        run: |
+          set -euo pipefail
+          python vv-bulk-setup/import.py --off "$RUNNER_TEMP/vv/off.tsv.gz" --usda "$RUNNER_TEMP/vv/usda.zip" --out "$RUNNER_TEMP/vv/output"
+          cp vv-bulk-setup/DATA-LICENSES.txt "$RUNNER_TEMP/vv/output/"
+          cat "$RUNNER_TEMP/vv/output/coverage.json"
+      - name: Save expanded catalogs and coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-vegan-expanded-catalogs
+          path: ${{ runner.temp }}/vv/output/
+          retention-days: 30
+      - name: Preview additions and optionally append
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          VV_PUBLISH: ${{ inputs.publish }}
+          VV_MAX_NEW: ${{ inputs.max_new }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL" || { echo 'Missing database secret. Catalog artifact is available; no rows changed.'; exit 1; }
+          case "$VV_MAX_NEW" in 5000|10000|20000) ;; *) exit 1 ;; esac
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          cd "$RUNNER_TEMP/vv/output"
+          if [ "$VV_PUBLISH" = true ]; then
+            python "$GITHUB_WORKSPACE/vv-bulk-setup/check_publish.py" coverage.json
+          fi
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 -v publish="$VV_PUBLISH" -v max_new="$VV_MAX_NEW" <<'SQL'
+          BEGIN;
+          SET LOCAL lock_timeout = '10s';
+          SET LOCAL statement_timeout = '5min';
+          CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
+          CREATE TEMP TABLE stage_usda AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_usda WITH NO DATA;
+          \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'vv_bulk_off.csv' WITH (FORMAT csv, HEADER true)
+          \copy stage_usda(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'vv_bulk_usda.csv' WITH (FORMAT csv, HEADER true)
+          \if :publish
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          \endif
+          CREATE TEMP TABLE new_off AS SELECT s.* FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM public.vv_bulk_off t WHERE lpad(t.code::text,14,'0')=lpad(s.code::text,14,'0') AND t.country=s.country);
+          CREATE TEMP TABLE new_usda AS SELECT s.* FROM stage_usda s WHERE NOT EXISTS (SELECT 1 FROM public.vv_bulk_usda t WHERE lpad(t.code::text,14,'0')=lpad(s.code::text,14,'0') AND t.country=s.country);
+          SELECT 'OFF' AS source,(SELECT count(*) FROM public.vv_bulk_off) AS existing_rows,(SELECT count(*) FROM new_off) AS possible_additions
+          UNION ALL SELECT 'USDA',(SELECT count(*) FROM public.vv_bulk_usda),(SELECT count(*) FROM new_usda);
+          SELECT count(DISTINCT lpad(code::text,14,'0')) AS current_distinct_barcodes FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda) x;
+          SELECT count(DISTINCT lpad(code::text,14,'0')) AS potential_distinct_barcodes FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT code FROM new_off UNION ALL SELECT code FROM new_usda) x;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          \if :publish
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds 350 MiB conservative safety threshold; review quota and staging size before publishing'; END IF; END $$;
+          INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+          SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM (SELECT n.*,row_number() OVER (PARTITION BY category,country ORDER BY code) AS rr FROM new_off n) ranked ORDER BY rr,category,country,code LIMIT :max_new ON CONFLICT DO NOTHING;
+          INSERT INTO public.vv_bulk_usda(code,name,brand,category,ingredients,country,url,image,source_date)
+          SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM (SELECT n.*,row_number() OVER (PARTITION BY category,country ORDER BY code) AS rr FROM new_usda n) ranked ORDER BY rr,category,country,code LIMIT :max_new ON CONFLICT DO NOTHING;
+          SELECT 'OFF' AS source,count(*) AS rows_after FROM public.vv_bulk_off UNION ALL SELECT 'USDA',count(*) FROM public.vv_bulk_usda;
+          SELECT count(DISTINCT lpad(code::text,14,'0')) AS distinct_barcodes_after FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda) x;
+          COMMIT;
+          \else
+          ROLLBACK;
+          \echo Preview finished. No persistent catalog rows changed.
+          \endif
+          SQL
