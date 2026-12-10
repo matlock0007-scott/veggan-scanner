@@ -1,0 +1,266 @@
+name: Verified Vegan international ingredient review
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: db56a140f98f909a5341ab4586e5a708148cbd32
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Extract original validated importer without changes
+      run: |
+        set -euo pipefail
+        python - <<'PY'
+        import pathlib, re
+        src = pathlib.Path('.github/workflows/verified-vegan-bulk.yml').read_text()
+        dest = pathlib.Path('vv-bulk-setup')
+        dest.mkdir(exist_ok=True)
+        expected = {'screen.cjs','import.cjs','import.py','test_import.py','check_publish.py','DATA-LICENSES.txt'}
+        found = set()
+        for m in re.finditer(r"^          cat > vv-bulk-setup/([^\s]+) <<'(VV_FILE_\d+_END)'\n(.*?)^          \2\s*$", src, re.M | re.S):
+            filename, _, body = m.groups()
+            if filename not in expected or filename in found:
+                raise SystemExit('Unexpected importer file: ' + filename)
+            lines = body.splitlines(keepends=True)
+            if any(line.strip() and not line.startswith('          ') for line in lines):
+                raise SystemExit('Unexpected importer indentation')
+            (dest / filename).write_text(''.join(line[10:] if line.startswith('          ') else line for line in lines))
+            found.add(filename)
+        if found != expected:
+            raise SystemExit('Importer layout changed; inspect before proceeding. Missing: ' + str(expected-found))
+        print('Recovered all six original importer files without changes.')
+        PY
+    - name: Validate unchanged original importer
+      run: |
+        node --check vv-bulk-setup/import.cjs
+        python vv-bulk-setup/test_import.py
+    - name: Read existing barcodes and market keys (read-only)
+      env:
+        VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+        PGSSLMODE: require
+        PGCONNECT_TIMEOUT: '20'
+        PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=120000
+      run: |
+        set -euo pipefail
+        test -n "$VV_DATABASE_URL" || { echo 'Missing database secret'; exit 1; }
+        command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+        mkdir -p "$RUNNER_TEMP/vv-foreign-exact"
+        cd "$RUNNER_TEMP/vv-foreign-exact"
+        psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
+        \copy (SELECT 'OFF' AS source,code,country FROM public.vv_bulk_off UNION ALL SELECT 'USDA' AS source,code,country FROM public.vv_bulk_usda) TO 'existing.csv' WITH (FORMAT csv, HEADER true)
+        SQL
+    - name: Review saved international labels using exact translations and original screen
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP/vv-foreign-exact"
+        curl --fail --silent --show-error --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/matlock0007-scott/veggan-scanner/actions/artifacts/16374237515/zip -o preview.zip
+        cat > "$GITHUB_WORKSPACE/vv-bulk-setup/foreign-exact.py" <<'PYTHON'
+        import csv, gzip, json, re, sys, unicodedata, subprocess
+        from collections import Counter, defaultdict
+        from pathlib import Path
+        csv.field_size_limit(10_000_000)
+        # Each row: English | French | German | Spanish | Italian | Portuguese | Dutch.
+        # Whole terms only; no inference from substrings or omission of unknown ingredients.
+        VOCAB = '''water|eau|wasser|agua|acqua|água|water
+        mineral water|eau minérale|mineralwasser|agua mineral|acqua minerale|água mineral|mineraalwater
+        salt|sel|salz|sal|sale|sal|zout
+        sea salt|sel marin|meersalz|sal marina|sale marino|sal marinho|zeezout
+        sugar|sucre|zucker|azúcar|zucchero|açúcar|suiker
+        cane sugar|sucre de canne|rohrzucker|azúcar de caña|zucchero di canna|açúcar de cana|rietsuiker
+        rice|riz|reis|arroz|riso|arroz|rijst
+        rice flour|farine de riz|reismehl|harina de arroz|farina di riso|farinha de arroz|rijstmeel
+        wheat flour|farine de blé|weizenmehl|harina de trigo|farina di frumento;farina di grano tenero|farinha de trigo|tarwebloem;tarwemeel
+        whole wheat flour|farine de blé complet;farine complète de blé|weizenvollkornmehl|harina integral de trigo|farina integrale di grano tenero|farinha de trigo integral|volkoren tarwemeel
+        corn|maïs|mais|maíz|mais|milho|maïs
+        corn flour|farine de maïs|maismehl|harina de maíz|farina di mais|farinha de milho|maïsmeel
+        corn starch|amidon de maïs|maisstärke|almidón de maíz|amido di mais|amido de milho|maïszetmeel
+        potato starch|fécule de pomme de terre;amidon de pomme de terre|kartoffelstärke|almidón de patata;fécula de patata|fecola di patate|fécula de batata;amido de batata|aardappelzetmeel
+        potatoes|pommes de terre|kartoffeln|patatas;papas|patate|batatas|aardappelen
+        sunflower oil|huile de tournesol|sonnenblumenöl|aceite de girasol|olio di girasole|óleo de girassol|zonnebloemolie
+        olive oil|huile d'olive|olivenöl|aceite de oliva|olio di oliva|azeite de oliva|olijfolie
+        extra virgin olive oil|huile d'olive extra vierge;huile d'olive vierge extra|natives olivenöl extra|aceite de oliva virgen extra|olio extravergine di oliva;olio extra vergine di oliva|azeite de oliva extra virgem|extra vierge olijfolie
+        rapeseed oil|huile de colza|rapsöl|aceite de colza|olio di colza|óleo de colza|koolzaadolie
+        coconut oil|huile de coco|kokosöl|aceite de coco|olio di cocco|óleo de coco|kokosolie
+        palm oil|huile de palme|palmöl|aceite de palma|olio di palma|óleo de palma|palmolie
+        sesame oil|huile de sésame|sesamöl|aceite de sésamo|olio di sesamo|óleo de gergelim;óleo de sésamo|sesamolie
+        soybeans|graines de soja;fèves de soja|sojabohnen|habas de soja;granos de soja|semi di soia|grãos de soja|sojabonen
+        soy flour|farine de soja|sojamehl|harina de soja|farina di soia|farinha de soja|sojameel
+        oat flakes|flocons d'avoine|haferflocken|copos de avena|fiocchi d'avena|flocos de aveia|havervlokken
+        rolled oats|avoine roulée|gewalzte haferflocken|avena laminada|avena in fiocchi|aveia em flocos|gewalste haver
+        barley|orge|gerste|cebada|orzo|cevada|gerst
+        rye|seigle|roggen|centeno|segale|centeio|rogge
+        quinoa|quinoa|quinoa|quinua;quinoa|quinoa|quinoa|quinoa
+        lentils|lentilles|linsen|lentejas|lenticchie|lentilhas|linzen
+        chickpeas|pois chiches|kichererbsen|garbanzos|ceci|grão-de-bico;grão de bico|kikkererwten
+        peas|petits pois|erbsen|guisantes;arvejas|piselli|ervilhas|erwten
+        beans|haricots|bohnen|judías;frijoles|fagioli|feijão|bonen
+        tomatoes|tomates|tomaten|tomates|pomodori|tomates|tomaten
+        tomato paste|concentré de tomates;concentré de tomate|tomatenmark|concentrado de tomate|concentrato di pomodoro|extrato de tomate|tomatenpuree
+        onions|oignons|zwiebeln|cebollas|cipolle|cebolas|uien
+        garlic|ail|knoblauch|ajo|aglio|alho|knoflook
+        carrots|carottes|karotten;möhre;möhren|zanahorias|carote|cenouras|wortelen
+        apples|pommes|äpfel|manzanas|mele|maçãs|appels
+        bananas|bananes|bananen|plátanos;bananas|banane|bananas|bananen
+        raisins|raisins secs|rosinen|pasas;uvas pasas|uva passa;uvetta|uvas passas|rozijnen
+        dates|dattes|datteln|dátiles|datteri|tâmaras|dadels
+        strawberries|fraises|erdbeeren|fresas|fragole|morangos|aardbeien
+        raspberries|framboises|himbeeren|frambuesas|lamponi|framboesas|frambozen
+        lemon juice|jus de citron|zitronensaft|zumo de limón;jugo de limón|succo di limone|sumo de limão;suco de limão|citroensap
+        apple juice|jus de pomme|apfelsaft|zumo de manzana;jugo de manzana|succo di mela|sumo de maçã;suco de maçã|appelsap
+        orange juice|jus d'orange|orangensaft|zumo de naranja;jugo de naranja|succo d'arancia|sumo de laranja;suco de laranja|sinaasappelsap
+        vinegar|vinaigre|essig|vinagre|aceto|vinagre|azijn
+        apple cider vinegar|vinaigre de cidre|apfelessig|vinagre de manzana|aceto di mele|vinagre de maçã|appelazijn
+        cocoa powder|cacao en poudre;poudre de cacao|kakaopulver|cacao en polvo|cacao in polvere|cacau em pó|cacaopoeder
+        cocoa butter|beurre de cacao|kakaobutter|manteca de cacao|burro di cacao|manteiga de cacau|cacaoboter
+        coffee|café|kaffee|café|caffè|café|koffie
+        tea|thé|tee|té|tè|chá|thee
+        green tea|thé vert|grüner tee|té verde|tè verde|chá verde|groene thee
+        almonds|amandes|mandeln|almendras|mandorle|amêndoas|amandelen
+        cashews|noix de cajou|cashewkerne|anacardos|anacardi|castanhas de caju|cashewnoten
+        peanuts|arachides;cacahuètes|erdnüsse|cacahuetes;maní|arachidi|amendoins|pinda's;pinda’s
+        hazelnuts|noisettes|haselnüsse|avellanas|nocciole|avelãs|hazelnoten
+        walnuts|noix de grenoble|walnüsse|nueces de nogal|noci|nozes|walnoten
+        sesame seeds|graines de sésame|sesamsamen|semillas de sésamo|semi di sesamo|sementes de gergelim;sementes de sésamo|sesamzaad
+        sunflower seeds|graines de tournesol|sonnenblumenkerne|semillas de girasol|semi di girasole|sementes de girassol|zonnebloempitten
+        flax seeds|graines de lin|leinsamen|semillas de lino;semillas de linaza|semi di lino|sementes de linhaça|lijnzaad
+        pumpkin seeds|graines de courge|kürbiskerne|semillas de calabaza|semi di zucca|sementes de abóbora|pompoenpitten
+        cinnamon|cannelle|zimt|canela|cannella|canela|kaneel
+        ginger|gingembre|ingwer|jengibre|zenzero|gengibre|gember
+        turmeric|curcuma|kurkuma|cúrcuma|curcuma|cúrcuma|kurkuma
+        black pepper|poivre noir|schwarzer pfeffer|pimienta negra|pepe nero|pimenta preta|zwarte peper
+        paprika|paprika|paprika|pimentón|paprika|páprica|paprika
+        cumin|cumin|kreuzkümmel|comino|cumino|cominho|komijn
+        oregano|origan|oregano|orégano|origano|orégano|oregano
+        basil|basilic|basilikum|albahaca|basilico|manjericão|basilicum
+        yeast|levure|hefe|levadura|lievito di birra|levedura|gist
+        citric acid|acide citrique|citronensäure;zitronensäure|ácido cítrico|acido citrico|ácido cítrico|citroenzuur
+        ascorbic acid|acide ascorbique|ascorbinsäure|ácido ascórbico|acido ascorbico|ácido ascórbico|ascorbinezuur
+        pectin|pectine|pektin|pectina|pectina|pectina|pectine
+        agar|agar-agar|agar-agar|agar-agar|agar-agar|ágar-ágar|agar-agar
+        sodium bicarbonate|bicarbonate de sodium|natriumhydrogencarbonat;natron|bicarbonato de sodio|bicarbonato di sodio|bicarbonato de sódio|natriumbicarbonaat
+        carbon dioxide|dioxyde de carbone;gaz carbonique|kohlendioxid|dióxido de carbono|anidride carbonica|dióxido de carbono|koolstofdioxide
+        '''
+        LANGS=('fr','de','es','it','pt','nl')
+        def norm(s): return ' '.join(unicodedata.normalize('NFC',s).casefold().replace('’',"'").split())
+        DICT={l:{} for l in LANGS}
+        for line in VOCAB.strip().splitlines():
+            english,*terms=line.split('|')
+            assert len(terms)==len(LANGS), line
+            for lang,variants in zip(LANGS,terms):
+                for term in variants.split(';'):
+                    key=norm(term)
+                    assert key not in DICT[lang] or DICT[lang][key]==english,(lang,key)
+                    DICT[lang][key]=english
+        HEADERS={'fr':'ingrédients','de':'zutaten','es':'ingredientes','it':'ingredienti','pt':'ingredientes','nl':'ingrediënten'}
+        # Explicit language preferred. Inference (below) requires the entire label to agree.
+
+        MORE = "durum wheat semolina|semoule de blé dur|hartweizengrieß;hartweizengriess|sémola de trigo duro|semola di grano duro|sêmola de trigo duro;sêmola de trigo-duro|griesmeel van harde tarwe\nbarley malt|malt d'orge|gerstenmalz|malta de cebada|malto d'orzo|malte de cevada|gerstemout\nhops|houblon|hopfen|lúpulo|luppolo|lúpulo|hop\nhop extract|extrait de houblon|hopfenextrakt|extracto de lúpulo|estratto di luppolo|extrato de lúpulo|hopextract\nwheat gluten|gluten de blé|weizengluten|gluten de trigo|glutine di frumento|glúten de trigo|tarwegluten\nbrown rice|riz complet|vollkornreis;naturreis|arroz integral|riso integrale|arroz integral|zilvervliesrijst\nonion|oignon|zwiebel|cebolla|cipolla|cebola|ui\ncarrot|carotte|karotte|zanahoria|carota|cenoura|wortel\nsoybeans|soja|soja|soja|soia|soja|soja\nparsley|persil|petersilie|perejil|prezzemolo|salsa|peterselie\ncoriander|coriandre|koriander|cilantro;coriandro|coriandolo|coentro|koriander\nspices|épices|gewürze|especias|spezie|especiarias|specerijen\nherbs|herbes|kräuter|hierbas|erbe|ervas|kruiden\nstarch|amidon|stärke|almidón|amido|amido|zetmeel\nmodified starch|amidon modifié|modifizierte stärke|almidón modificado|amido modificato|amido modificado|gemodificeerd zetmeel\ndextrose|dextrose|dextrose|dextrosa|destrosio|dextrose|dextrose\nmaltodextrin|maltodextrine|maltodextrin|maltodextrina|maltodestrina|maltodextrina|maltodextrine\nglucose syrup|sirop de glucose|glukosesirup|jarabe de glucosa|sciroppo di glucosio|xarope de glicose|glucosestroop\nyeast extract|extrait de levure|hefeextrakt|extracto de levadura|estratto di lievito|extrato de levedura|gistextract\nwine vinegar|vinaigre de vin|weinessig|vinagre de vino|aceto di vino|vinagre de vinho|wijnazijn\nspirit vinegar|vinaigre d'alcool|branntweinessig|vinagre de alcohol|aceto di alcol|vinagre de álcool|natuurazijn\niodized salt|sel iodé|jodsalz|sal yodada|sale iodato|sal iodado|gejodeerd zout\nsalt|sel de cuisine|speisesalz|sal de mesa|sale da cucina|sal de cozinha|keukenzout\nsea salt|sel de mer|meersalz|sal de mar|sale marino|sal marinho|zeezout\ndrinking water|eau potable|trinkwasser|agua potable|acqua potabile|água potável|drinkwater\nmustard|moutarde|senf|mostaza|senape|mostarda|mosterd\nmustard seeds|graines de moutarde|senfkörner|semillas de mostaza|semi di senape|sementes de mostarda|mosterdzaad\ncelery|céleri|sellerie|apio|sedano|aipo|selderij\nspinach|épinards|spinat|espinacas|spinaci|espinafre|spinazie\nolives|olives|oliven|aceitunas|olive|azeitonas|olijven\ncocoa mass|pâte de cacao|kakaomasse|pasta de cacao|pasta di cacao|massa de cacau|cacaomassa\ncitric acid|acidifiant : acide citrique;acidifiant: acide citrique|säuerungsmittel: citronensäure;säuerungsmittel: zitronensäure|acidulante: ácido cítrico;acidulante (ácido cítrico)|correttore di acidità: acido citrico|acidulante: ácido cítrico|voedingszuur: citroenzuur;voedingszuur (citroenzuur)\nascorbic acid|antioxydant : acide ascorbique;antioxydant: acide ascorbique|antioxidationsmittel: ascorbinsäure|antioxidante: ácido ascórbico;antioxidante (ácido ascórbico)|antiossidante: acido ascorbico|antioxidante: ácido ascórbico|antioxidant: ascorbinezuur;antioxidant: e300\n"
+        for line in MORE.strip().splitlines():
+            english,*terms=line.split('|')
+            assert len(terms)==len(LANGS)
+            for lang,variants in zip(LANGS,terms):
+                for term in variants.split(';'):
+                    key=norm(term)
+                    assert key not in DICT[lang] or DICT[lang][key]==english,(lang,key)
+                    DICT[lang][key]=english
+
+        # Accept only full, individually identified ingredients. Preserve amounts, never delete warnings or unknown terms.
+        def translate(raw,lang):
+            if lang not in DICT or not raw or len(raw)>3500 or re.search(r'\.\.\.|…|[,;]\s*$',raw): return None
+            s=norm(raw)
+            s=re.sub(r'^'+re.escape(HEADERS[lang])+r'\s*:\s*','',s)
+            s=re.sub(r'(?<!\w)_([^_]+)_(?!\w)',r'\1',s)
+            if s.endswith('.'):s=s[:-1]
+            s=re.sub(r'(?<=\d),(?=\d+\s*%)','.',s)
+            parts=[p.strip() for p in re.split(r'[,;]',s)]
+            out=[]
+            for p in parts:
+                if p in DICT[lang]:out.append(DICT[lang][p]);continue
+                # An explicit percentage is not an ingredient; retain it in the translation.
+                m=re.fullmatch(r'(.+?)\s+(\d+(?:\.\d+)?\s*%)',p)
+                if not m:m=re.fullmatch(r'(.+?)\s*\((\d+(?:\.\d+)?\s*%)\)',p)
+                if not m:m=re.fullmatch(r'(\d+(?:\.\d+)?\s*%)\s+(.+)',p);m=(m[2],m[1]) if m else None
+                else:m=(m[1],m[2])
+                if not m or m[0] not in DICT[lang] or float(m[1].rstrip('%').strip())>100:return None
+                out.append(DICT[lang][m[0]]+' '+m[1].replace(' ',''))
+            return ', '.join(out) if out else None
+
+        def tests():
+            for raw,lang,want in [('eau, sel','fr','water, salt'),('farine de riz 20%, eau','fr','rice flour 20%, water'),('Weizenmehl, Wasser, Salz','de','wheat flour, water, salt'),('agua, sal','es','water, salt'),('semola di grano duro, acqua','it','durum wheat semolina, water'),('água, sal','pt','water, salt'),('water, zout','nl','water, salt'),('riz (99,5%), sel','fr','rice 99.5%, salt'),('100% café','fr','coffee 100%'),('eau, lait','fr',None),('Wasser, Milch','de',None),('agua, miel','es',None),('acqua, uova','it',None),('água, mel','pt',None),('water, melk','nl',None),('eau, arôme naturel','fr',None),('eau, sel, ...','fr',None),('eau, sel;','fr',None),('eau, sel, inconnue','fr',None),('eau, sel 101%','fr',None),('eau, sel (lait)','fr',None),('eau, sel','en',None),('eau, sel, peut contenir lait','fr',None),('eau, sucre*','fr',None)]:
+                assert translate(raw,lang)==want,(raw,translate(raw,lang),want)
+            print('PASS: 24 exact translation and rejection fixtures',flush=True)
+
+        def run(archive,existing,output,node=None):
+            import hashlib, zipfile, io
+            tests();out=Path(output);out.mkdir(parents=True,exist_ok=True)
+            assert hashlib.sha256(Path(archive).read_bytes()).hexdigest()=='8fe15f968a092d847401b069df19e265889d9015d251091b7633d709e3ac8dd3'
+            with zipfile.ZipFile(archive) as z:
+                rows=list(csv.DictReader(io.StringIO(z.read('foreign-review-only.csv').decode('utf-8'),newline='')))
+                assert len(rows)==101135
+                (out/'DATA-LICENSES.txt').write_bytes(z.read('DATA-LICENSES.txt'))
+            with open(existing,encoding='utf-8',newline='') as f:old={(r['source'],r['code'].zfill(14),r['country']) for r in csv.DictReader(f)}
+            old_codes={k[1] for k in old}; candidates={}; stats=Counter(); conflicts=set()
+            for r in rows:
+                code=r['code']; country=r['country']; key=(code,country)
+                if ('OFF',code,country) in old:continue
+                if not re.fullmatch(r'[0-9]{14}',code) or (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10:continue
+                if not re.fullmatch(r'en:[a-z][a-z-]+',country) or country in {'en:world','en:unknown','en:international','en:other','en:unspecified'}:continue
+                if r['source_analysis']!='en:vegan':continue
+                m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',r['url'])
+                if not m or m[1].zfill(14)!=code:continue
+                t=translate(r['original_ingredients'],r['original_language'])
+                if not t:stats['not_fully_translated']+=1;continue
+                if key in candidates and candidates[key]!=(r,t):conflicts.add(key)
+                else:candidates[key]=(r,t)
+            for k in conflicts:candidates.pop(k,None)
+            print('Exact translation candidates:',len(candidates),flush=True)
+            if node is None:
+                print('Local translation-only results; original screen and live database not checked:',len({k[0] for k in candidates}));return
+            stage=out/'stage.jsonl'; normalized=out/'normalized.jsonl'
+            with stage.open('w',encoding='utf-8') as f:
+                for (code,country),(r,t) in candidates.items():
+                    f.write(json.dumps(dict(dataset='off',code=code,country=country,name=r['name'],brand=r['brand'],ingredients=t,lang='en',url=r['url'],tags=['en:vegan'],categories='',source_date=''),ensure_ascii=False)+'\n')
+            with stage.open('rb') as f, normalized.open('wb') as g:subprocess.run(['node',node],stdin=f,stdout=g,check=True)
+            fields=['code','name','brand','category','ingredients','country','url','image','source_date']
+            approved=[]; evidence=[]; by_lang=Counter()
+            with normalized.open(encoding='utf-8') as f:
+                for line in f:
+                    r=json.loads(line); original,t=candidates[(r['code'],r['country'])];approved.append(r);evidence.append({**original,'english_ingredients':t});by_lang[original['original_language']]+=1
+            for fn,fieldnames,data in [('screened-translated-candidates.csv',fields,approved),('original-label-evidence.csv',list(rows[0])+['english_ingredients'],evidence)]:
+                with (out/fn).open('w',encoding='utf-8',newline='') as f:w=csv.DictWriter(f,fieldnames=fieldnames,extrasaction='ignore');w.writeheader();w.writerows(data)
+            codes={r['code'] for r in approved};report=dict(source_review_rows=len(rows),fully_translated_market_rows=len(candidates),screened_candidate_market_rows=len(approved),screened_candidate_unique_barcodes=len(codes),existing_unique_barcodes=len(old_codes),additional_unique_barcodes=len(codes-old_codes),potential_unique_barcodes=len(codes|old_codes),not_fully_translated=stats['not_fully_translated'],ambiguous_excluded=len(conflicts),candidate_rows_by_language=dict(by_lang),note='Preview only. Exact translations and original screen are not certification. Original labels retained; review before import.')
+            (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));stage.unlink();normalized.unlink()
+            print('PREVIEW ONLY: no persistent database rows changed.')
+        if __name__=='__main__':
+            if sys.argv[1:]==['--test']:tests()
+            else:run(*sys.argv[1:])
+        PYTHON
+        cat > "$GITHUB_WORKSPACE/vv-bulk-setup/foreign-exact.cjs" <<'NODE'
+        const readline=require('node:readline');const {normalize}=require('./import.cjs');
+        (async()=>{for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){const r=normalize(JSON.parse(line));if(r)process.stdout.write(JSON.stringify(r)+'\n');}})().catch(e=>{console.error(e);process.exitCode=1;});
+        NODE
+        node --check "$GITHUB_WORKSPACE/vv-bulk-setup/foreign-exact.cjs"
+        python "$GITHUB_WORKSPACE/vv-bulk-setup/foreign-exact.py" preview.zip existing.csv output "$GITHUB_WORKSPACE/vv-bulk-setup/foreign-exact.cjs"
+        cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+    - name: Save screened translation candidates and original evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: verified-vegan-foreign-exact-preview
+        path: ${{ runner.temp }}/vv-foreign-exact/output/
+        retention-days: 30
