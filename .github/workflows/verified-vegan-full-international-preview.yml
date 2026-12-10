@@ -1,0 +1,169 @@
+name: Verified Vegan full international data preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Extract original validated importer without changes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib, re
+          src = pathlib.Path('.github/workflows/verified-vegan-bulk.yml').read_text()
+          dest = pathlib.Path('vv-bulk-setup')
+          dest.mkdir(exist_ok=True)
+          expected = {'screen.cjs','import.cjs','import.py','test_import.py','check_publish.py','DATA-LICENSES.txt'}
+          found = set()
+          for m in re.finditer(r"^          cat > vv-bulk-setup/([^\s]+) <<'(VV_FILE_\d+_END)'\n(.*?)^          \2\s*$", src, re.M | re.S):
+              filename, _, body = m.groups()
+              if filename not in expected or filename in found:
+                  raise SystemExit('Unexpected importer file: ' + filename)
+              lines = body.splitlines(keepends=True)
+              if any(line.strip() and not line.startswith('          ') for line in lines):
+                  raise SystemExit('Unexpected importer indentation')
+              (dest / filename).write_text(''.join(line[10:] if line.startswith('          ') else line for line in lines))
+              found.add(filename)
+          if found != expected:
+              raise SystemExit('Importer layout changed; inspect before proceeding. Missing: ' + str(expected-found))
+          print('Recovered all six original importer files without changes.')
+          PY
+      - name: Validate unchanged original importer
+        run: |
+          node --check vv-bulk-setup/import.cjs
+          python vv-bulk-setup/test_import.py
+      - name: Read existing barcodes and market keys (read-only)
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL" || { echo 'Missing database secret'; exit 1; }
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          mkdir -p "$RUNNER_TEMP/vv-full-international"
+          cd "$RUNNER_TEMP/vv-full-international"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
+          \copy (SELECT 'OFF' AS source,code,country FROM public.vv_bulk_off UNION ALL SELECT 'USDA' AS source,code,country FROM public.vv_bulk_usda) TO 'existing.csv' WITH (FORMAT csv, HEADER true)
+          SQL
+      - name: Screen full official JSONL export (read-only preview)
+        run: |
+          set -euo pipefail
+          cat > vv-bulk-setup/full-international.py <<'PYTHON'
+          import csv, gzip, json, re, sys, subprocess
+          from collections import Counter
+          from pathlib import Path
+
+          def codekey(code):
+              if not isinstance(code,str) or not re.fullmatch(r'(?:[0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',code): return ''
+              if (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10: return ''
+              return code.zfill(14)
+          def txt(x): return x.strip() if isinstance(x,str) else ''
+          def tags(x): return [v for v in x if isinstance(v,str)] if isinstance(x,list) else []
+          def complete(raw): return bool(raw and len(raw)<=3500 and not re.search(r'…|\.\.\.|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]',raw,re.I))
+          def classify_record(r):
+              if str(r.get('obsolete','')).lower() in {'1','true','yes'}: return None
+              analysis=set(tags(r.get('ingredients_analysis_tags')))
+              if analysis & {'en:non-vegan','en:maybe-vegan','en:vegan-status-unknown'}: return None
+              code=txt(r.get('code')); key=codekey(code); brand=txt(r.get('brands'))
+              lang=txt(r.get('lang')).lower(); name=txt(r.get('product_name_en')) or txt(r.get('product_name'))
+              countries=sorted({c for c in tags(r.get('countries_tags')) if re.fullmatch(r'en:[a-z][a-z-]+',c) and c not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}})
+              if not(key and brand and name and countries) or len(name)>300 or len(brand)>200:return None
+              base=dict(dataset='off',code=code,name=name,brand=brand,url='https://world.openfoodfacts.org/product/'+code,tags=sorted(analysis),categories=','.join(tags(r.get('categories_tags'))),source_date=txt(r.get('last_modified_datetime')))
+              english=txt(r.get('ingredients_text_en')) or (txt(r.get('ingredients_text')) if lang=='en' else '')
+              if complete(english): return 'english',base,english,'en',countries
+              # Foreign taxonomy matches are review leads ONLY, never automatically approved.
+              if not re.fullmatch(r'[a-z]{2,3}',lang) or lang in {'en','xx'} or 'en:vegan' not in analysis:return None
+              raw=txt(r.get('ingredients_text_'+lang)) or txt(r.get('ingredients_text'))
+              if not complete(raw):return None
+              try:
+                  if int(r.get('unknown_ingredients_n',-1))!=0 or int(r.get('ingredients_n',0))<=0:return None
+              except (TypeError,ValueError):return None
+              return 'foreign_review',base,raw,lang,countries
+
+          def tests():
+              b=dict(code='4006381333931',brands='Fixture',product_name='Example',countries_tags=['en:france'],lang='fr',ingredients_text='eau, sel',ingredients_analysis_tags=['en:vegan'],unknown_ingredients_n=0,ingredients_n=2)
+              assert classify_record(b)[0]=='foreign_review'
+              assert classify_record({**b,'ingredients_text_en':'water, salt'})[0]=='english'
+              for patch in ({'obsolete':1},{'ingredients_analysis_tags':['en:vegan','en:maybe-vegan']},{'unknown_ingredients_n':1},{'unknown_ingredients_n':None},{'ingredients_text':'eau, ...'},{'code':'4006381333932'},{'lang':''},{'countries_tags':['en:world']}):assert classify_record({**b,**patch}) is None,patch
+              assert classify_record({**b,'lang':'en','ingredients_text':'water, salt'})[0]=='english'
+              print('PASS: 11 routing, metadata, GTIN and rejection fixtures',flush=True)
+
+          def run(existing,output,node):
+              tests(); out=Path(output);out.mkdir(parents=True,exist_ok=True)
+              with open(existing,encoding='utf-8',newline='') as f:
+                  old={(r['source'],r['code'].zfill(14),r['country']) for r in csv.DictReader(f)}
+              old_codes={k[1] for k in old}; stats=Counter(); stage=out/'english-stage.jsonl'; review={}; conflicts=set()
+              with gzip.open(sys.stdin.buffer,'rt',encoding='utf-8') as f, stage.open('w',encoding='utf-8') as w:
+                  for line in f:
+                      stats['source_rows']+=1
+                      r=json.loads(line)
+                      if not isinstance(r,dict): raise ValueError('Unexpected product schema')
+                      if r.get('lang'):stats['rows_with_explicit_language']+=1
+                      candidate=classify_record(r)
+                      if not candidate:continue
+                      kind,base,raw,lang,countries=candidate
+                      key=codekey(base['code'])
+                      for country in countries:
+                          if ('OFF',key,country) in old:continue
+                          if kind=='english':
+                              w.write(json.dumps(dict(base,ingredients=raw,lang='en',country=country),ensure_ascii=False)+'\n')
+                          else:
+                              ident=(key,country)
+                              row=dict(code=key,name=base['name'],brand=base['brand'],country=country,url=base['url'],original_language=lang,original_ingredients=raw,source_analysis='en:vegan',review_status='Needs manual ingredient verification')
+                              if ident in review and review[ident]!=row:conflicts.add(ident)
+                              else:review[ident]=row
+              if not stats['rows_with_explicit_language']:raise RuntimeError('Full export did not contain expected language metadata')
+              for k in conflicts:review.pop(k,None)
+              normalized=out/'english-normalized.jsonl'
+              with stage.open('rb') as f, normalized.open('wb') as w:subprocess.run(['node',node],stdin=f,stdout=w,check=True)
+              screened={}; conflicts_en=set()
+              with normalized.open(encoding='utf-8') as f:
+                  for line in f:
+                      r=json.loads(line); k=(r['code'],r['country'])
+                      if k in screened and screened[k]!=r:conflicts_en.add(k)
+                      else:screened[k]=r
+              for k in conflicts_en:screened.pop(k,None)
+              fields=['code','name','brand','category','ingredients','country','url','image','source_date']
+              with (out/'english-screened-candidates.csv').open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader();w.writerows(screened.values())
+              with (out/'foreign-review-only.csv').open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=['code','name','brand','country','url','original_language','original_ingredients','source_analysis','review_status']);w.writeheader();w.writerows(review.values())
+              english_codes={k[0] for k in screened}; foreign_codes={k[0] for k in review}; langs=Counter(r['original_language'] for r in review.values())
+              report=dict(stats,existing_unique_barcodes=len(old_codes),english_screened_new_market_rows=len(screened),english_screened_additional_unique_barcodes=len(english_codes-old_codes),potential_total_after_english_review=len(old_codes|english_codes),foreign_review_only_market_rows=len(review),foreign_review_only_additional_unique_barcodes=len(foreign_codes-old_codes-english_codes),foreign_review_only_by_language=dict(langs),ambiguous_rows_excluded=len(conflicts)+len(conflicts_en),note='English rows pass the existing importer; foreign rows are unverified review leads, NOT vegan approvals. No database writes.')
+              (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print('PREVIEW ONLY: no persistent database rows changed.')
+              stage.unlink();normalized.unlink()
+          if __name__=='__main__':
+              if sys.argv[1:]==['--test']:tests()
+              else:run(*sys.argv[1:])
+          PYTHON
+          cat > vv-bulk-setup/full-international.cjs <<'NODE'
+          const readline=require('node:readline');const {normalize}=require('./import.cjs');
+          (async()=>{for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){const r=normalize(JSON.parse(line));if(r)process.stdout.write(JSON.stringify(r)+'\n');}})().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
+          node --check vv-bulk-setup/full-international.cjs
+          python vv-bulk-setup/full-international.py --test
+          mkdir -p "$RUNNER_TEMP/vv-full-international/output"
+          curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs
+          cp vv-bulk-setup/DATA-LICENSES.txt "$RUNNER_TEMP/vv-full-international/output/"
+          cat "$RUNNER_TEMP/vv-full-international/output/summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save screened English candidates and separate foreign review leads
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-vegan-full-international-preview
+          path: ${{ runner.temp }}/vv-full-international/output/
+          retention-days: 30
