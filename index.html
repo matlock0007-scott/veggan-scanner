@@ -1036,9 +1036,43 @@ function vvSupplementalIdentityLookup(b){
  if(!Object.prototype.hasOwnProperty.call(vvSupplementalIdentityCatalog,key))return null;
  return {code:raw,product_name:vvSupplementalIdentityCatalog[key],brands:'WinCo Foods',_source:'Arizona WIC food catalog (identity only)',_vvType:'food',_vvImported:true,_vvSupplementalIdentity:true,image_front_url:vvSupplementalPackagePhotos[key]||'',_vvPhotoSource:vvSupplementalPackagePhotos[key]?'User-provided exact package photo':''};
 }
+// Server-side exact-barcode lookup; public anon credential only, no private service key.
+const vvLookupAnon='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJsdWFxcWZjc2p1ZG9pYXhrYmpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ1MzkyNzAsImV4cCI6MjExMDExNTI3MH0.1OvOSsSMscMJWXYh2tx5uQ3mX4AE1_-LPOZ3It8kxAE';
+async function vvLiveServerLookup(b){
+ const code=digits(b);if(!valid(code))return [];
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),6500);
+ try{
+  const r=await fetch(BASE+'/functions/v1/vv-live-product-lookup-v1?barcode='+encodeURIComponent(code),{headers:{apikey:vvLookupAnon,Authorization:'Bearer '+vvLookupAnon,Accept:'application/json'},signal:ctl.signal});
+  if(!r.ok)return [];
+  const data=await r.json();return (Array.isArray(data.products)?data.products:[]).filter(p=>p&&p.code&&digits(p.code).padStart(14,'0')===code.padStart(14,'0')&&p._vvType==='food'&&clean(p.product_name_en||p.product_name)&&clean(p.brands));
+ }catch{return [];}finally{clearTimeout(timer);}
+}
+function vvMergeLiveServer(base,live,b){
+ if(!live.length)return base;
+ const label=p=>p?.ingredients_text_en||p?.ingredients_text||'';
+ const primary=base||vvSupplementalIdentityLookup(b)||live.slice().sort((a,c)=>Number(quality(label(c)))-Number(quality(label(a))))[0];
+ if(primary._vvType&&primary._vvType!=='food')return primary;
+ const compatible=live.filter(p=>p!==primary&&vvImportedIdentityMatch(primary,p));
+ const all=[primary,...compatible];
+ const issues=vvImportedCatalogIssues(primary,all,null);
+ const result={...primary};
+ const donor=compatible.find(p=>quality(label(p)));
+ if(!quality(label(primary))&&donor){result.ingredients_text=donor.ingredients_text||'';result.ingredients_text_en=donor.ingredients_text_en||'';result.lang=donor.lang||'';result.lc=donor.lc||'';result._source=primary._source+'; ingredients: '+donor._source;}
+ const photo=compatible.find(p=>vvAltImage(p.image_front_url||p.image_url));
+ if(!result.image_front_url&&!result.image_url&&photo){result.image_front_url=vvAltImage(photo.image_front_url||photo.image_url);result._vvPhotoSource=photo._source;}
+ const nutrition=compatible.find(p=>Object.keys(p.nutriments||{}).length);
+ if(!Object.keys(result.nutriments||{}).length&&nutrition){result.nutriments={...nutrition.nutriments};for(const key of ['serving_size','quantity','product_quantity','product_quantity_unit','serving_quantity','serving_quantity_unit','servings_count','nutrition_data_per'])if(!result[key]&&nutrition[key])result[key]=nutrition[key];}
+ if(issues.length){result._vvCatalogConflict=true;result._vvCatalogIssues=[...new Set([...(result._vvCatalogIssues||[]),...issues])];}
+ return result;
+}
 async function vvScanSourceLookup(b){
  const [catalog,externalResult]=await Promise.all([vvImportedBarcodeLookup(b).catch(()=>({matches:[],nutritionRows:[],errors:1})),externalLookup(b).catch(()=>null)]);
  let external=externalResult;
+ // Only use the additional server when ingredient evidence is missing from existing sources.
+ if((!external||!external._vvType||external._vvType==='food')&&!quality(external?.ingredients_text_en||external?.ingredients_text)&&!catalog.matches.some(p=>quality(p.ingredients_text))){
+  const live=await vvLiveServerLookup(b);
+  if(live.length)external=vvMergeLiveServer(external,live,b);
+ }
  const notice=catalog.errors?' Imported catalog lookup incomplete ('+catalog.errors+' source request(s) failed).':'';
  const rows=catalog.matches;
  if(!rows.length){
