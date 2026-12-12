@@ -64,6 +64,22 @@ jobs:
           from pathlib import Path
           def norm(s):
               return ' '.join(unicodedata.normalize('NFKC',s).casefold().split())
+          def identity_conflict(name, ingredients):
+              # Conservative review hold, NOT a non-vegan classification.
+              # Ingredient taxonomy alone cannot establish product identity.
+              n=norm(name)
+              n=''.join(c for c in unicodedata.normalize('NFKD',n) if not unicodedata.combining(c))
+              if re.search(r'\b(milk|lait|leche|milch|latte|butter|beurre|mantequilla|honey|miel|honig|cheese|fromage|queso|kase|egg|oeuf|oeufs|huevo|huevos|fish|salmon|tuna|chicken|beef|pork|porc)\b',n):
+                  return 'name requires ingredient identity review'
+              if re.search(r'\bvitamin d(?:2|3)?\b',ingredients.casefold()):
+                  return 'vitamin D origin requires review'
+              return ''
+          assert identity_conflict('Milk Chocolate and Crunchy Corn','maple syrup')
+          assert identity_conflict('Milk Rice','rice')
+          assert identity_conflict('Danone fromage blanc','vitamin D')
+          assert identity_conflict('Supplement','vitamin D')
+          assert not identity_conflict('Riz Long Grain','rice')
+          assert not identity_conflict("Sirop d'érable",'maple syrup')
           def build(tax):
               idx=defaultdict(set); safe={}
               for ident, entry in tax.items():
@@ -100,15 +116,23 @@ jobs:
           ix[('fr','eau')].add('en:milk'); assert translate('eau','fr',ix,ok) is None
           tax=json.loads(Path(sys.argv[1]).read_text()); idx,safe=build(tax)
           assert len(idx)>1000 and len(safe)>100, 'Unexpected taxonomy schema: stop without approvals'
-          out=Path(sys.argv[2]); candidates={}; originals={}; counts=Counter()
+          out=Path(sys.argv[2]); candidates={}; originals={}; counts=Counter(); held=[]
           with (out/'foreign-review-only.csv').open(encoding='utf-8',newline='') as f:
               for r in csv.DictReader(f):
                   counts['review_market_rows']+=1
                   if r['source_analysis']!='en:vegan': continue
                   eng=translate(r['original_ingredients'],r['original_language'],idx,safe)
                   if not eng: continue
+                  reason=identity_conflict(r['name'],eng)
+                  if reason:
+                      held.append(dict(r,translated_ingredients=eng,review_reason=reason))
+                      counts['identity_review_held_market_rows']+=1
+                      continue
                   key=(r['code'],r['country']); originals[key]=r
                   candidates[key]=dict(dataset='off',code=r['code'],name=r['name'],brand=r['brand'],country=r['country'],url=r['url'],ingredients=eng,lang='en',tags=['en:vegan'],source_date='')
+          with (out/'multilingual-identity-review-held.csv').open('w',encoding='utf-8',newline='') as f:
+              fields=['code','name','brand','country','url','original_language','original_ingredients','translated_ingredients','review_reason']
+              w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader();w.writerows(held)
           payload=''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in candidates.values())
           p=subprocess.run(['node','vv-bulk-setup/full-international.cjs'],input=payload,text=True,capture_output=True,check=True)
           fields=['code','name','brand','category','ingredients','country','url','image','source_date','original_language','original_ingredients']
@@ -130,4 +154,5 @@ jobs:
           path: |
             ${{ runner.temp }}/vv-full-international/output/multilingual-screened-preview.csv
             ${{ runner.temp }}/vv-full-international/output/multilingual-summary.json
+            ${{ runner.temp }}/vv-full-international/output/multilingual-identity-review-held.csv
           retention-days: 7
