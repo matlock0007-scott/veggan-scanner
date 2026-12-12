@@ -1,0 +1,123 @@
+name: Verified Vegan automated photo import
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover previously used photo matching code
+        run: |
+          set -euo pipefail
+          git show 24e0da039b15674b1f07a8bbc476e98a7b314509:.github/workflows/verified-vegan-image-preview.yml > "$RUNNER_TEMP/photo-preview.yml"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])
+          src=(p/'photo-preview.yml').read_text()
+          for name, filename in [('Read missing-image catalog rows (read-only)','read'),('Fetch official Open Food Facts bulk export','fetch'),('Match front picture URLs and report results','match')]:
+              marker='      - name: '+name+'\n'
+              assert src.count(marker)==1
+              block=src.split(marker,1)[1].split('\n      - ',1)[0]
+              assert block.count('        run: |\n')==1
+              lines=block.split('        run: |\n',1)[1].splitlines()
+              assert all(not s.strip() or s.startswith('          ') for s in lines)
+              (p/(filename+'.sh')).write_text('\n'.join(s[10:] for s in lines)+'\n')
+          PY
+      - name: Discover missing photos and match exact product identities
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/read.sh"
+          bash "$RUNNER_TEMP/fetch.sh"
+          bash "$RUNNER_TEMP/match.sh"
+          cd "$RUNNER_TEMP/vv-images"
+          python - <<'PY'
+          import csv
+          from match import canonical,photo_url,same_identity
+          assert canonical('4006381333931')=='04006381333931'
+          assert not canonical('4006381333932')
+          url='https://images.openfoodfacts.org/images/products/400/638/133/3931/front_en.1.400.jpg'
+          assert photo_url('4006381333931',url)==url
+          assert not photo_url('4006381333932',url)
+          assert not photo_url('4006381333931',url.replace('images.openfoodfacts.org','example.org'))
+          assert not same_identity({'name':'Apple juice','brand':'A'},{'product_name':'Orange juice','brands':'A'})
+          assert not same_identity({'name':'Apple juice','brand':'A'},{'product_name':'Apple juice','brands':'B'})
+          with open('output/image-candidates.csv',newline='',encoding='utf-8') as f:
+              rd=csv.DictReader(f)
+              fields=['source','code','country','name','brand','url','photo_url','photo_source','photo_license']
+              assert rd.fieldnames==fields
+              seen=set()
+              with open('bounded.csv','w',newline='',encoding='utf-8') as g:
+                  w=csv.DictWriter(g,fieldnames=fields);w.writeheader()
+                  for r in rd:
+                      key=(r['source'],r['code'],r['country'])
+                      assert key not in seen;seen.add(key)
+                      assert r['source'] in {'OFF','USDA'} and canonical(r['code'])
+                      assert r['name'] and r['brand'] and r['country']
+                      assert photo_url(r['code'],r['photo_url'])==r['photo_url'] and r['photo_url']
+                      source_code=r['photo_source'].removeprefix('https://world.openfoodfacts.org/product/')
+                      assert canonical(source_code)==canonical(r['code'])
+                      assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
+                      if len(seen)<=10000:w.writerow(r)
+              print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),10000))
+          PY
+      - name: Fill empty photos only and retain attribution
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-images"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 -v run_id="$GITHUB_RUN_ID" <<'SQL' | tee output/import-result.txt
+          BEGIN;
+          SET LOCAL lock_timeout='30s';
+          SET LOCAL statement_timeout='5min';
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          DO $$ BEGIN IF pg_database_size(current_database())>300*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
+          CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
+          \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
+          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>10000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
+          CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
+          WITH changed AS (
+            UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
+            WHERE s.source='OFF' AND t.code::text=s.code AND t.country::text=s.country AND t.name IS NOT DISTINCT FROM s.name AND t.brand IS NOT DISTINCT FROM s.brand AND t.url IS NOT DISTINCT FROM s.url AND COALESCE(btrim(t.image),'')=''
+            RETURNING s.*
+          ) INSERT INTO updated_photos SELECT * FROM changed;
+          WITH changed AS (
+            UPDATE public.vv_bulk_usda t SET image=s.photo_url FROM stage_photos s
+            WHERE s.source='USDA' AND t.code::text=s.code AND t.country::text=s.country AND t.name IS NOT DISTINCT FROM s.name AND t.brand IS NOT DISTINCT FROM s.brand AND t.url IS NOT DISTINCT FROM s.url AND COALESCE(btrim(t.image),'')=''
+            RETURNING s.*
+          ) INSERT INTO updated_photos SELECT * FROM changed;
+          INSERT INTO public.vv_bulk_image_attribution(source,code,country,photo_url,photo_source,photo_license,preview_run_id)
+          SELECT source,code,country,photo_url,photo_source,photo_license,:'run_id'::bigint FROM updated_photos
+          ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
+          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes FROM updated_photos;
+          DO $$ BEGIN IF pg_database_size(current_database())>350*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit exceeded'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-vegan-automated-photo-results
+          path: ${{ runner.temp }}/vv-images/output/
+          retention-days: 7
