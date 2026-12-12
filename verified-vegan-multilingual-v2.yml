@@ -1,0 +1,131 @@
+name: Verified Vegan multilingual screening preview
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover existing tested screening scripts
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          src=Path('.github/workflows/verified-vegan-full-international-preview.yml').read_text()
+          dest=Path(os.environ['RUNNER_TEMP'])/'vv-multi-scripts'
+          dest.mkdir(exist_ok=True)
+          for name, fn in {
+              'Extract original validated importer without changes':'extract',
+              'Validate unchanged original importer':'validate',
+              'Read existing barcodes and market keys (read-only)':'existing',
+              'Screen full official JSONL export (read-only preview)':'screen',
+          }.items():
+              start='      - name: '+name+'\n'
+              assert src.count(start)==1, name
+              block=src.split(start,1)[1].split('\n      - ',1)[0]
+              marker='        run: |\n'
+              assert block.count(marker)==1, name
+              lines=block.split(marker,1)[1].splitlines()
+              assert all(not x.strip() or x.startswith('          ') for x in lines), name
+              (dest/(fn+'.sh')).write_text('\n'.join(x[10:] for x in lines)+'\n')
+          PY
+          bash -euo pipefail "$RUNNER_TEMP/vv-multi-scripts/extract.sh"
+          bash -euo pipefail "$RUNNER_TEMP/vv-multi-scripts/validate.sh"
+      - name: Read existing catalog without writes
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: bash -euo pipefail "$RUNNER_TEMP/vv-multi-scripts/existing.sh"
+      - name: Collect international review candidates
+        run: bash -euo pipefail "$RUNNER_TEMP/vv-multi-scripts/screen.sh"
+      - name: Exact multilingual ingredient matching
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 180 https://static.openfoodfacts.org/data/taxonomies/ingredients.json -o "$RUNNER_TEMP/vv-ingredients.json"
+          cat > vv-bulk-setup/multilingual-preview.py <<'PY'
+          import csv, json, re, sys, unicodedata, subprocess
+          from collections import defaultdict, Counter
+          from pathlib import Path
+          def norm(s):
+              return ' '.join(unicodedata.normalize('NFKC',s).casefold().split())
+          def build(tax):
+              idx=defaultdict(set); safe={}
+              for ident, entry in tax.items():
+                  if not isinstance(entry,dict): continue
+                  names=entry.get('name',{}); synonyms=entry.get('synonyms',{})
+                  if not isinstance(names,dict) or not isinstance(synonyms,dict): continue
+                  en=names.get('en'); vegan=entry.get('vegan',{})
+                  if isinstance(en,str) and isinstance(vegan,dict) and vegan.get('en')=='yes' and re.fullmatch(r'[A-Za-z][A-Za-z -]*',en): safe[ident]=en
+                  for lang, val in names.items():
+                      if isinstance(val,str): idx[lang,norm(val)].add(ident)
+                  for lang, vals in synonyms.items():
+                      if isinstance(vals,list):
+                          for val in vals:
+                              if isinstance(val,str): idx[lang,norm(val)].add(ident)
+              return idx,safe
+          def translate(raw,lang,idx,safe):
+              # Reject complex, nested, advisory or incomplete labels rather than omit any words.
+              if not raw or not lang or re.search(r'[()\[\]{}:：…]|\.\.\.|[,;、，；]\s*$',raw): return None
+              parts=re.split(r'[,;、，；]',raw.strip().rstrip('.。'))
+              out=[]
+              for part in parts:
+                  key=norm(part)
+                  if not key: return None
+                  ids=idx.get((lang,key),set())
+                  if len(ids)!=1: return None
+                  ident=next(iter(ids))
+                  if ident not in safe: return None
+                  out.append(safe[ident])
+              return ', '.join(out)
+          fixture={'en:water':{'name':{'en':'water','fr':'eau'},'vegan':{'en':'yes'}},'en:salt':{'name':{'en':'salt','fr':'sel'},'vegan':{'en':'yes'}},'en:milk':{'name':{'en':'milk','fr':'lait'},'vegan':{'en':'no'}},'en:flavour':{'name':{'en':'flavour','fr':'arôme'},'vegan':{'en':'maybe'}}}
+          ix,ok=build(fixture)
+          assert translate('eau, sel','fr',ix,ok)=='water, salt'
+          for raw in ['eau, lait','eau, arôme','eau, unknown','eau,','eau (lait)','eau, ...']: assert translate(raw,'fr',ix,ok) is None
+          ix[('fr','eau')].add('en:milk'); assert translate('eau','fr',ix,ok) is None
+          tax=json.loads(Path(sys.argv[1]).read_text()); idx,safe=build(tax)
+          assert len(idx)>1000 and len(safe)>100, 'Unexpected taxonomy schema: stop without approvals'
+          out=Path(sys.argv[2]); candidates={}; originals={}; counts=Counter()
+          with (out/'foreign-review-only.csv').open(encoding='utf-8',newline='') as f:
+              for r in csv.DictReader(f):
+                  counts['review_market_rows']+=1
+                  if r['source_analysis']!='en:vegan': continue
+                  eng=translate(r['original_ingredients'],r['original_language'],idx,safe)
+                  if not eng: continue
+                  key=(r['code'],r['country']); originals[key]=r
+                  candidates[key]=dict(dataset='off',code=r['code'],name=r['name'],brand=r['brand'],country=r['country'],url=r['url'],ingredients=eng,lang='en',tags=['en:vegan'],source_date='')
+          payload=''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in candidates.values())
+          p=subprocess.run(['node','vv-bulk-setup/full-international.cjs'],input=payload,text=True,capture_output=True,check=True)
+          fields=['code','name','brand','category','ingredients','country','url','image','source_date','original_language','original_ingredients']
+          codes=set()
+          with (out/'multilingual-screened-preview.csv').open('w',encoding='utf-8',newline='') as f:
+              w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader()
+              for line in p.stdout.splitlines():
+                  r=json.loads(line); orig=originals[(r['code'],r['country'])]
+                  w.writerow(dict(r,original_language=orig['original_language'],original_ingredients=orig['original_ingredients']));codes.add(r['code']);counts['passed_market_rows']+=1
+          with (out.parent/'existing.csv').open(encoding='utf-8',newline='') as f: existing={r['code'].zfill(14) for r in csv.DictReader(f)}
+          report=dict(counts,exact_match_candidates=len(candidates),additional_unique_barcodes=len(codes-existing),note='PREVIEW ONLY; no database writes; translations must be reviewed before publishing.')
+          (out/'multilingual-summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
+          PY
+          python vv-bulk-setup/multilingual-preview.py "$RUNNER_TEMP/vv-ingredients.json" "$RUNNER_TEMP/vv-full-international/output"
+          cat "$RUNNER_TEMP/vv-full-international/output/multilingual-summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-vegan-multilingual-preview
+          path: |
+            ${{ runner.temp }}/vv-full-international/output/multilingual-screened-preview.csv
+            ${{ runner.temp }}/vv-full-international/output/multilingual-summary.json
+          retention-days: 7
