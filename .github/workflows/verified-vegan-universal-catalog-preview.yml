@@ -1,0 +1,163 @@
+name: Verified Vegan universal non-food catalog preview
+'on':
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verified-vegan-universal-catalog-preview.yml'
+  schedule:
+    - cron: '43 16 * * 0'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read existing barcode keys only
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-existing.txt"
+      - name: Download official non-food exports and prepare identity-only candidates
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vv-universal"
+          cat > "$RUNNER_TEMP/vv-universal-preview.py" <<'PY'
+          import csv, gzip, json, os, re, sys, subprocess
+          from collections import Counter
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          csv.field_size_limit(16*1024*1024)
+          OUT=Path(sys.argv[1])
+          EXIST=set(Path(sys.argv[2]).read_text().splitlines())
+          SOURCES={'beauty':'openbeautyfacts','product':'openproductsfacts','petfood':'openpetfoodfacts'}
+          def gtin(raw):
+              if not isinstance(raw,str): return ''
+              raw=raw.strip()
+              if len(raw) not in (8,12,13,14) or not re.fullmatch(r'[0-9]+',raw) or not int(raw): return ''
+              if (sum(int(v)*(3 if i%2==0 else 1) for i,v in enumerate(reversed(raw[:-1])))+int(raw[-1]))%10: return ''
+              return raw.zfill(14)
+          def txt(v,lim):
+              return v.replace('\x00','').strip()[:lim] if isinstance(v,str) else ''
+          def photo(v):
+              v=txt(v,1000)
+              try:
+                  u=urlsplit(v)
+                  if u.scheme=='https' and u.hostname in {'images.openfoodfacts.org','images.openbeautyfacts.org','images.openproductsfacts.org','images.openpetfoodfacts.org','static.openfoodfacts.org'} and not u.username and not u.password: return v
+              except ValueError: pass
+              return ''
+          def candidate(p,kind,domain):
+              raw=txt(p.get('code'),100)
+              code=gtin(raw)
+              name=txt(p.get('product_name_en') or p.get('product_name'),300)
+              brand=txt(p.get('brands'),200)
+              if not code or not name: return None
+              if p.get('product_type') and p['product_type']!=kind: return None
+              return dict(code=code,source_code=raw,product_type=kind,name=name,brand=brand,category=txt(p.get('categories'),600),ingredients=txt(p.get('ingredients_text_en') or p.get('ingredients_text'),8000),materials=txt(p.get('materials') or p.get('materials_text'),4000),language='en' if p.get('ingredients_text_en') else txt(p.get('lang') or p.get('lc'),20),image_url=photo(p.get('image_front_url') or p.get('image_url')),source_url='https://world.'+domain+'.org/product/'+raw,source_name=domain,source_data_license='ODbL-1.0 / DbCL-1.0 (confirm before publication)',image_license='CC BY-SA (verify version and attribution before publication)',status='Needs Verification')
+          assert gtin('3560070791460')=='03560070791460'
+          assert not gtin('3560070791461')
+          assert not gtin('00000000')
+          assert not gtin(3560070791460)
+          assert not photo('https://evil.invalid/a')
+          assert candidate({'code':'3560070791460','product_name':'Milk lotion'},'beauty','openbeautyfacts')['status']=='Needs Verification'
+          assert candidate({'code':'3560070791460','product_name':'x','product_type':'food'},'beauty','openbeautyfacts') is None
+          fields=['code','source_code','product_type','name','brand','category','ingredients','materials','language','image_url','source_url','source_name','source_data_license','image_license','status']
+          def options(domain):
+              return [
+                ('jsonl','https://static.'+domain+'.org/data/'+domain+'-products.jsonl.gz'),
+                ('csv','https://static.'+domain+'.org/data/en.'+domain+'.org.products.csv.gz'),
+                ('csv','https://world.'+domain+'.org/data/en.'+domain+'.org.products.csv'),
+                ('csv','https://fr.'+domain+'.org/data/fr.'+domain+'.org.products.csv'),
+              ]
+          def records(path,fmt):
+              with path.open('rb') as b: compressed=b.read(2)==b'\x1f\x8b'
+              opener=gzip.open if compressed else open
+              with opener(path,'rt',encoding='utf-8-sig',newline='') as f:
+                  if fmt=='jsonl':
+                      for line in f:
+                          obj=json.loads(line)
+                          if not isinstance(obj,dict) or 'code' not in obj: raise ValueError('unexpected JSONL schema')
+                          yield obj
+                  else:
+                      header=f.readline()
+                      if '\t' not in header and ',' not in header: raise ValueError('unexpected export header')
+                      delim='\t' if '\t' in header else ','
+                      f.seek(0)
+                      reader=csv.DictReader(f,delimiter=delim)
+                      if not reader.fieldnames or not {'code','product_name'}.issubset(reader.fieldnames): raise ValueError('unexpected CSV schema')
+                      yield from reader
+          summary={}; conflicts=set(); all_rows={}
+          for kind,domain in SOURCES.items():
+              stats=Counter(); errors=[]; selected=None
+              for fmt,url in options(domain):
+                  path=OUT/(kind+'.download')
+                  try:
+                      subprocess.run(['curl','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--connect-timeout','20','--max-time','240','--max-filesize','1000000000','--user-agent','VerifiedVeganCatalogPreview/1.0 (bulk open data preview)','-o',str(path),url],check=True)
+                      trial={}; bad=set(); counts=Counter()
+                      for p in records(path,fmt):
+                          counts['source_rows']+=1
+                          row=candidate(p,kind,domain)
+                          if not row: counts['invalid_or_missing_identity']+=1; continue
+                          code=row['code']
+                          if code in EXIST: counts['already_in_food_or_approved_catalog']+=1; continue
+                          if code in bad: continue
+                          if code in trial:
+                              if (trial[code]['name'].casefold(),trial[code]['brand'].casefold())!=(row['name'].casefold(),row['brand'].casefold()):
+                                  bad.add(code); del trial[code]; counts['conflicting_identity']+=1
+                              continue
+                          trial[code]=row
+                      if counts['source_rows']==0: raise ValueError('empty export')
+                      stats=counts; selected=url
+                      for code in bad:
+                          conflicts.add(code); all_rows.pop(code,None)
+                      for code,row in trial.items():
+                          if code in conflicts: continue
+                          if code in all_rows:
+                              conflicts.add(code); del all_rows[code]
+                          else: all_rows[code]=row
+                      break
+                  except (OSError,ValueError,subprocess.SubprocessError,csv.Error) as e:
+                      errors.append({'url':url,'error':str(e)[:250]})
+                  finally:
+                      path.unlink(missing_ok=True)
+              summary[kind]={'download':selected,'counts':dict(stats),'attempt_errors':errors}
+          for kind in SOURCES:
+              rows=[r for r in all_rows.values() if r['product_type']==kind]
+              summary[kind]['new_unique_barcodes']=len(rows)
+              summary[kind]['with_ingredients']=sum(bool(r['ingredients']) for r in rows)
+              summary[kind]['with_materials']=sum(bool(r['materials']) for r in rows)
+              summary[kind]['with_photo_url']=sum(bool(r['image_url']) for r in rows)
+              with (OUT/(kind+'-identity-preview.csv')).open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
+          report=dict(sources=summary,new_unique_barcodes=len(all_rows),identity_conflicts_held=len(conflicts),note='PREVIEW ONLY. All candidates are Needs Verification. No database writes. Review licensing, data quality and capacity before publication.')
+          (OUT/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## Universal catalog preview\n\n')
+              for k,v in summary.items(): f.write(f"- {k}: {v['new_unique_barcodes']:,} new barcode candidates; export available: {bool(v['download'])}\n")
+              f.write(f"\nTotal distinct new candidates: {len(all_rows):,}. Preview only; no database writes.\n")
+          if not any(v['download'] for v in summary.values()): sys.exit('No usable official exports; no candidates published')
+          PY
+          python "$RUNNER_TEMP/vv-universal-preview.py" "$RUNNER_TEMP/vv-universal" "$RUNNER_TEMP/vv-existing.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-vegan-universal-catalog-preview
+          path: |
+            ${{ runner.temp }}/vv-universal/*-identity-preview.csv
+            ${{ runner.temp }}/vv-universal/summary.json
+          if-no-files-found: warn
+          retention-days: 7
