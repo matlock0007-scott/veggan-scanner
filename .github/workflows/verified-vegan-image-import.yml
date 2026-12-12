@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Import the reviewed 26,358 photo candidates from preview #1'
+        description: 'Import the reviewed 38,621 photo candidates from preview #2'
         type: boolean
         default: false
 permissions:
@@ -25,8 +25,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/vv-image-import"
           cd "$RUNNER_TEMP/vv-image-import"
-          curl --fail --silent --show-error --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/matlock0007-scott/veggan-scanner/actions/artifacts/16365306708/zip -o candidates.zip
-          echo '34c6d97b1506019eacf4acf616326a8743426041c76b761aca5e15746e37ab0e  candidates.zip' | sha256sum -c -
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/matlock0007-scott/veggan-scanner/actions/artifacts/16594439772/zip -o candidates.zip
+          echo '215901d529cd883a571dbca8bb35295b4256cf586cc99c3d7411cae9e437c2b5  candidates.zip' | sha256sum -c -
           python3 - <<'PY'
           import csv, io, json, re, zipfile
           from collections import Counter
@@ -34,15 +34,15 @@ jobs:
           from pathlib import Path
           fields=['source','code','country','name','brand','url','photo_url','photo_source','photo_license']
           with zipfile.ZipFile('candidates.zip') as z:
-              assert set(z.namelist()) == {'image-candidates.csv','summary.json','IMAGE-LICENSE.txt'}, 'Unexpected preview archive layout'
+              assert set(z.namelist()) == {'image-candidates.csv','summary.json','IMAGE-LICENSE.txt'}
               raw=z.read('image-candidates.csv')
               report=json.loads(z.read('summary.json'))
-              assert report['candidate_rows']=={'OFF':24905,'USDA':1453}
-              assert report['unique_candidate_barcodes']==20159 and report['ambiguous_rows_excluded']==0
+              assert report['candidate_rows']=={'OFF':36773,'USDA':1848}
+              assert report['unique_candidate_barcodes']==30891 and report['ambiguous_rows_excluded']==0
               rd=csv.DictReader(io.StringIO(raw.decode('utf-8'),newline=''))
               assert rd.fieldnames==fields
               rows=list(rd)
-              assert Counter(r['source'] for r in rows)=={'OFF':24905,'USDA':1453}
+              assert Counter(r['source'] for r in rows)=={'OFF':36773,'USDA':1848}
               keys=set(); barcodes=set()
               for r in rows:
                   assert all(r[k] for k in ['code','country','name','brand','photo_url','photo_source','photo_license'])
@@ -61,9 +61,9 @@ jobs:
                   assert r['photo_source'].split('/')[-1].isdigit() and r['photo_source'].split('/')[-1].lstrip('0')==code.lstrip('0')
                   assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
                   if r['source']=='OFF': assert r['url'].rstrip('/')==r['photo_source']
-              assert len(barcodes)==20159
+              assert len(barcodes)==30891
               Path('image-candidates.csv').write_bytes(raw)
-          print('Verified exact reviewed artifact: 26358 rows / 20159 barcodes.')
+          print('Verified exact reviewed artifact: 38621 rows / 30891 barcodes.')
           PY
       - name: Fill only still-empty catalog photo URLs and preserve attribution
         env:
@@ -88,7 +88,7 @@ jobs:
             PRIMARY KEY(source,code,country)
           ) ON COMMIT DROP;
           \copy stage_photos(source,code,country,name,brand,url,photo_url,photo_source,photo_license) FROM 'image-candidates.csv' WITH (FORMAT csv, HEADER true)
-          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos WHERE source='OFF')<>24905 OR (SELECT count(*) FROM stage_photos WHERE source='USDA')<>1453 THEN RAISE EXCEPTION 'Unexpected staged totals'; END IF; END $$;
+          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos WHERE source='OFF')<>36773 OR (SELECT count(*) FROM stage_photos WHERE source='USDA')<>1848 THEN RAISE EXCEPTION 'Unexpected staged totals'; END IF; END $$;
           CREATE TABLE IF NOT EXISTS public.vv_bulk_image_attribution (
             source text NOT NULL CHECK(source IN ('OFF','USDA')),
             code text NOT NULL, country text NOT NULL, photo_url text NOT NULL,
@@ -113,11 +113,11 @@ jobs:
             RETURNING s.source,s.code,s.country,s.name,s.brand,s.url,s.photo_url,s.photo_source,s.photo_license
           ) INSERT INTO updated_photos SELECT * FROM changed;
           INSERT INTO public.vv_bulk_image_attribution(source,code,country,photo_url,photo_source,photo_license,preview_run_id)
-          SELECT source,code,country,photo_url,photo_source,photo_license,48469608461 FROM updated_photos
+          SELECT source,code,country,photo_url,photo_source,photo_license,48923740229 FROM updated_photos
           ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
           SELECT 'OFF' AS source,count(*) AS photos_updated FROM updated_photos WHERE source='OFF'
           UNION ALL SELECT 'USDA',count(*) FROM updated_photos WHERE source='USDA';
-          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes,26358-count(*) AS reviewed_rows_skipped FROM updated_photos;
+          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes,38621-count(*) AS reviewed_rows_skipped FROM updated_photos;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
           DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds conservative 350 MiB limit; import rolled back'; END IF; END $$;
           COMMIT;
