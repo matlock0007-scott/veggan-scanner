@@ -1,0 +1,134 @@
+name: Verified Vegan automated bulk import
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '37 11 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Free-plan capacity and catalog target
+        id: gate
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 300*1024*1024 AND (SELECT count(*) FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) x)<3000000 THEN 'yes' ELSE 'no' END")
+          case "$eligible" in yes|no) ;; *) exit 1;; esac
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          echo "Bulk import eligible: $eligible (3 million target; 300 MiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Recover existing international screening steps
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re, os
+          src=Path('.github/workflows/verified-vegan-full-international-preview.yml').read_text()
+          target=Path(os.environ['RUNNER_TEMP'])/'vv-auto-scripts'
+          target.mkdir(exist_ok=True)
+          names={
+            'Extract original validated importer without changes':'extract',
+            'Validate unchanged original importer':'validate',
+            'Read existing barcodes and market keys (read-only)':'existing',
+            'Screen full official JSONL export (read-only preview)':'screen',
+          }
+          for name, filename in names.items():
+              start='      - name: '+name+'\n'
+              assert src.count(start)==1, name
+              block=src.split(start,1)[1].split('\n      - ',1)[0]
+              marker='        run: |\n'
+              assert block.count(marker)==1, name
+              lines=block.split(marker,1)[1].splitlines()
+              assert all(not line.strip() or line.startswith('          ') for line in lines),name
+              (target/(filename+'.sh')).write_text('\n'.join(line[10:] for line in lines)+'\n')
+          PY
+          for f in "$RUNNER_TEMP/vv-auto-scripts/"*.sh; do bash -n "$f"; done
+          bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/extract.sh"
+          bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/validate.sh"
+      - name: Read existing catalog keys
+        if: steps.gate.outputs.eligible == 'yes'
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/existing.sh"
+      - name: Screen full official international export
+        if: steps.gate.outputs.eligible == 'yes'
+        run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/screen.sh"
+      - name: Prepare bounded import from screened English candidates only
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-full-international/output"
+          python - <<'PY'
+          import csv, re
+          fields=['code','name','brand','category','ingredients','country','url','image','source_date']
+          with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f, open('bounded.csv','w',newline='',encoding='utf-8') as out:
+              reader=csv.DictReader(f); assert reader.fieldnames==fields
+              writer=csv.DictWriter(out,fieldnames=fields); writer.writeheader()
+              for i,r in enumerate(reader):
+                  if i>=20000: break
+                  assert re.fullmatch(r'[0-9]{14}',r['code']) and r['ingredients'].strip()
+                  assert r['url'].startswith('https://world.openfoodfacts.org/product/')
+                  writer.writerow(r)
+          PY
+      - name: Append screened candidates without replacing existing products
+        if: steps.gate.outputs.eligible == 'yes'
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-full-international/output"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee import-result.log
+          BEGIN;
+          SET LOCAL lock_timeout='10s';
+          SET LOCAL statement_timeout='5min';
+          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
+          CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
+          \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
+          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda;
+          CREATE UNIQUE INDEX ON existing_codes(code);
+          CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
+          CREATE INDEX ON existing_off(code,country);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(10000,3000000-count(*))) FROM existing_codes);
+          CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
+          WITH added AS (
+            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+            SELECT DISTINCT ON (s.code,s.country) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
+            FROM stage_off s
+            WHERE NOT EXISTS (SELECT 1 FROM existing_off e WHERE e.code=s.code AND e.country=s.country)
+            AND (EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) OR EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code))
+            ORDER BY s.code,s.country
+            LIMIT 20000 ON CONFLICT DO NOTHING RETURNING code,country
+          ) INSERT INTO inserted SELECT * FROM added;
+          SELECT count(*) AS new_market_rows FROM inserted;
+          SELECT count(DISTINCT i.code) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=i.code);
+          SELECT count(*) AS total_unique_barcodes FROM (SELECT code FROM existing_codes UNION SELECT code FROM inserted) x;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
