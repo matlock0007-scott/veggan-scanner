@@ -76,8 +76,8 @@ jobs:
                       source_code=r['photo_source'].removeprefix('https://world.openfoodfacts.org/product/')
                       assert canonical(source_code)==canonical(r['code'])
                       assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
-                      if len(seen)<=10000:w.writerow(r)
-              print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),10000))
+                      if len(seen)<=20000:w.writerow(r)
+              print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),20000))
           PY
       - name: Fill empty photos only and retain attribution
         env:
@@ -95,7 +95,7 @@ jobs:
           DO $$ BEGIN IF pg_database_size(current_database())>300*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
-          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>10000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
+          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
           CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
           WITH changed AS (
             UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
