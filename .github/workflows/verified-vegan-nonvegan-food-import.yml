@@ -6,7 +6,7 @@ name: Verified Vegan additional food barcode import
     paths:
       - '.github/workflows/verified-vegan-nonvegan-food-import.yml'
   schedule:
-    - cron: '23 18 * * *'
+    - cron: '23 * * * *'
 permissions:
   contents: read
 concurrency:
