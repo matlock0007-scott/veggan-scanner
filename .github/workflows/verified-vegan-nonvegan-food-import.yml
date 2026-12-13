@@ -100,7 +100,7 @@ jobs:
              if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);}
              continue;
             }
-            if(chosen.size>=5000)continue;
+            if(chosen.size>=20000)continue;
             const row=candidate(p);if(row){chosen.set(key,row);eligible++;}
            }
            if(sourceRows<100000)throw Error('Export unexpectedly incomplete');
@@ -142,7 +142,7 @@ jobs:
             FROM stage_off s
             WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(5000,3000000-count(*))) FROM existing_codes)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO added_codes SELECT code FROM added;
           SELECT count(*) AS new_unique_barcodes FROM added_codes;
