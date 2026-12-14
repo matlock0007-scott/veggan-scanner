@@ -47,8 +47,17 @@ jobs:
           cat > "$RUNNER_TEMP/vv-more-food/screen.cjs" <<'NODE'
           const fs=require('node:fs'),readline=require('node:readline'),path=require('node:path');
           const app=fs.readFileSync('index.html','utf8').split('\n');
-          const lines=['const animalRules=',...['stripPlant','vvAdvisoryIndex','vvBeforeAdvisory','parseIngredients','quality','classify'].map(n=>'function '+n+'(')].map(prefix=>{
-           const matches=app.filter(l=>l.startsWith(prefix));if(matches.length!==1)throw Error('Classifier changed: '+prefix);return matches[0];
+          const names=['stripPlant','vvAdvisoryIndex','vvBeforeAdvisory','vvDrugIngredientSections','parseIngredients','quality','vvDefiniteCarmine','vvAnimalResult','classify'];
+          const lines=['const animalRules=',...names.map(n=>'function '+n+'(')].map(prefix=>{
+           const indices=app.flatMap((l,i)=>l.startsWith(prefix)?[i]:[]);
+           if(indices.length!==1)throw Error('Classifier changed: '+prefix);
+           const i=indices[0];
+           if(prefix==='function vvDrugIngredientSections('){
+            const end=app.findIndex((l,j)=>j>i&&l==='}');
+            if(end<0||!app[end+1]?.startsWith('function parseIngredients('))throw Error('Classifier multiline boundary changed: '+prefix);
+            return app.slice(i,end+1).join('\n');
+           }
+           return app[i];
           });
           const classifyApi=new Function("const clean=s=>String(s??'').replace(/\\s+/g,' ').trim();\n"+lines.join('\n')+'\nreturn {classify,parseIngredients};')();
           const {classify,parseIngredients}=classifyApi;
