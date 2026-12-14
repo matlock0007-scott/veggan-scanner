@@ -1,6 +1,10 @@
 name: Verified Vegan automated photo import
 'on':
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verified-vegan-auto-photos.yml'
   schedule:
     - cron: '53 * * * *'
 permissions:
