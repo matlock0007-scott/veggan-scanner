@@ -1,5 +1,30 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="#126c42" name="theme-color"/><link href="./manifest.webmanifest" rel="manifest"/><link href="./icon-192.png" rel="icon"/><link href="./icon-192.png" rel="apple-touch-icon"/><title>Verified Vegan</title><style>
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="#126c42" name="theme-color"/><link href="./manifest.webmanifest" rel="manifest"/><link href="./icon-192.png" rel="icon"/><link href="./icon-192.png" rel="apple-touch-icon"/><title>Verified Vegan</title>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://verifiedvegan.app/#organization",
+      "name": "Verified Vegan",
+      "url": "https://verifiedvegan.app/",
+      "email": "support@verifiedvegan.app",
+      "description": "Verified Vegan provides free, independent barcode scanning to help consumers identify vegan and non-vegan products and discover vegan alternatives."
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://verifiedvegan.app/#website",
+      "url": "https://verifiedvegan.app/",
+      "name": "Verified Vegan",
+      "publisher": {
+        "@id": "https://verifiedvegan.app/#organization"
+      }
+    }
+  ]
+}
+</script>
+<style>
 /* Readability only: correction form text, not action buttons or layout. */
 #correctionForm p, #correctionForm label, #correctionForm input:not([type="file"]), #correctionForm textarea, #correctionForm select {font-size:18px;}
 
