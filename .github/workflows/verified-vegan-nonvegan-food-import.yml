@@ -74,9 +74,10 @@ jobs:
            if(!p||typeof p!=='object'||Array.isArray(p)||['1','true','yes'].includes(String(p.obsolete).toLowerCase())||(p.product_type&&p.product_type!=='food'))return null;
            const raw=txt(p.code),code=gtin(raw),name=txt(p.product_name_en)||txt(p.product_name),brand=txt(p.brands);
            const analysis=tags(p.ingredients_analysis_tags);
-           if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||!analysis.includes('en:non-vegan')||analysis.some(x=>['en:vegan','en:maybe-vegan','en:vegan-status-unknown'].includes(x)))return null;
+           if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||analysis.some(x=>['en:vegan','en:maybe-vegan','en:vegan-status-unknown'].includes(x)))return null;
            if(/\b(?:vegan|plant[- ]based|meatless|dairy[- ]free|egg[- ]free|non[- ]dairy|vegetarian)\b/i.test(name)||tags(p.labels_tags).some(x=>/(?:^|[-:])vegan(?:$|-)/i.test(x)))return null;
-           const ingredients=txt(p.ingredients_text_en)||(txt(p.lang).toLowerCase()==='en'?txt(p.ingredients_text):'');
+           const language=(txt(p.lang)||txt(p.lc)).toLowerCase();
+           const ingredients=txt(p.ingredients_text_en)||(language==='en'?txt(p.ingredients_text):'');
            if(!ingredients||ingredients.length>3500||ingredients.includes('\0')||/\.{3}|…|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]/i.test(ingredients))return null;
            const label=parseIngredients(ingredients);
            // Require an unambiguous actual ingredient, not a flavor, substitute or facility warning.
@@ -105,37 +106,43 @@ jobs:
            if(!candidate(b)||candidate(b).code!=='04006381333931'||candidate(b).image!=='')throw Error('Valid candidate fixture');
            for(const patch of [{code:'4006381333932'},{code:'00000000'},{product_type:'beauty'},{ingredients_text:'water, salt. May contain milk'},{ingredients_text:'soy milk, sugar'},{ingredients_text:'milk, ...'},{ingredients_text:'milk flavor, sugar'},{ingredients_analysis_tags:['en:non-vegan','en:vegan']},{product_name:'Vegan dessert'},{lang:'fr'},{countries_tags:['en:world']},{obsolete:'1'}])if(candidate({...b,...patch}))throw Error('Unsafe fixture accepted: '+JSON.stringify(patch));
            if(!candidate({...b,lang:'fr',ingredients_text_en:'egg, salt'}))throw Error('Explicit English ingredient fixture');
+           if(!candidate({...b,ingredients_analysis_tags:undefined}))throw Error('Actual ingredient evidence must not require a source analysis tag');
+           if(!candidate({...b,lang:undefined,lc:'en'}))throw Error('English language metadata fallback fixture');
+           if(candidate({...b,ingredients_analysis_tags:undefined,ingredients_text:'water, salt'}))throw Error('Missing tags cannot substitute for explicit evidence');
            const foreign={...b,product_type:'food',lang:'fr',ingredients_text:'lait, sucre'};
            if(identityCandidate(foreign)?.ingredients!=='')throw Error('Foreign identity fixture changed');
            if(selectCandidate(foreign)!==null)throw Error('Blank ingredient identity must not enter verified table');
            for(const patch of [{product_type:'beauty'},{product_type:undefined},{code:'4006381333932'},{lang:'en'},{ingredients_text_en:'milk, sugar'},{product_name:'Unknown'},{brands:'Unknown'},{countries_tags:[]},{categories_tags:[]},{obsolete:'1'}])if(identityCandidate({...foreign,...patch}))throw Error('Unsafe identity fixture accepted: '+JSON.stringify(patch));
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
-           return 27;
+           return 30;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
           const folder=process.argv[2],old=new Set(fs.readFileSync(path.join(folder,'existing.txt'),'utf8').split(/\r?\n/)),chosen=new Map(),conflicts=new Set();
           (async()=>{
-           let sourceRows=0,eligible=0;
+           let sourceRows=0,eligible=0,invalidBarcode=0,alreadyPresent=0,conflictSkipped=0,screenedOut=0,capSkipped=0;
            for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
             const p=JSON.parse(line);if(!p||typeof p!=='object'||!('code' in p))throw Error('Unexpected export schema');
             sourceRows++;const key=gtin(txt(p.code));
-            if(!key||old.has(key)||conflicts.has(key))continue;
+            if(!key){invalidBarcode++;continue;}
+            if(old.has(key)){alreadyPresent++;continue;}
+            if(conflicts.has(key)){conflictSkipped++;continue;}
             if(chosen.has(key)){
              const r=selectCandidate(p),prior=chosen.get(key);
              if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);}
              continue;
             }
-            if(chosen.size>=100)continue;
-            const row=selectCandidate(p);if(row){chosen.set(key,row);eligible++;}
+            if(chosen.size>=100){capSkipped++;continue;}
+            const row=selectCandidate(p);if(row){chosen.set(key,row);eligible++;}else{screenedOut++;}
            }
            if(sourceRows<100000)throw Error('Export unexpectedly incomplete');
            const fields=['code','name','brand','category','ingredients','country','url','image','source_date'];
            const csv=v=>'"'+String(v??'').replaceAll('"','""')+'"';
            const output=[fields.join(','),...[...chosen.values()].sort((a,b)=>a.code.localeCompare(b.code)).map(r=>fields.map(k=>csv(r[k])).join(','))].join('\n')+'\n';
            fs.writeFileSync(path.join(folder,'bounded.csv'),output);
-           const summary={sourceRows,eligible,selectedUnique:chosen.size,conflictsHeld:conflicts.size,identityOnly:[...chosen.values()].filter(x=>!x.ingredients).length,note:'Open Food Facts ODbL 1.0; exact source URL retained; actual English ingredient text or blank for unverified international food identity; no images copied or verified statuses stored.'};
+           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,identityOnly:[...chosen.values()].filter(x=>!x.ingredients).length,note:'Open Food Facts ODbL 1.0; exact source URL and nonblank English ingredient evidence retained; no images copied or verified statuses stored.'};
            console.log(JSON.stringify(summary));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(summary)+'\n');
+           if(!chosen.size)throw Error('No new eligible products selected; see rejection counts above. Import not attempted.');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           
           NODE
@@ -161,7 +168,7 @@ jobs:
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode,14,'0') FROM public.products WHERE barcode ~ '^[0-9]{8,14}$';
           CREATE UNIQUE INDEX ON existing_codes(code);
-          DO $ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE length(btrim(ingredients))=0) THEN RAISE EXCEPTION 'Preflight failed: blank ingredients in staged records'; END IF; END $;
+          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients))=0) THEN RAISE EXCEPTION 'Preflight failed: blank ingredients in staged records'; END IF; END $$;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
