@@ -99,17 +99,18 @@ jobs:
            if(!countries.length||!category)return null;
            return {code,name,brand,category,ingredients:'',country:countries.includes('en:united-states')?'en:united-states':countries[0],url:'https://world.openfoodfacts.org/product/'+raw,image:'',source_date:txt(p.last_modified_datetime).slice(0,100)};
           }
-          function selectCandidate(p){return candidate(p)||identityCandidate(p);}
+          function selectCandidate(p){return candidate(p);}
           function tests(){
            const b={code:'4006381333931',product_name:'Example food',brands:'Fixture',lang:'en',ingredients_text:'whole milk, sugar',ingredients_analysis_tags:['en:non-vegan'],countries_tags:['en:france'],categories_tags:['en:desserts']};
            if(!candidate(b)||candidate(b).code!=='04006381333931'||candidate(b).image!=='')throw Error('Valid candidate fixture');
            for(const patch of [{code:'4006381333932'},{code:'00000000'},{product_type:'beauty'},{ingredients_text:'water, salt. May contain milk'},{ingredients_text:'soy milk, sugar'},{ingredients_text:'milk, ...'},{ingredients_text:'milk flavor, sugar'},{ingredients_analysis_tags:['en:non-vegan','en:vegan']},{product_name:'Vegan dessert'},{lang:'fr'},{countries_tags:['en:world']},{obsolete:'1'}])if(candidate({...b,...patch}))throw Error('Unsafe fixture accepted: '+JSON.stringify(patch));
            if(!candidate({...b,lang:'fr',ingredients_text_en:'egg, salt'}))throw Error('Explicit English ingredient fixture');
            const foreign={...b,product_type:'food',lang:'fr',ingredients_text:'lait, sucre'};
-           if(identityCandidate(foreign)?.ingredients!=='')throw Error('Foreign identity must have blank ingredients');
+           if(identityCandidate(foreign)?.ingredients!=='')throw Error('Foreign identity fixture changed');
+           if(selectCandidate(foreign)!==null)throw Error('Blank ingredient identity must not enter verified table');
            for(const patch of [{product_type:'beauty'},{product_type:undefined},{code:'4006381333932'},{lang:'en'},{ingredients_text_en:'milk, sugar'},{product_name:'Unknown'},{brands:'Unknown'},{countries_tags:[]},{categories_tags:[]},{obsolete:'1'}])if(identityCandidate({...foreign,...patch}))throw Error('Unsafe identity fixture accepted: '+JSON.stringify(patch));
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
-           return 26;
+           return 27;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
@@ -125,7 +126,7 @@ jobs:
              if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);}
              continue;
             }
-            if(chosen.size>=500)continue;
+            if(chosen.size>=100)continue;
             const row=selectCandidate(p);if(row){chosen.set(key,row);eligible++;}
            }
            if(sourceRows<100000)throw Error('Export unexpectedly incomplete');
@@ -140,7 +141,7 @@ jobs:
           NODE
           node "$RUNNER_TEMP/vv-more-food/screen.cjs" --test
           curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | gzip -dc | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
-      - name: Append new food identities with evidence or blank unverified ingredients
+      - name: Import up to 100 products with verified ingredient evidence
         if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -160,14 +161,15 @@ jobs:
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode,14,'0') FROM public.products WHERE barcode ~ '^[0-9]{8,14}$';
           CREATE UNIQUE INDEX ON existing_codes(code);
+          DO $ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE length(btrim(ingredients))=0) THEN RAISE EXCEPTION 'Preflight failed: blank ingredients in staged records'; END IF; END $;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
             FROM stage_off s
-            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 0 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
+            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(500,3000000-count(*))) FROM existing_codes)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(100,3000000-count(*))) FROM existing_codes)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO added_codes SELECT code FROM added;
           SELECT count(*) AS new_unique_barcodes FROM added_codes;
