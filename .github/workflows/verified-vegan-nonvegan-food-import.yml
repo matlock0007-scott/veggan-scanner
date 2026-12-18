@@ -89,32 +89,31 @@ jobs:
            const country=countries.includes('en:united-states')?'en:united-states':countries[0];
            return {code,name,brand,category,ingredients,country,url:'https://world.openfoodfacts.org/product/'+raw,image:'',source_date:txt(p.last_modified_datetime).slice(0,100)};
           }
-          // Identity-only international food records: never supply unreviewed foreign text as English.
+          // Import reliable food identities independently of vegan status. Never invent ingredient evidence.
           function identityCandidate(p){
            if(!p||typeof p!=='object'||Array.isArray(p)||p.product_type!=='food'||['1','true','yes'].includes(String(p.obsolete).toLowerCase()))return null;
-           const raw=txt(p.code),code=gtin(raw),name=txt(p.product_name_en)||txt(p.product_name),brand=txt(p.brands),lang=txt(p.lang).toLowerCase();
+           const raw=txt(p.code),code=gtin(raw),name=txt(p.product_name_en)||txt(p.product_name),brand=txt(p.brands);
            if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||/^(?:mix|product|food|item|unknown|unnamed|not available|n\/a)$/i.test(name)||/^(?:unknown|unbranded|not available|n\/a)$/i.test(brand))return null;
-           if(!/^[a-z]{2,3}$/.test(lang)||lang==='en'||txt(p.ingredients_text_en)||!txt(p.ingredients_text))return null;
            const countries=[...new Set(tags(p.countries_tags).filter(allowedCountry))].sort();
            const category=tags(p.categories_tags).filter(x=>/^en:[a-z0-9-]+$/.test(x)&&x.length<=80).at(-1);
            if(!countries.length||!category)return null;
            return {code,name,brand,category,ingredients:'',country:countries.includes('en:united-states')?'en:united-states':countries[0],url:'https://world.openfoodfacts.org/product/'+raw,image:'',source_date:txt(p.last_modified_datetime).slice(0,100)};
           }
-          function selectCandidate(p){return candidate(p);}
+          function selectCandidate(p){
+           const identity=identityCandidate(p);
+           if(!identity)return null;
+           const evidence=candidate(p);
+           return evidence?{...identity,ingredients:evidence.ingredients}:identity;
+          }
           function tests(){
-           const b={code:'4006381333931',product_name:'Example food',brands:'Fixture',lang:'en',ingredients_text:'whole milk, sugar',ingredients_analysis_tags:['en:non-vegan'],countries_tags:['en:france'],categories_tags:['en:desserts']};
-           if(!candidate(b)||candidate(b).code!=='04006381333931'||candidate(b).image!=='')throw Error('Valid candidate fixture');
-           for(const patch of [{code:'4006381333932'},{code:'00000000'},{product_type:'beauty'},{ingredients_text:'water, salt. May contain milk'},{ingredients_text:'soy milk, sugar'},{ingredients_text:'milk, ...'},{ingredients_text:'milk flavor, sugar'},{ingredients_analysis_tags:['en:non-vegan','en:vegan']},{product_name:'Vegan dessert'},{lang:'fr'},{countries_tags:['en:world']},{obsolete:'1'}])if(candidate({...b,...patch}))throw Error('Unsafe fixture accepted: '+JSON.stringify(patch));
-           if(!candidate({...b,lang:'fr',ingredients_text_en:'egg, salt'}))throw Error('Explicit English ingredient fixture');
-           if(!candidate({...b,ingredients_analysis_tags:undefined}))throw Error('Actual ingredient evidence must not require a source analysis tag');
-           if(!candidate({...b,lang:undefined,lc:'en'}))throw Error('English language metadata fallback fixture');
-           if(candidate({...b,ingredients_analysis_tags:undefined,ingredients_text:'water, salt'}))throw Error('Missing tags cannot substitute for explicit evidence');
-           const foreign={...b,product_type:'food',lang:'fr',ingredients_text:'lait, sucre'};
-           if(identityCandidate(foreign)?.ingredients!=='')throw Error('Foreign identity fixture changed');
-           if(selectCandidate(foreign)!==null)throw Error('Blank ingredient identity must not enter verified table');
-           for(const patch of [{product_type:'beauty'},{product_type:undefined},{code:'4006381333932'},{lang:'en'},{ingredients_text_en:'milk, sugar'},{product_name:'Unknown'},{brands:'Unknown'},{countries_tags:[]},{categories_tags:[]},{obsolete:'1'}])if(identityCandidate({...foreign,...patch}))throw Error('Unsafe identity fixture accepted: '+JSON.stringify(patch));
+           const b={code:'4006381333931',product_type:'food',product_name:'Example food',brands:'Fixture',lang:'en',ingredients_text:'whole milk, sugar',ingredients_analysis_tags:['en:non-vegan'],countries_tags:['en:france'],categories_tags:['en:desserts']};
+           if(selectCandidate(b)?.ingredients!==b.ingredients_text)throw Error('Valid explicit animal evidence fixture');
+           for(const patch of [{ingredients_text:'water, salt. May contain milk'},{ingredients_text:'soy milk, sugar'},{ingredients_text:'milk, ...'},{ingredients_text:'milk flavor, sugar'},{ingredients_analysis_tags:['en:non-vegan','en:vegan']},{product_name:'Vegan dessert'},{lang:'fr'},{ingredients_text:''},{labels_tags:['en:vegan']}])if(selectCandidate({...b,...patch})?.ingredients!=='')throw Error('Uncertain evidence must remain blank');
+           for(const patch of [{code:'4006381333932'},{code:'00000000'},{product_type:'beauty'},{product_type:undefined},{countries_tags:['en:world']},{categories_tags:[]},{obsolete:'1'},{product_name:'Unknown'},{brands:'Unknown'}])if(selectCandidate({...b,...patch})!==null)throw Error('Unsafe identity accepted');
+           if(selectCandidate({...b,lang:'fr',ingredients_text_en:'egg, salt'})?.ingredients!=='egg, salt')throw Error('Explicit English evidence fixture');
+           if(selectCandidate({...b,lang:'fr',ingredients_text:'lait, sucre'})?.ingredients!=='')throw Error('Foreign text must not be presented as English');
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
-           return 30;
+           return 22;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
@@ -140,7 +139,7 @@ jobs:
            const csv=v=>'"'+String(v??'').replaceAll('"','""')+'"';
            const output=[fields.join(','),...[...chosen.values()].sort((a,b)=>a.code.localeCompare(b.code)).map(r=>fields.map(k=>csv(r[k])).join(','))].join('\n')+'\n';
            fs.writeFileSync(path.join(folder,'bounded.csv'),output);
-           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,identityOnly:[...chosen.values()].filter(x=>!x.ingredients).length,note:'Open Food Facts ODbL 1.0; exact source URL and nonblank English ingredient evidence retained; no images copied or verified statuses stored.'};
+           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,identityOnly:[...chosen.values()].filter(x=>!x.ingredients).length,note:'Open Food Facts ODbL 1.0; exact source URL and identity-only rows use blank ingredients; explicit animal-ingredient evidence retained; no images copied or verified statuses stored.'};
            console.log(JSON.stringify(summary));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(summary)+'\n');
            if(!chosen.size)throw Error('No new eligible products selected; see rejection counts above. Import not attempted.');
           })().catch(e=>{console.error(e);process.exitCode=1;});
@@ -148,7 +147,7 @@ jobs:
           NODE
           node "$RUNNER_TEMP/vv-more-food/screen.cjs" --test
           curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | gzip -dc | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
-      - name: Import up to 100 products with verified ingredient evidence
+      - name: Import up to 100 distinct food identities with conservative ingredient evidence
         if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -168,13 +167,13 @@ jobs:
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode,14,'0') FROM public.products WHERE barcode ~ '^[0-9]{8,14}$';
           CREATE UNIQUE INDEX ON existing_codes(code);
-          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients))=0) THEN RAISE EXCEPTION 'Preflight failed: blank ingredients in staged records'; END IF; END $$;
+          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients))>3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
             FROM stage_off s
-            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
+            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 0 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
             ORDER BY s.code LIMIT (SELECT greatest(0,least(100,3000000-count(*))) FROM existing_codes)
             ON CONFLICT DO NOTHING RETURNING code
