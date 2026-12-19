@@ -1,9 +1,14 @@
 name: Verified Vegan read-only audit validation
 'on':
   push:
-    branches: [verified-vegan-audit-repairs-2026-12-18]
+    branches: [main, verified-vegan-audit-repairs-2026-12-18]
     paths:
       - '.github/workflows/verified-vegan-audit-validation.yml'
+      - 'index.html'
+      - 'sw.js'
+      - 'scripts/vv_*.py'
+      - 'scripts/vv_test_service_worker.cjs'
+      - 'audit-repairs/*.sql'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +21,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Validate app JavaScript and migration serialization without production access
         run: |
           set -euo pipefail
@@ -36,4 +44,6 @@ jobs:
           PY
           for f in /tmp/vv-audit-*.js; do node --check "$f"; done
           for f in scripts/vv_*.py; do python -m py_compile "$f"; done
+          node --check sw.js
+          node scripts/vv_test_service_worker.cjs
           echo 'PASS: read-only audit syntax validation; no database credentials or production writes used'
