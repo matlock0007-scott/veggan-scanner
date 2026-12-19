@@ -1,0 +1,39 @@
+name: Verified Vegan read-only audit validation
+'on':
+  push:
+    branches: [verified-vegan-audit-repairs-2026-12-18]
+    paths:
+      - '.github/workflows/verified-vegan-audit-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vv-audit-validation
+  queue: max
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate app JavaScript and migration serialization without production access
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          app=Path('index.html').read_text()
+          scripts=[s for s in re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',app,re.S) if s.strip() and not s.lstrip().startswith('{')]
+          assert scripts
+          for i,s in enumerate(scripts):
+              Path(f'/tmp/vv-audit-{i}.js').write_text(s)
+          sql=Path('audit-repairs/public-identity-catalog.sql').read_text()
+          assert sql.count('BEGIN;')==1 and sql.count('COMMIT;')==1
+          assert "GRANT SELECT ON public.vv_catalog_identity TO anon,authenticated;" in sql
+          assert "ENABLE ROW LEVEL SECURITY" in sql
+          assert "HAVING count(DISTINCT (name,brand))=1" in sql
+          print('PASS: migration structure; application scripts extracted')
+          PY
+          for f in /tmp/vv-audit-*.js; do node --check "$f"; done
+          for f in scripts/vv_*.py; do python -m py_compile "$f"; done
+          echo 'PASS: read-only audit syntax validation; no database credentials or production writes used'
