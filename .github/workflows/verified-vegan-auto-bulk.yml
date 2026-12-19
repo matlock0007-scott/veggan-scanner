@@ -101,6 +101,9 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/vv_off_checkpoint.py remaining "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+      - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes'
+        uses: ./.github/actions/vv-off-export
       - name: Screen full official international export
         if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/screen.sh"
