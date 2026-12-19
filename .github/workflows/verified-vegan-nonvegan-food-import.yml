@@ -38,7 +38,7 @@ jobs:
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Additional food import eligible: $eligible" >> "$GITHUB_STEP_SUMMARY"
           if [ "$eligible" = yes ]; then
-            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-more-food/existing.txt"
+            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-more-food/existing.txt"
           fi
       - name: Validate and stream official Open Food Facts export
         id: screen
@@ -60,8 +60,8 @@ jobs:
            }
            return app[i];
           });
-          const classifyApi=new Function("const clean=s=>String(s??'').replace(/\\s+/g,' ').trim();\n"+lines.join('\n')+'\nreturn {classify,parseIngredients};')();
-          const {classify,parseIngredients}=classifyApi;
+          const classifyApi=new Function("const clean=s=>String(s??'').replace(/\\s+/g,' ').trim();\n"+lines.join('\n')+'\nreturn {classify,parseIngredients,quality};')();
+          const {classify,parseIngredients,quality}=classifyApi;
           
           function gtin(raw){
            if(typeof raw!=='string'||!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(raw)||!/[1-9]/.test(raw))return '';
@@ -71,41 +71,43 @@ jobs:
           const txt=v=>typeof v==='string'?v.trim():'';
           const tags=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'):[];
           const allowedCountry=c=>/^en:[a-z][a-z-]+$/.test(c)&&!['en:world','en:unknown','en:international','en:other','en:unspecified'].includes(c);
+          const rejected=Object.create(null);
+          function reject(reason){rejected[reason]=(rejected[reason]||0)+1;return null;}
           function candidate(p){
-           if(!p||typeof p!=='object'||Array.isArray(p)||['1','true','yes'].includes(String(p.obsolete).toLowerCase())||(p.product_type&&p.product_type!=='food'))return null;
+           if(!p||typeof p!=='object'||Array.isArray(p)||['1','true','yes'].includes(String(p.obsolete).toLowerCase())||(p.product_type&&p.product_type!=='food'))return reject('not_current_food');
            const raw=txt(p.code),code=gtin(raw),name=txt(p.product_name_en)||txt(p.product_name),brand=txt(p.brands);
-           const analysis=tags(p.ingredients_analysis_tags);
-           if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||analysis.some(x=>['en:vegan','en:maybe-vegan','en:vegan-status-unknown'].includes(x)))return null;
-           if(/\b(?:vegan|plant[- ]based|meatless|dairy[- ]free|egg[- ]free|non[- ]dairy|vegetarian)\b/i.test(name)||tags(p.labels_tags).some(x=>/(?:^|[-:])vegan(?:$|-)/i.test(x)))return null;
+           if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||/^(?:mix|product|food|item|unknown|unnamed|not available|n\/a)$/i.test(name)||/^(?:unknown|unbranded|not available|n\/a)$/i.test(brand))return reject('invalid_identity');
            const language=(txt(p.lang)||txt(p.lc)).toLowerCase();
            const ingredients=txt(p.ingredients_text_en)||(language==='en'?txt(p.ingredients_text):'');
-           if(!ingredients||ingredients.length>3500||ingredients.includes('\0')||/\.{3}|…|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]/i.test(ingredients))return null;
-           const label=parseIngredients(ingredients);
-           // Require an unambiguous actual ingredient, not a flavor, substitute or facility warning.
-           const explicit=label.split(/[,;]/).some(x=>/^(?:whole milk|skim(?:med)? milk|milk|milk powder|nonfat milk|whey|whey powder|buttermilk|egg|eggs|whole eggs|egg whites?|egg yolks?|honey|gelatin|gelatine|beef|pork|chicken|turkey|salmon|tuna|anchovies|lard|tallow)(?:\s*\(\d+(?:[.,]\d+)?\s*%\))?\.?$/i.test(x.trim()));
-           if(!explicit||classify(ingredients).status!=='Not Vegan')return null;
+           if(!ingredients||ingredients.length>3500||ingredients.includes('\0')||/\.{3}|…|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]/i.test(ingredients)||!quality(parseIngredients(ingredients)))return reject('missing_or_unreliable_english_ingredients');
+           const status=classify(ingredients).status,analysis=tags(p.ingredients_analysis_tags);
+           const veganTag=analysis.includes('en:vegan'),animalTag=analysis.includes('en:non-vegan'),uncertainTag=analysis.some(x=>['en:maybe-vegan','en:vegan-status-unknown'].includes(x));
+           const veganClaim=/\bvegan\b/i.test(name)||tags(p.labels_tags).some(x=>/(?:^|[-:])vegan(?:$|-)/i.test(x));
+           if(veganTag&&animalTag||animalTag&&status==='Vegan'||(veganTag||veganClaim)&&status==='Not Vegan'||uncertainTag&&!veganTag&&status==='Vegan')return reject('conflicting_or_uncertain_source_status');
+           if(!['Vegan','Not Vegan','Needs Verification'].includes(status))return reject('unrecognized_screening_result');
            const countries=[...new Set(tags(p.countries_tags).filter(allowedCountry))].sort();
-           if(!countries.length)return null;
-           const category=tags(p.categories_tags).filter(x=>/^en:[a-z0-9-]+$/.test(x)&&x.length<=80).at(-1)||'other';
+           if(!countries.length)return reject('missing_market');
+           const category=tags(p.categories_tags).filter(x=>/^en:[a-z0-9-]+$/.test(x)&&x.length<=80).at(-1);
+           if(!category)return reject('missing_food_category');
            const country=countries.includes('en:united-states')?'en:united-states':countries[0];
            return {code,name,brand,category,ingredients,country,url:'https://world.openfoodfacts.org/product/'+raw,image:'',source_date:txt(p.last_modified_datetime).slice(0,100)};
           }
-          // The live bulk table requires ingredients. Hold identity-only candidates out.
-          function selectCandidate(p){
-           const row=candidate(p);
-           return row&&row.ingredients.trim().length>=1&&row.ingredients.trim().length<=3500?row:null;
-          }
+          // Import factual label evidence independently of vegan status. The app screens the original text.
+          function selectCandidate(p){return candidate(p);}
           function tests(){
            const b={code:'4006381333931',product_type:'food',product_name:'Example food',brands:'Fixture',lang:'en',ingredients_text:'whole milk, sugar',ingredients_analysis_tags:['en:non-vegan'],countries_tags:['en:france'],categories_tags:['en:desserts']};
-           if(selectCandidate(b)?.ingredients!==b.ingredients_text)throw Error('Valid explicit animal evidence fixture');
-           for(const patch of [{ingredients_text:'water, salt. May contain milk'},{ingredients_text:'soy milk, sugar'},{ingredients_text:'milk, ...'},{ingredients_text:'milk flavor, sugar'},{ingredients_analysis_tags:['en:non-vegan','en:vegan']},{product_name:'Vegan dessert'},{lang:'fr'},{ingredients_text:''},{labels_tags:['en:vegan']}])if(selectCandidate({...b,...patch})!==null)throw Error('Uncertain evidence must not enter the bulk table');
-           for(const patch of [{code:'4006381333932'},{code:'00000000'},{product_type:'beauty'},{countries_tags:['en:world']},{obsolete:'1'},{product_name:''},{brands:''}])if(selectCandidate({...b,...patch})!==null)throw Error('Unsafe identity accepted');
+           if(selectCandidate(b)?.ingredients!==b.ingredients_text||classify(b.ingredients_text).status!=='Not Vegan')throw Error('Animal ingredient fixture');
+           const v={...b,product_name:'Vegan chickpeas',ingredients_text:'chickpeas, water, salt',ingredients_analysis_tags:['en:vegan'],labels_tags:['en:vegan']};
+           if(selectCandidate(v)?.ingredients!==v.ingredients_text||classify(v.ingredients_text).status!=='Vegan')throw Error('Vegan label fixture');
+           const u={...b,ingredients_text:'water, glycerin, sugar',ingredients_analysis_tags:['en:maybe-vegan']};
+           if(selectCandidate(u)?.ingredients!==u.ingredients_text||classify(u.ingredients_text).status!=='Needs Verification')throw Error('Uncertain origin fixture');
+           for(const p of [{...b,ingredients_text:'water, salt. May contain milk'},{...b,ingredients_text:'milk, ...'},{...b,ingredients_analysis_tags:['en:non-vegan','en:vegan']},{...b,product_name:'Vegan dessert'},{...b,lang:'fr'},{...b,ingredients_text:''},{...b,labels_tags:['en:vegan']},{...v,ingredients_analysis_tags:['en:vegan-status-unknown']},{...v,ingredients_text:'see package'}])if(selectCandidate(p)!==null)throw Error('Unsafe ingredient or status fixture accepted');
+           for(const p of [{...b,code:'4006381333932'},{...b,code:'00000000'},{...b,product_type:'beauty'},{...b,countries_tags:['en:world']},{...b,obsolete:'1'},{...b,product_name:''},{...b,brands:''},{...b,categories_tags:[]},{...b,product_name:'Unknown'},{...b,ingredients_text:'whole milk, '+ 'a'.repeat(3500)}])if(selectCandidate(p)!==null)throw Error('Unsafe identity fixture accepted');
            if(selectCandidate({...b,lang:'fr',ingredients_text_en:'egg, salt'})?.ingredients!=='egg, salt')throw Error('Explicit English evidence fixture');
            if(selectCandidate({...b,lang:'fr',ingredients_text:'lait, sucre'})!==null)throw Error('Foreign text must not be presented as English');
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
-           if(selectCandidate({...b,ingredients_text:'   '})!==null)throw Error('Whitespace ingredients must be excluded');
-           if(selectCandidate({...b,ingredients_text:'whole milk, '+ 'a'.repeat(3500)})!==null)throw Error('Oversized ingredients must be excluded');
-           return 21;
+           for(const key of Object.keys(rejected))delete rejected[key];
+           return 25;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
@@ -123,7 +125,7 @@ jobs:
              if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);}
              continue;
             }
-            if(chosen.size>=100){capSkipped++;continue;}
+            if(chosen.size>=20000){capSkipped++;continue;}
             const row=selectCandidate(p);if(row){chosen.set(key,row);eligible++;}else{screenedOut++;}
            }
            if(sourceRows<100000)throw Error('Export unexpectedly incomplete');
@@ -131,16 +133,16 @@ jobs:
            const csv=v=>'"'+String(v??'').replaceAll('"','""')+'"';
            const output=[fields.join(','),...[...chosen.values()].sort((a,b)=>a.code.localeCompare(b.code)).map(r=>fields.map(k=>csv(r[k])).join(','))].join('\n')+'\n';
            fs.writeFileSync(path.join(folder,'bounded.csv'),output);
-           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,note:'Open Food Facts ODbL 1.0; only evidence-backed candidates selected; no images copied or verified statuses stored.'};
+           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,rejectionReasons:rejected,note:'Open Food Facts ODbL 1.0; only evidence-backed candidates selected; no images copied or verified statuses stored.'};
            console.log(JSON.stringify(summary));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(summary)+'\n');
            fs.appendFileSync(process.env.GITHUB_OUTPUT,'selected='+chosen.size+'\n');
-           if(!chosen.size)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'No new eligible products found; no database writes.\n');
+           if(!chosen.size)throw Error('No new eligible products found; no database writes. See rejection reasons.');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           
           NODE
           node "$RUNNER_TEMP/vv-more-food/screen.cjs" --test
           curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | gzip -dc | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
-      - name: Import up to 100 foods with explicit ingredient evidence
+      - name: Import up to 20000 foods across vegan statuses with reliable label evidence
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -158,7 +160,7 @@ jobs:
           DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off (LIKE public.vv_bulk_off INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
-          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode,14,'0') FROM public.products WHERE barcode ~ '^[0-9]{8,14}$';
+          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode::text,14,'0') FROM public.products WHERE barcode::text ~ '^[0-9]{8,14}
           CREATE UNIQUE INDEX ON existing_codes(code);
           DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
@@ -168,7 +170,70 @@ jobs:
             FROM stage_off s
             WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(100,3000000-count(*))) FROM existing_codes)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO added_codes SELECT code FROM added;
+          SELECT count(*) AS new_unique_barcodes FROM added_codes;
+          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
+          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
+ UNION SELECT lpad(barcode::text,14,'0') FROM public.vv_product_catalog WHERE barcode::text ~ '^[0-9]{8,14}
+          CREATE UNIQUE INDEX ON existing_codes(code);
+          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
+          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
+          WITH added AS (
+            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
+            FROM stage_off s
+            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
+            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO added_codes SELECT code FROM added;
+          SELECT count(*) AS new_unique_barcodes FROM added_codes;
+          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
+          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
+ UNION SELECT lpad(code::text,14,'0') FROM public.vv_alternative_catalog WHERE code::text ~ '^[0-9]{8,14}
+          CREATE UNIQUE INDEX ON existing_codes(code);
+          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
+          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
+          WITH added AS (
+            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
+            FROM stage_off s
+            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
+            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO added_codes SELECT code FROM added;
+          SELECT count(*) AS new_unique_barcodes FROM added_codes;
+          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
+          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
+;
+          CREATE UNIQUE INDEX ON existing_codes(code);
+          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
+          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
+          WITH added AS (
+            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
+            FROM stage_off s
+            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
+            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO added_codes SELECT code FROM added;
           SELECT count(*) AS new_unique_barcodes FROM added_codes;
