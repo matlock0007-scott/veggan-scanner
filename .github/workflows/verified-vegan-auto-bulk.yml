@@ -77,9 +77,48 @@ jobs:
           PGCONNECT_TIMEOUT: '20'
           PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/existing.sh"
-      - name: Screen full official international export
+      - name: Resolve exact OFF source revision for a bounded checkpoint
         if: steps.gate.outputs.eligible == 'yes'
+        id: revision
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vv-off-checkpoint"
+          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/headers" || true
+          python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-checkpoint/headers" >> "$GITHUB_OUTPUT"
+      - name: Restore screened candidates for this source and classifier revision
+        if: steps.gate.outputs.eligible == 'yes' && steps.revision.outputs.revision != ''
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
+            ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
+          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-
+      - name: Determine if checkpoint has a full new batch remaining
+        if: steps.gate.outputs.eligible == 'yes'
+        id: checkpoint
+        run: |
+          set -euo pipefail
+          python scripts/vv_off_checkpoint.py remaining "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+      - name: Screen full official international export
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/screen.sh"
+      - name: Verify source revision and checkpoint size before caching
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes' && steps.revision.outputs.revision != ''
+        id: savecheck
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/after" || true
+          python scripts/vv_off_checkpoint.py cacheable "$RUNNER_TEMP/vv-off-checkpoint/headers" "$RUNNER_TEMP/vv-off-checkpoint/after" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+      - name: Save screened source checkpoint for future hourly runs
+        if: steps.savecheck.outputs.cacheable == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
+            ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
+          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Prepare genuinely new distinct screened barcode batch
         if: steps.gate.outputs.eligible == 'yes'
         run: |
