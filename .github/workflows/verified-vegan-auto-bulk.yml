@@ -2,7 +2,7 @@ name: Verified Vegan automated bulk import
 'on':
   workflow_dispatch:
   schedule:
-    - cron: '37 11 * * *'
+    - cron: '37 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 300*1024*1024 AND (SELECT count(*) FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 300*1024*1024 AND (SELECT count(*) FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT code FROM public.vv_catalog_identity) x)<3000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Bulk import eligible: $eligible (3 million target; 300 MiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
@@ -72,25 +72,105 @@ jobs:
           PGCONNECT_TIMEOUT: '20'
           PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/existing.sh"
-      - name: Screen full official international export
+      - name: Resolve exact OFF source revision for a bounded checkpoint
         if: steps.gate.outputs.eligible == 'yes'
+        id: revision
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vv-off-checkpoint"
+          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/headers" || true
+          python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-checkpoint/headers" >> "$GITHUB_OUTPUT"
+      - name: Restore screened candidates for this source and classifier revision
+        if: steps.gate.outputs.eligible == 'yes' && steps.revision.outputs.revision != ''
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
+            ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
+          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-
+      - name: Determine if checkpoint has a full new batch remaining
+        if: steps.gate.outputs.eligible == 'yes'
+        id: checkpoint
+        run: |
+          set -euo pipefail
+          python scripts/vv_off_checkpoint.py remaining "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+      - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes'
+        uses: ./.github/actions/vv-off-export
+      - name: Screen full official international export
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/screen.sh"
-      - name: Prepare bounded import from screened English candidates only
+      - name: Verify source revision and checkpoint size before caching
+        if: steps.gate.outputs.eligible == 'yes' && steps.checkpoint.outputs.reuse != 'yes' && steps.revision.outputs.revision != ''
+        id: savecheck
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/after" || true
+          python scripts/vv_off_checkpoint.py cacheable "$RUNNER_TEMP/vv-off-checkpoint/headers" "$RUNNER_TEMP/vv-off-checkpoint/after" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+      - name: Save screened source checkpoint for future hourly runs
+        if: steps.savecheck.outputs.cacheable == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
+            ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
+          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Prepare genuinely new distinct screened barcode batch
         if: steps.gate.outputs.eligible == 'yes'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-full-international/output"
           python - <<'PY'
-          import csv, re
-          fields=['code','name','brand','category','ingredients','country','url','image','source_date']
-          with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f, open('bounded.csv','w',newline='',encoding='utf-8') as out:
-              reader=csv.DictReader(f); assert reader.fieldnames==fields
-              writer=csv.DictWriter(out,fieldnames=fields); writer.writeheader()
-              for i,r in enumerate(reader):
-                  if i>=20000: break
-                  assert re.fullmatch(r'[0-9]{14}',r['code']) and r['ingredients'].strip()
-                  assert r['url'].startswith('https://world.openfoodfacts.org/product/')
-                  writer.writerow(r)
+          import csv,re
+          FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
+          def choose(rows, old, limit=20000):
+              chosen={}; conflicts=set(); skipped=0
+              for r in rows:
+                  if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['ingredients'].strip() or len(r['ingredients'].strip())>3500 or not r['url'].startswith('https://world.openfoodfacts.org/product/'):
+                      raise ValueError('Unsafe screened candidate')
+                  key=r['code']
+                  if key in old: skipped+=1; continue
+                  if key in conflicts: continue
+                  if key in chosen:
+                      p=chosen[key]
+                      if any(r[k]!=p[k] for k in ('name','brand','ingredients','category','url')):
+                          del chosen[key]; conflicts.add(key); continue
+                      if (r['country']!='en:united-states',r['country']) < (p['country']!='en:united-states',p['country']): chosen[key]=r
+                  else: chosen[key]=r
+              return [chosen[k] for k in sorted(chosen)[:limit]], skipped, len(conflicts)
+          def tests():
+              b={'code':'0004006381333931','name':'Example','brand':'Test','category':'en:food','ingredients':'water, salt','country':'en:france','url':'https://world.openfoodfacts.org/product/4006381333931','image':'','source_date':''}
+              b['code']='04006381333931'
+              a={**b,'code':'04006381333948'}
+              c={**b,'code':'04006381333955'}
+              rows,skipped,conflicts=choose([b,{**b,'country':'en:united-states'},a,c,{**c,'ingredients':'milk'}],{a['code']})
+              assert len(rows)==1 and rows[0]['country']=='en:united-states' and skipped==1 and conflicts==1
+              assert len(choose([b,a],set(),1)[0])==1
+              assert not choose([b],{b['code']})[0]
+              print('PASS: distinct new barcode selection, existing codes, market deduplication, conflicting ingredients, bounded cap')
+          if __name__=='__main__':
+              tests()
+              with open('../existing.csv',newline='',encoding='utf-8') as f:
+                  existing={r['code'].zfill(14) for r in csv.DictReader(f)}
+              with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f:
+                  reader=csv.DictReader(f); assert reader.fieldnames==FIELDS
+                  rows, duplicates, conflicts=choose(reader,existing)
+              with open('bounded.csv','w',newline='',encoding='utf-8') as out:
+                  writer=csv.DictWriter(out,fieldnames=FIELDS); writer.writeheader(); writer.writerows(rows)
+              identity_fields=['code','name','brand','product_type','label_language','source_url','source_date','country']
+              chosen_codes=existing|{r['code'] for r in rows}
+              with open('identity-only-candidates.csv',newline='',encoding='utf-8') as f,open('bounded-identity.csv','w',newline='',encoding='utf-8') as o:
+                  reader=csv.DictReader(f);assert reader.fieldnames==identity_fields
+                  writer=csv.DictWriter(o,fieldnames=identity_fields);writer.writeheader();remaining=20000-len(rows)
+                  for r in reader:
+                      if remaining<=0:break
+                      if r['code'] in chosen_codes:continue
+                      if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
+                      if r['source_url'].rsplit('/',1)[1].zfill(14)!=r['code']:raise ValueError('Identity source mismatch')
+                      writer.writerow(r);chosen_codes.add(r['code']);remaining-=1
+              print(f'Selected {len(rows)} distinct screened codes and {20000-len(rows)-remaining} identity-only codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
           PY
       - name: Append screened candidates without replacing existing products
         if: steps.gate.outputs.eligible == 'yes'
@@ -105,28 +185,42 @@ jobs:
           BEGIN;
           SET LOCAL lock_timeout='10s';
           SET LOCAL statement_timeout='5min';
-          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda, public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
           DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda;
           CREATE UNIQUE INDEX ON existing_codes(code);
+          CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$';
+          CREATE UNIQUE INDEX ON known_codes(code);
+          CREATE TEMP TABLE stage_identity AS SELECT code,name,brand,product_type,label_language,source_url,source_date,country FROM public.vv_catalog_identity WITH NO DATA;
+          \copy stage_identity(code,name,brand,product_type,label_language,source_url,source_date,country) FROM 'bounded-identity.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
           CREATE INDEX ON existing_off(code,country);
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(10000,3000000-count(*))) FROM existing_codes);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known_codes);
           CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code,s.country) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
             FROM stage_off s
             WHERE NOT EXISTS (SELECT 1 FROM existing_off e WHERE e.code=s.code AND e.country=s.country)
-            AND (EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) OR EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code))
+            AND EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code)
             ORDER BY s.code,s.country
             LIMIT 20000 ON CONFLICT DO NOTHING RETURNING code,country
           ) INSERT INTO inserted SELECT * FROM added;
+          CREATE TEMP TABLE inserted_identity AS SELECT code FROM stage_identity WITH NO DATA;
+          WITH added AS (
+            INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date,country)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.product_type,s.label_language,s.source_url,s.source_date,s.country FROM stage_identity s
+            WHERE NOT EXISTS (SELECT 1 FROM known_codes k WHERE k.code=s.code) AND NOT EXISTS (SELECT 1 FROM inserted i WHERE lpad(i.code,14,'0')=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000-(SELECT count(*) FROM inserted),3000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO inserted_identity SELECT code FROM added;
+          SELECT count(*) AS new_identity_only_codes FROM inserted_identity;
           SELECT count(*) AS new_market_rows FROM inserted;
-          SELECT count(DISTINCT i.code) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=i.code);
-          SELECT count(*) AS total_unique_barcodes FROM (SELECT code FROM existing_codes UNION SELECT code FROM inserted) x;
+          SELECT count(DISTINCT lpad(i.code,14,'0')) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=lpad(i.code,14,'0'));
+          SELECT count(*) AS total_unique_bulk_barcodes FROM (SELECT code FROM existing_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
+          SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted UNION SELECT code FROM inserted_identity) x;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
           DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;

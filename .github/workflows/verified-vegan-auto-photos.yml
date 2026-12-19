@@ -23,25 +23,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Recover previously used photo matching code
-        run: |
-          set -euo pipefail
-          git show 24e0da039b15674b1f07a8bbc476e98a7b314509:.github/workflows/verified-vegan-image-preview.yml > "$RUNNER_TEMP/photo-preview.yml"
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          p=Path(os.environ['RUNNER_TEMP'])
-          src=(p/'photo-preview.yml').read_text()
-          for name, filename in [('Read missing-image catalog rows (read-only)','read'),('Fetch official Open Food Facts bulk export','fetch'),('Match front picture URLs and report results','match')]:
-              marker='      - name: '+name+'\n'
-              assert src.count(marker)==1
-              block=src.split(marker,1)[1].split('\n      - ',1)[0]
-              assert block.count('        run: |\n')==1
-              lines=block.split('        run: |\n',1)[1].splitlines()
-              assert all(not s.strip() or s.startswith('          ') for s in lines)
-              (p/(filename+'.sh')).write_text('\n'.join(s[10:] for s in lines)+'\n')
-          PY
-      - name: Discover missing photos and match exact product identities
+      - name: Restore or download shared official source archive
+        uses: ./.github/actions/vv-off-export
+      - name: Discover missing photos using current official image metadata
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
@@ -49,9 +33,156 @@ jobs:
           PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/read.sh"
-          bash "$RUNNER_TEMP/fetch.sh"
-          bash "$RUNNER_TEMP/match.sh"
+          test -n "$VV_DATABASE_URL" || { echo 'Missing VV_DATABASE_URL secret'; exit 1; }
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          mkdir -p "$RUNNER_TEMP/vv-images"
+          cd "$RUNNER_TEMP/vv-images"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
+          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='') TO 'missing.csv' WITH (FORMAT csv, HEADER true)
+          SQL
+          cat > match.py <<'PYTHON'
+          import csv, gzip, json, re, sys, unicodedata
+          from collections import defaultdict, Counter
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          csv.field_size_limit(10_000_000)
+          
+          def canonical(code):
+              code = str(code or '').strip()
+              if not re.fullmatch(r'(?:\d{8}|\d{12}|\d{13}|\d{14})', code) or not code.strip('0'):
+                  return ''
+              if (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10:
+                  return ''
+              return code.zfill(14)
+          
+          def norm(s):
+              return ' '.join(re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', s or '').casefold()))
+          
+          def brandset(s):
+              return {norm(x) for x in re.split(r'[,;]',s or '') if norm(x) not in {'','unknown','unbranded','none','n a'}}
+          
+          def same_identity(t,r):
+              names={norm(v) for k,v in r.items() if isinstance(v,str) and (k=='product_name' or re.fullmatch(r'product_name_[a-z]{2,3}',k))}
+              return bool(brandset(t['brand']) & brandset(r.get('brands'))) and bool(norm(t['name'])) and norm(t['name']) in names
+          
+          def photo_url(code, raw):
+              try: u=urlsplit(raw or '')
+              except ValueError: return ''
+              if not canonical(code) or u.scheme!='https' or u.netloc!='images.openfoodfacts.org' or u.query or u.fragment: return ''
+              path=u.path
+              prefix='/images/products/'
+              if not path.startswith(prefix): return ''
+              folder,_,file=path[len(prefix):].rpartition('/')
+              if not re.fullmatch(r'(?:\d{3}/\d{3}/\d{3}/\d{1,5}|\d{8})',folder): return ''
+              if folder.replace('/','').lstrip('0')!=code.lstrip('0'): return ''
+              if not re.fullmatch(r'front(?:_[a-z]{2,3})?\.\d+\.(?:100|200|400)\.jpg',file): return ''
+              return raw
+          
+          def source_matches(url,code):
+              try: u=urlsplit(url or '')
+              except ValueError: return False
+              m=re.fullmatch(r'/product/(\d+)(?:/[^/?#]+)?/?',u.path)
+              return bool(m and u.scheme=='https' and re.fullmatch(r'(?:[a-z]{2,3}|world)\.openfoodfacts\.org',u.netloc) and not u.query and not u.fragment and canonical(m.group(1))==canonical(code))
+          def candidate_photo(code,r):
+              # Prefer actual front photo links in current product data.
+              urls=[r.get(k) for k in ('image_front_url','image_front_small_url','image_url','image_small_url')]
+              selected=r.get('selected_images')
+              front=selected.get('front',{}) if isinstance(selected,dict) else {}
+              for kind in ('display','small','thumb'):
+                  values=front.get(kind) if isinstance(front,dict) else None
+                  if isinstance(values,dict):
+                      for lang in [r.get('lang'),'en',*sorted(values)]: urls.append(values.get(lang))
+              for u in urls:
+                  if isinstance(u,str) and photo_url(code,u): return u
+              # OFF JSONL exports include selected-image revision metadata; construct the documented URL from real image revision.
+              images=r.get('images')
+              if not isinstance(images,dict):return ''
+              folder=code if len(code)==8 else '/'.join((code[:3],code[3:6],code[6:9],code[9:]))
+              names=sorted(k for k,v in images.items() if isinstance(k,str) and re.fullmatch(r'front(?:_[a-z]{2,3})?',k) and isinstance(v,dict))
+              preferred=[f"front_{r.get('lang','')}",'front_en','front',*names]
+              for name in dict.fromkeys(preferred):
+                  if name not in names:continue
+                  data=images[name]; revision=str(data.get('rev',''))
+                  if not revision.isdigit() or int(revision)<=0:continue
+                  sizes=data.get('sizes',{})
+                  if not isinstance(sizes,dict) or not isinstance(sizes.get('400'),dict):continue
+                  url=f'https://images.openfoodfacts.org/images/products/{folder}/{name}.{revision}.400.jpg'
+                  if photo_url(code,url):return url
+              return ''
+          
+          def read_matches(targets, export):
+              target_by_code=defaultdict(list)
+              for t in targets:
+                  key=canonical(t['code'])
+                  if key: target_by_code[key].append(t)
+              matches={}; conflicts=set(); stats=Counter()
+              with gzip.open(export,'rt',encoding='utf-8') as f:
+                  for line in f:
+                      r=json.loads(line); stats['source_rows']+=1
+                      if not isinstance(r,dict) or 'code' not in r:raise ValueError('Unexpected OFF JSONL product schema')
+                      key=canonical(r.get('code'))
+                      if not key or key not in target_by_code: continue
+                      stats['matching_source_rows']+=1
+                      if str(r.get('obsolete') or '').strip().lower() in {'1','true','yes'}:
+                          stats['obsolete_source_rows']+=1; continue
+                      if r.get('product_type') not in (None,'','food'):
+                          stats['other_product_type_rows']+=1; continue
+                      code=r['code'].strip(); image=candidate_photo(code,r)
+                      if not image:
+                          stats['matching_rows_without_valid_front_image']+=1; continue
+                      stats['matching_rows_with_valid_front_image']+=1
+                      for t in target_by_code[key]:
+                          if not same_identity(t,r):
+                              stats['identity_rejections']+=1; continue
+                          source_url='https://world.openfoodfacts.org/product/'+code
+                          if t['source']=='OFF' and not source_matches(t['url'],code):
+                              stats['provenance_rejections']+=1; continue
+                          ident=(t['source'],t['code'],t['country'])
+                          record={**t,'photo_url':image,'photo_source':source_url,'photo_license':'CC BY-SA (Open Food Facts contributors)'}
+                          if ident in matches and matches[ident]!=record: conflicts.add(ident)
+                          else: matches[ident]=record
+              for ident in conflicts: matches.pop(ident,None)
+              stats['ambiguous_rows_excluded']=len(conflicts)
+              return list(matches.values()),stats
+          
+          def run(target, export, out):
+              with open(target,encoding='utf-8',newline='') as f: targets=list(csv.DictReader(f))
+              if not targets: print('No missing-image rows found.');
+              matches,stats=read_matches(targets,export)
+              if stats['source_rows']<100000:raise RuntimeError('Unexpectedly small OFF export; no import permitted')
+              out=Path(out); out.mkdir(parents=True,exist_ok=True)
+              fields=['source','code','country','name','brand','url','photo_url','photo_source','photo_license']
+              with (out/'image-candidates.csv').open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(sorted(matches,key=lambda r:(r['source'],r['code'],r['country'])))
+              report={'missing_image_rows':dict(Counter(t['source'] for t in targets)), 'candidate_rows':dict(Counter(t['source'] for t in matches)), 'unique_candidate_barcodes':len({canonical(t['code']) for t in matches}), **stats}
+              (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+              (out/'IMAGE-LICENSE.txt').write_text('Photo URLs and product metadata from Open Food Facts contributors: https://world.openfoodfacts.org/\nProduct photos: Creative Commons Attribution-ShareAlike; https://world.openfoodfacts.org/terms-of-use\nDatabase: ODbL; https://opendatacommons.org/licenses/odbl/1-0/\nEach candidate contains its original product page for photo attribution. No photos downloaded. This preview does not certify image availability or current packaging.\n')
+              print(json.dumps(report,indent=2)); print('PREVIEW ONLY: no persistent database rows changed.')
+          
+          def local_tests():
+              code='4006381333931'
+              url='https://images.openfoodfacts.org/images/products/400/638/133/3931/front_en.2.400.jpg'
+              b={'code':code,'product_name':'Apple juice','brands':'Test','lang':'en','product_type':'food'}
+              assert candidate_photo(code,{**b,'image_front_url':url})==url
+              assert candidate_photo(code,{**b,'selected_images':{'front':{'display':{'en':url}}}})==url
+              assert candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{'400':{'w':400,'h':300}}}}})==url
+              assert not candidate_photo(code,{**b,'image_front_url':url.replace('3931','3932')})
+              assert not candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{}}}})
+              assert source_matches('https://fr.openfoodfacts.org/product/'+code+'/jus-de-pomme',code)
+              assert not source_matches('https://fake.example/product/'+code,code)
+              assert not source_matches('https://world.openfoodfacts.org/product/4006381333932',code)
+              assert same_identity({'name':'Jus de pomme','brand':'Test'},{**b,'product_name_fr':'Jus de pomme'})
+              assert not same_identity({'name':'Orange juice','brand':'Test'},b)
+              assert not same_identity({'name':'Apple juice','brand':'Other'},b)
+              assert not canonical('00000000')
+              print('PASS: 12 photo discovery, revision, provenance, identity and barcode fixtures')
+          
+          if __name__=='__main__':
+              local_tests()
+              run(*sys.argv[1:])
+          PYTHON
+          python match.py missing.csv "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" output
+          cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
           cd "$RUNNER_TEMP/vv-images"
           python - <<'PY'
           import csv
@@ -82,6 +213,7 @@ jobs:
                       assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
                       if len(seen)<=20000:w.writerow(r)
               print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),20000))
+          if not seen: raise RuntimeError('Zero eligible photo candidates; inspect rejection breakdown in summary.json. No database writes attempted.')
           PY
       - name: Fill empty photos only and retain attribution
         env:

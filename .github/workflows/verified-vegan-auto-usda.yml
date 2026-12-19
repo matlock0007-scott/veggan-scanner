@@ -1,0 +1,94 @@
+name: Verified Vegan hourly USDA new-barcode import
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+  queue: max
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check capacity and snapshot existing barcode keys
+        id: gate
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          mkdir -p "$RUNNER_TEMP/vv-usda"
+          cd "$RUNNER_TEMP/vv-usda"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
+          \copy (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$') TO 'existing.csv' WITH (FORMAT csv, HEADER true)
+          SQL
+          n=$(($(wc -l < existing.csv)-1))
+          size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'select pg_database_size(current_database())')
+          if (( size < 300*1024*1024 && n < 3000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
+      - name: Restore source-revision screened candidates
+        if: steps.gate.outputs.eligible == 'yes'
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vv-usda/candidates.csv
+          key: vv-usda-2026-10-29-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
+      - name: Screen official USDA release once per revision
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 1800 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_2026-10-29.zip -o "$RUNNER_TEMP/vv-usda/release.zip"
+          python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
+          rm "$RUNNER_TEMP/vv-usda/release.zip"
+      - name: Select genuinely new distinct USDA barcodes
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          python scripts/vv_prepare_usda.py select "$RUNNER_TEMP/vv-usda/candidates.csv" "$RUNNER_TEMP/vv-usda/existing.csv" "$RUNNER_TEMP/vv-usda/bounded.csv"
+      - name: Append USDA batch transactionally within capacity
+        if: steps.gate.outputs.eligible == 'yes'
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-usda"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee result.log
+          BEGIN;
+          SET LOCAL lock_timeout='10s';
+          SET LOCAL statement_timeout='5min';
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda,public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
+          DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Capacity guard'; END IF; END $$;
+          CREATE TEMP TABLE stage_usda AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_usda WITH NO DATA;
+          \copy stage_usda(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
+          CREATE TEMP TABLE known AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$';
+          CREATE UNIQUE INDEX ON known(code);
+          CREATE TEMP TABLE inserted AS SELECT code FROM stage_usda WITH NO DATA;
+          WITH added AS (
+            INSERT INTO public.vv_bulk_usda(code,name,brand,category,ingredients,country,url,image,source_date)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date FROM stage_usda s
+            WHERE NOT EXISTS(SELECT 1 FROM known k WHERE k.code=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known)
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO inserted SELECT code FROM added;
+          SELECT count(DISTINCT code) AS new_unique_usda_barcodes FROM inserted;
+          SELECT count(*) AS total_catalog_barcodes FROM (SELECT code FROM known UNION SELECT code FROM inserted) x;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Capacity ceiling; rolled back'; END IF; END $$;
+          COMMIT;
+          SQL
+          cat result.log >> "$GITHUB_STEP_SUMMARY"

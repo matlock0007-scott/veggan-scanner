@@ -43,6 +43,7 @@ jobs:
           PY
       - name: Validate unchanged original importer
         run: |
+          python scripts/vv_build_shared_screen.py index.html vv-bulk-setup/screen.cjs
           node --check vv-bulk-setup/import.cjs
           python vv-bulk-setup/test_import.py
       - name: Read existing barcodes and market keys (read-only)
@@ -58,7 +59,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vv-full-international"
           cd "$RUNNER_TEMP/vv-full-international"
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
-          \copy (SELECT 'OFF' AS source,code,country FROM public.vv_bulk_off UNION ALL SELECT 'USDA' AS source,code,country FROM public.vv_bulk_usda) TO 'existing.csv' WITH (FORMAT csv, HEADER true)
+          \copy (SELECT 'OFF' AS source,code,country FROM public.vv_bulk_off UNION ALL SELECT 'USDA' AS source,code,country FROM public.vv_bulk_usda UNION ALL SELECT 'OTHER',barcode,'' FROM public.products WHERE barcode ~ '^[0-9]{8,14}$' UNION ALL SELECT 'OTHER',barcode,'' FROM public.vv_product_catalog WHERE barcode ~ '^[0-9]{8,14}$' UNION ALL SELECT 'OTHER',code,'' FROM public.vv_alternative_catalog WHERE code ~ '^[0-9]{8,14}$' UNION ALL SELECT 'IDENTITY',code,'' FROM public.vv_catalog_identity) TO 'existing.csv' WITH (FORMAT csv, HEADER true)
           SQL
       - name: Screen full official JSONL export (read-only preview)
         run: |
@@ -75,6 +76,16 @@ jobs:
           def txt(x): return x.strip() if isinstance(x,str) else ''
           def tags(x): return [v for v in x if isinstance(v,str)] if isinstance(x,list) else []
           def complete(raw): return bool(raw and len(raw)<=3500 and not re.search(r'…|\.\.\.|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]',raw,re.I))
+          IDENTITY_FIELDS=['code','name','brand','product_type','label_language','source_url','source_date','country']
+          def identity_record(r):
+              if str(r.get('obsolete','')).lower() in {'1','true','yes'}:return None
+              raw=txt(r.get('code')); key=codekey(raw); name=txt(r.get('product_name_en')) or txt(r.get('product_name')); brand=txt(r.get('brands'))
+              if not key or not name or not brand or len(name)>300 or len(brand)>200:return None
+              if name.lower() in {'unknown','not available','product','n/a'} or brand.lower() in {'unknown','not available','n/a'}:return None
+              lang=txt(r.get('lang')).lower(); lang=lang if re.fullmatch(r'[a-z]{2,3}',lang) and lang!='xx' else ''
+              countries=sorted({c for c in tags(r.get('countries_tags')) if re.fullmatch(r'en:[a-z][a-z-]+',c) and c not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}})
+              country='en:united-states' if 'en:united-states' in countries else next(iter(countries),'')
+              return dict(code=key,name=name,brand=brand,product_type='food',label_language=lang,source_url='https://world.openfoodfacts.org/product/'+raw,source_date=txt(r.get('last_modified_datetime')),country=country)
           def classify_record(r):
               if str(r.get('obsolete','')).lower() in {'1','true','yes'}: return None
               analysis=set(tags(r.get('ingredients_analysis_tags')))
@@ -101,25 +112,34 @@ jobs:
               assert classify_record({**b,'ingredients_text_en':'water, salt'})[0]=='english'
               for patch in ({'obsolete':1},{'ingredients_analysis_tags':['en:vegan','en:maybe-vegan']},{'unknown_ingredients_n':1},{'unknown_ingredients_n':None},{'ingredients_text':'eau, ...'},{'code':'4006381333932'},{'lang':''},{'countries_tags':['en:world']}):assert classify_record({**b,**patch}) is None,patch
               assert classify_record({**b,'lang':'en','ingredients_text':'water, salt'})[0]=='english'
-              print('PASS: 11 routing, metadata, GTIN and rejection fixtures',flush=True)
+              assert identity_record({**b,'ingredients_text':'','ingredients_analysis_tags':['en:non-vegan']})['label_language']=='fr'
+              assert identity_record({**b,'code':'4006381333932'}) is None
+              assert identity_record({**b,'brands':''}) is None
+              print('PASS: routing, metadata, GTIN, mixed-status identity and rejection fixtures',flush=True)
 
           def run(existing,output,node):
               tests(); out=Path(output);out.mkdir(parents=True,exist_ok=True)
               with open(existing,encoding='utf-8',newline='') as f:
                   old={(r['source'],r['code'].zfill(14),r['country']) for r in csv.DictReader(f)}
-              old_codes={k[1] for k in old}; stats=Counter(); stage=out/'english-stage.jsonl'; review={}; conflicts=set()
+              old_codes={k[1] for k in old}; stats=Counter(); stage=out/'english-stage.jsonl'; review={}; conflicts=set(); identity={}; identity_conflicts=set()
               with gzip.open(sys.stdin.buffer,'rt',encoding='utf-8') as f, stage.open('w',encoding='utf-8') as w:
                   for line in f:
                       stats['source_rows']+=1
                       r=json.loads(line)
                       if not isinstance(r,dict): raise ValueError('Unexpected product schema')
                       if r.get('lang'):stats['rows_with_explicit_language']+=1
+                      ident=identity_record(r)
+                      if ident and ident['code'] not in old_codes and ident['code'] not in identity_conflicts:
+                          key=ident['code']; previous=identity.get(key)
+                          if previous and any(ident[k]!=previous[k] for k in ('name','brand','product_type','label_language','source_url')):
+                              identity.pop(key);identity_conflicts.add(key)
+                          elif not previous and len(identity)<40000:identity[key]=ident
                       candidate=classify_record(r)
                       if not candidate:continue
                       kind,base,raw,lang,countries=candidate
                       key=codekey(base['code'])
                       for country in countries:
-                          if ('OFF',key,country) in old:continue
+                          if key in old_codes:continue
                           if kind=='english':
                               w.write(json.dumps(dict(base,ingredients=raw,lang='en',country=country),ensure_ascii=False)+'\n')
                           else:
@@ -143,6 +163,9 @@ jobs:
                   w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader();w.writerows(screened.values())
               with (out/'foreign-review-only.csv').open('w',encoding='utf-8',newline='') as f:
                   w=csv.DictWriter(f,fieldnames=['code','name','brand','country','url','original_language','original_ingredients','source_analysis','review_status']);w.writeheader();w.writerows(review.values())
+              with (out/'identity-only-candidates.csv').open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=IDENTITY_FIELDS);w.writeheader();w.writerows(identity.values())
+              stats['identity_only_candidates']=len(identity);stats['identity_conflicts']=len(identity_conflicts)
               english_codes={k[0] for k in screened}; foreign_codes={k[0] for k in review}; langs=Counter(r['original_language'] for r in review.values())
               report=dict(stats,existing_unique_barcodes=len(old_codes),english_screened_new_market_rows=len(screened),english_screened_additional_unique_barcodes=len(english_codes-old_codes),potential_total_after_english_review=len(old_codes|english_codes),foreign_review_only_market_rows=len(review),foreign_review_only_additional_unique_barcodes=len(foreign_codes-old_codes-english_codes),foreign_review_only_by_language=dict(langs),ambiguous_rows_excluded=len(conflicts)+len(conflicts_en),note='English rows pass the existing importer; foreign rows are unverified review leads, NOT vegan approvals. No database writes.')
               (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print('PREVIEW ONLY: no persistent database rows changed.')
@@ -158,7 +181,12 @@ jobs:
           node --check vv-bulk-setup/full-international.cjs
           python vv-bulk-setup/full-international.py --test
           mkdir -p "$RUNNER_TEMP/vv-full-international/output"
-          curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs
+          archive="$RUNNER_TEMP/vv-off-archive/export.jsonl.gz"
+          if [[ -s "$archive" ]]; then
+            python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs < "$archive"
+          else
+            curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs
+          fi
           cp vv-bulk-setup/DATA-LICENSES.txt "$RUNNER_TEMP/vv-full-international/output/"
           cat "$RUNNER_TEMP/vv-full-international/output/summary.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Save screened English candidates and separate foreign review leads
