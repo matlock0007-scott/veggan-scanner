@@ -11,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: verified-vegan-bulk-catalog
-  cancel-in-progress: false
+  queue: max
 jobs:
   import:
     if: ${{ inputs.publish }}

@@ -6,7 +6,7 @@ permissions:
   actions: read
 concurrency:
   group: verified-vegan-bulk-catalog
-  cancel-in-progress: false
+  queue: max
 jobs:
   preview:
     runs-on: ubuntu-latest
