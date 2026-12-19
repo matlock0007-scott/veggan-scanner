@@ -1,17 +1,12 @@
 name: Verified Vegan automated bulk import
 'on':
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/verified-vegan-auto-bulk.yml'
   schedule:
     - cron: '37 * * * *'
 permissions:
   contents: read
 concurrency:
   group: verified-vegan-bulk-catalog
-  cancel-in-progress: false
   queue: max
 jobs:
   expand:
