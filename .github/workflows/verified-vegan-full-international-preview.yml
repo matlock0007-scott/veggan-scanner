@@ -44,6 +44,7 @@ jobs:
           PY
       - name: Validate unchanged original importer
         run: |
+          python scripts/vv_build_shared_screen.py index.html vv-bulk-setup/screen.cjs
           node --check vv-bulk-setup/import.cjs
           python vv-bulk-setup/test_import.py
       - name: Read existing barcodes and market keys (read-only)
