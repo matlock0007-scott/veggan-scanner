@@ -1,0 +1,19 @@
+# Verified Vegan audit continuation — December 19, 2026 (Pacific)
+
+Resumed after finding 28 as Scott directed; the original 20-item report is historical. Reconciled the prior production release checkpoint and main Pages deploy 50467701989 (success). User's standing authorization covers routine audit repairs; no front page, scanner, billing, product/photo files, or rewards calculation changed.
+
+| Finding | Verified issue | Production repair and readback |
+|---|---|---|
+| 29 | Two trigger functions inherited mutable search paths. | Migration vv_fix_mutable_trigger_search_paths pinned both to the empty search path; original bodies and invoker mode unchanged. Security advisor warning cleared. GitHub 1d017ae2011bf7f766d0df8bde3231c6774006da. |
+| 30 | Obsolete original reviewer RPC remained executable by authenticated roles and could bypass the newer atomic approval route for administrators. | Migration vv_retire_original_nonatomic_review_endpoint revoked executable permission for API roles; no live app/database caller used it. Readback original false for anon/authenticated/service_role, current v2 and rejection compatibility retained. GitHub 9dfd843bf03c9ddcada223211865a025d48b958c. |
+| 31 | Two contribution foreign-key columns lacked covering indexes, and user history order had no matching index. | Migration vv_index_contribution_foreign_keys installed reviewer and user/created_at indexes (17 existing contribution rows). Advisor unindexed_foreign_keys cleared, both indexes read back. GitHub eb047327c042b3f8a571e9e4aee59a0468314063. |
+| 32 | Six RLS policies repeated session identity/JWT checks unnecessarily. | Migration vv_cache_auth_checks_in_six_rls_policies preserved ownership/admin/pending criteria, roles and permissions while caching auth expressions per statement. Readback all six predicates; auth_rls_initplan advisor cleared. GitHub b3dfd69223b2469fe6cc0495e5a06f5c5af76465. |
+| 33 | Product table had redundant SELECT and equivalent UPDATE policies. | Migration vv_consolidate_duplicate_product_policies removed only the redundant policies. Remaining policies preserve public SELECT, blocked anonymous INSERT and administrator-only signed-in INSERT/UPDATE. Advisor product warnings cleared; two legitimate access-path pairs retained. GitHub 4bb93a3c4f0ba678b4ea0576040fa1c4d820aa38. |
+
+## Earlier release outstanding items
+- Product-images bucket has no per-bucket MIME type or byte limit; app compresses uploads to JPEG and all 89 existing stored uploads are JPEG, maximum 4,896,016 bytes. A compatible prospective restriction is image/jpeg and 5 MiB. Supabase connector has no Storage settings mutation; dashboard sign-in was not completed. No unsupported direct changes to storage schema or existing photos. Barcode path restriction already deployed. This remains incomplete, not a new numbered finding.
+- Real iPhone/Android scan, correction, approval and photo upload tests remain outstanding. Database advisor readbacks establish configuration, not device test or measured end-to-end performance improvements.
+- Last queried product totals: 184,785 OFF rows, 115,984 USDA rows, 258,729 normalized distinct bulk barcodes, 52 identity-catalog rows (not necessarily additional distinct products). Database 269,031,091 bytes before the two small new indexes. Food run 50467305524 in progress; associated next food and photo jobs pending. Do not count candidates or pending runs as imported. Existing hourly automation remains enabled 24/7.
+- No paid upgrade, guard removal, source-data deletion, or job cancellation. Do not count legitimate multiple-access RLS paths or newly built but not yet used indexes as confirmed bugs.
+
+Next numbered finding: 34.
