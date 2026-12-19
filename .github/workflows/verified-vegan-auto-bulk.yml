@@ -6,7 +6,7 @@ name: Verified Vegan automated bulk import
     paths:
       - '.github/workflows/verified-vegan-auto-bulk.yml'
   schedule:
-    - cron: '37 11 * * *'
+    - cron: '37 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -79,22 +79,49 @@ jobs:
       - name: Screen full official international export
         if: steps.gate.outputs.eligible == 'yes'
         run: bash -euo pipefail "$RUNNER_TEMP/vv-auto-scripts/screen.sh"
-      - name: Prepare bounded import from screened English candidates only
+      - name: Prepare genuinely new distinct screened barcode batch
         if: steps.gate.outputs.eligible == 'yes'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-full-international/output"
           python - <<'PY'
-          import csv, re
-          fields=['code','name','brand','category','ingredients','country','url','image','source_date']
-          with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f, open('bounded.csv','w',newline='',encoding='utf-8') as out:
-              reader=csv.DictReader(f); assert reader.fieldnames==fields
-              writer=csv.DictWriter(out,fieldnames=fields); writer.writeheader()
-              for i,r in enumerate(reader):
-                  if i>=20000: break
-                  assert re.fullmatch(r'[0-9]{14}',r['code']) and r['ingredients'].strip()
-                  assert r['url'].startswith('https://world.openfoodfacts.org/product/')
-                  writer.writerow(r)
+          import csv,re
+          FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
+          def choose(rows, old, limit=20000):
+              chosen={}; conflicts=set(); skipped=0
+              for r in rows:
+                  if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['ingredients'].strip() or len(r['ingredients'].strip())>3500 or not r['url'].startswith('https://world.openfoodfacts.org/product/'):
+                      raise ValueError('Unsafe screened candidate')
+                  key=r['code']
+                  if key in old: skipped+=1; continue
+                  if key in conflicts: continue
+                  if key in chosen:
+                      p=chosen[key]
+                      if any(r[k]!=p[k] for k in ('name','brand','ingredients','category','url')):
+                          del chosen[key]; conflicts.add(key); continue
+                      if (r['country']!='en:united-states',r['country']) < (p['country']!='en:united-states',p['country']): chosen[key]=r
+                  else: chosen[key]=r
+              return [chosen[k] for k in sorted(chosen)[:limit]], skipped, len(conflicts)
+          def tests():
+              b={'code':'0004006381333931','name':'Example','brand':'Test','category':'en:food','ingredients':'water, salt','country':'en:france','url':'https://world.openfoodfacts.org/product/4006381333931','image':'','source_date':''}
+              b['code']='04006381333931'
+              a={**b,'code':'04006381333948'}
+              c={**b,'code':'04006381333955'}
+              rows,skipped,conflicts=choose([b,{**b,'country':'en:united-states'},a,c,{**c,'ingredients':'milk'}],{a['code']})
+              assert len(rows)==1 and rows[0]['country']=='en:united-states' and skipped==1 and conflicts==1
+              assert len(choose([b,a],set(),1)[0])==1
+              assert not choose([b],{b['code']})[0]
+              print('PASS: distinct new barcode selection, existing codes, market deduplication, conflicting ingredients, bounded cap')
+          if __name__=='__main__':
+              tests()
+              with open('../existing.csv',newline='',encoding='utf-8') as f:
+                  existing={r['code'].zfill(14) for r in csv.DictReader(f)}
+              with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f:
+                  reader=csv.DictReader(f); assert reader.fieldnames==FIELDS
+                  rows, duplicates, conflicts=choose(reader,existing)
+              with open('bounded.csv','w',newline='',encoding='utf-8') as out:
+                  writer=csv.DictWriter(out,fieldnames=FIELDS); writer.writeheader(); writer.writerows(rows)
+              print(f'Selected {len(rows)} new distinct codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
           PY
       - name: Append screened candidates without replacing existing products
         if: steps.gate.outputs.eligible == 'yes'
@@ -117,14 +144,14 @@ jobs:
           CREATE UNIQUE INDEX ON existing_codes(code);
           CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
           CREATE INDEX ON existing_off(code,country);
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(10000,3000000-count(*))) FROM existing_codes);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes);
           CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code,s.country) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
             FROM stage_off s
             WHERE NOT EXISTS (SELECT 1 FROM existing_off e WHERE e.code=s.code AND e.country=s.country)
-            AND (EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) OR EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code))
+            AND EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code)
             ORDER BY s.code,s.country
             LIMIT 20000 ON CONFLICT DO NOTHING RETURNING code,country
           ) INSERT INTO inserted SELECT * FROM added;
