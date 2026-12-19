@@ -1,0 +1,44 @@
+name: Verified Vegan revision-keyed OFF archive
+description: Reuse the same official OFF source archive across serialized import and photo jobs.
+runs:
+  using: composite
+  steps:
+    - name: Identify source revision
+      id: revision
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/vv-off-archive"
+        curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-archive/before" || true
+        python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-archive/before" >> "$GITHUB_OUTPUT"
+    - name: Restore exact source archive if available
+      if: steps.revision.outputs.revision != ''
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
+        key: vv-off-archive-v1-${{ steps.revision.outputs.revision }}
+    - name: Download official source archive if necessary
+      id: download
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/vv-off-archive"
+        if [[ -s "$dir/export.jsonl.gz" ]]; then echo 'cacheable=no' >> "$GITHUB_OUTPUT"; exit 0; fi
+        curl --fail --location --retry 1 --retry-delay 10 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz -o "$dir/export.partial"
+        gzip -t "$dir/export.partial"
+        mv "$dir/export.partial" "$dir/export.jsonl.gz"
+        curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/after" || true
+        before=$(python scripts/vv_off_checkpoint.py revision "$dir/before")
+        after=$(python scripts/vv_off_checkpoint.py revision "$dir/after")
+        if [[ "$before" != 'revision=' && "$before" == "$after" ]] && (( $(stat -c %s "$dir/export.jsonl.gz") <= 6*1024*1024*1024 )); then
+          echo 'cacheable=yes' >> "$GITHUB_OUTPUT"
+        else
+          echo 'cacheable=no' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Cache exact archive for other hourly jobs
+      if: steps.download.outputs.cacheable == 'yes'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
+        key: vv-off-archive-v1-${{ steps.revision.outputs.revision }}
