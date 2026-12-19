@@ -1,4 +1,4 @@
-name: Verified Vegan catalog expansion 10000
+name: 'Verified Vegan Legacy expansion 10000 (preview by default; 5000/source if enabled)'
 on:
   workflow_dispatch:
     inputs:

@@ -1,4 +1,4 @@
-name: Verified Vegan catalog expansion October 2026
+name: 'Verified Vegan Legacy October USDA expansion (preview by default; 5000/source if enabled)'
 on:
   workflow_dispatch:
     inputs:
