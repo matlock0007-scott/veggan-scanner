@@ -41,6 +41,9 @@ jobs:
           if [ "$eligible" = yes ]; then
             psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-more-food/existing.txt"
           fi
+      - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes'
+        uses: ./.github/actions/vv-off-export
       - name: Validate and stream official Open Food Facts export
         id: screen
         if: steps.gate.outputs.eligible == 'yes'
@@ -142,7 +145,7 @@ jobs:
           
           NODE
           node "$RUNNER_TEMP/vv-more-food/screen.cjs" --test
-          curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | gzip -dc | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
+          gzip -dc "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
       - name: Import up to 20000 foods across vegan statuses with reliable label evidence
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
