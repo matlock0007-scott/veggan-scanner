@@ -143,8 +143,8 @@ jobs:
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda;
           CREATE UNIQUE INDEX ON existing_codes(code);
-          -- Use the full catalog for novelty, while retaining the existing bulk-only capacity guard.
-          CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}
+          CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$';
+          CREATE UNIQUE INDEX ON known_codes(code);
           CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
           CREATE INDEX ON existing_off(code,country);
           CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes);
@@ -162,29 +162,6 @@ jobs:
           SELECT count(DISTINCT lpad(i.code,14,'0')) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=lpad(i.code,14,'0'));
           SELECT count(*) AS total_unique_bulk_barcodes FROM (SELECT code FROM existing_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
           SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
-          COMMIT;
-          SQL
-          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
-;
-          CREATE UNIQUE INDEX ON known_codes(code);
-          CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
-          CREATE INDEX ON existing_off(code,country);
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes);
-          CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
-          WITH added AS (
-            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date
-            FROM stage_off s
-            WHERE NOT EXISTS (SELECT 1 FROM existing_off e WHERE e.code=s.code AND e.country=s.country)
-            AND EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code)
-            ORDER BY s.code,s.country
-            LIMIT 20000 ON CONFLICT DO NOTHING RETURNING code,country
-          ) INSERT INTO inserted SELECT * FROM added;
-          SELECT count(*) AS new_market_rows FROM inserted;
-          SELECT count(DISTINCT i.code) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=i.code);
-          SELECT count(*) AS total_unique_barcodes FROM (SELECT code FROM existing_codes UNION SELECT code FROM inserted) x;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
           DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
