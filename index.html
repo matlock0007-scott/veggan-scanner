@@ -608,10 +608,10 @@ function vvRenderFavorites(){const list=$('vvFavoritesList');list.replaceChildre
 function vvSetFavorites(open){$('vvFavoritesSection').hidden=!open;$('vvFavoritesPanel').hidden=!open;$('vvFavoritesToggle').setAttribute('aria-expanded',String(open));$('vvFavoritesToggle').textContent=open?'💚 Hide Favorites':'💚 My Favorites';if(open){vvRenderFavorites();$('vvFavoritesSection').scrollIntoView({block:'nearest'});}else $('vvFavoritesList').replaceChildren();}
 $('vvFavoritesToggle').onclick=()=>vvSetFavorites($('vvFavoritesPanel').hidden);$('vvFavoritesClose').onclick=()=>vvSetFavorites(false);
 async function vvAltContributePhoto(a,button){
- if(!valid(a.code)){alert('This alternative has no usable barcode for photo approval.');return;}
+ if(!vvGs1Key(a.code)){alert('This alternative has no usable barcode for photo approval.');return;}
  const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.style.display='none';document.body.append(picker);
  picker.onchange=async()=>{const file=picker.files?.[0];picker.remove();if(!file)return;button.disabled=true;const old=button.textContent;button.textContent='Uploading photo for approval…';
- try{const imageUrl=await uploadPhoto(await compressed(file));await request('/rest/v1/rpc/vv_submit_public_correction',{method:'POST',body:{p_barcode:a.code,p_type:'product_photo',p_description:'Alternative product photo submitted for approval: '+a.name+' / '+(a.brand||'Unknown brand'),p_image_url:imageUrl,p_ingredients:null,p_product_name:a.name,p_brand:a.brand||null}});button.textContent='✅ Photo sent for administrator approval';await loadRewards().catch(()=>{});}
+ try{const imageUrl=await uploadPhoto(await compressed(file),a.code);await request('/rest/v1/rpc/vv_submit_public_correction',{method:'POST',body:{p_barcode:a.code,p_type:'product_photo',p_description:'Alternative product photo submitted for approval: '+a.name+' / '+(a.brand||'Unknown brand'),p_image_url:imageUrl,p_ingredients:null,p_product_name:a.name,p_brand:a.brand||null}});button.textContent='✅ Photo sent for administrator approval';await loadRewards().catch(()=>{});}
  catch(e){button.textContent='❌ Upload failed — tap to retry';button.disabled=false;button.title=e.message;}
  };picker.oncancel=()=>picker.remove();picker.click();
 }
@@ -1038,8 +1038,22 @@ function restore(){if(vvRestoreFlight)return vvRestoreFlight;const flight=vvRest
 function vvRetryRestoredPermissions(){if(!vvRestoreFlight&&!vvRestoring&&session&&user&&!isAdmin&&/could not be (?:restored|verified)/i.test($('authMessage').textContent))void restore();}
 window.addEventListener('online',vvRetryRestoredPermissions);window.addEventListener('focus',vvRetryRestoredPermissions);
 
-function variants(b){const x=digits(b),v=new Set([x]);if(x.length===12)v.add('0'+x);if(x.length===13&&x[0]==='0')v.add(x.slice(1));return [...v].filter(valid);}
-function sameBarcode(a,b){return variants(a).some(v=>variants(b).includes(v));}
+function vvGs1Key(raw){let x=String(raw??'').trim();if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(x)||/^0+$/.test(x))return null;
+ const check=v=>[...v.padStart(14,'0')].reduce((sum,n,i)=>sum+Number(n)*(i%2===0?3:1),0)%10===0;
+ if(check(x))return x.padStart(14,'0');
+ if(x.length!==8||!['0','1'].includes(x[0]))return null;
+ const f=x[6],k=x[7];x=['0','1','2'].includes(f)?x.slice(0,3)+f+'0000'+x.slice(3,6)+k:f==='3'?x.slice(0,4)+'00000'+x.slice(4,6)+k:f==='4'?x.slice(0,5)+'00000'+x[5]+k:x.slice(0,6)+'0000'+f+k;
+ return check(x)?x.padStart(14,'0'):null;
+}
+function variants(b){const x=String(b??'').trim(),key=vvGs1Key(x);if(!key)return [];const v=new Set([x]);
+ for(const len of [8,12,13,14]){const alt=key.slice(-len);if(vvGs1Key(alt)===key)v.add(alt);}
+ // Also recover exact UPC-E aliases for UPC-A products, without treating an EAN-8 as UPC-E.
+ const u=key.slice(-12);if(key.startsWith('00')&&['0','1'].includes(u[0])){
+ const k=u[11],candidates=[u.slice(0,3)+u.slice(8,11)+u[3]+k,u.slice(0,4)+u.slice(9,11)+'3'+k,u.slice(0,5)+u[10]+'4'+k,u.slice(0,6)+u[10]+k];
+ for(const alt of candidates)if(vvGs1Key(alt)===key)v.add(alt);
+ }return [...v];
+}
+function sameBarcode(a,b){const k=vvGs1Key(a);return !!k&&k===vvGs1Key(b);}
 // Recover missing product variety from exact-barcode identity evidence, never ingredients alone.
 function vvIdentityName(savedName,savedBrand,ext,code){
  const base=clean(savedName);if(!ext?.code||!sameBarcode(ext.code,code))return base;
@@ -1195,7 +1209,7 @@ async function vvPublicImportedIdentity(b){
 }
 // Exact barcode reads from the imported catalogs; separate from camera and alternatives.
 async function vvImportedBarcodeLookup(b){
- const scanned=digits(b),canonical=scanned.padStart(14,'0');
+ const scanned=digits(b),canonical=vvGs1Key(scanned);if(!canonical)return null;
  const codes=[...new Set([scanned,...variants(scanned),...Array.from({length:7},(_,i)=>canonical.slice(i)).filter(x=>x.padStart(14,'0')===canonical)])].filter(valid);
  const tables=[['vv_bulk_off','Open Food Facts (imported catalog)'],['vv_bulk_usda','USDA FoodData Central (imported catalog)']];
  const results=await Promise.allSettled(tables.map(async([table,source])=>{
@@ -1628,7 +1642,7 @@ $('takeCorrectionPhoto').onclick=()=>{const f=$('correctionEvidence');f.value=''
 $('chooseCorrectionPhoto').onclick=()=>{const f=$('correctionEvidence');f.value='';f.removeAttribute('capture');f.click();};
 let correctionPreviewUrl=null;
 $('correctionEvidence').addEventListener('change',()=>{const f=$('correctionEvidence').files?.[0];if(correctionPreviewUrl){URL.revokeObjectURL(correctionPreviewUrl);correctionPreviewUrl=null;}const preview=$('correctionPhotoPreview');if(f){correctionPreviewUrl=URL.createObjectURL(f);preview.src=correctionPreviewUrl;preview.style.display='block';$('correctionPhotoStatus').textContent='✅ Photo ready: '+f.name;}else{preview.removeAttribute('src');preview.style.display='none';$('correctionPhotoStatus').textContent='No photo selected.';}});
-async function vvWriteAdminProduct(code,payload){const rows=[];for(const v of variants(code)){const found=await request('/rest/v1/products?barcode=eq.'+encodeURIComponent(v)+'&select=id,barcode&limit=100',{authenticated:true,extra:{'Cache-Control':'no-cache'}});for(const row of Array.isArray(found)?found:[])if(row.id!=null&&sameBarcode(row.barcode,code)&&!rows.some(x=>x.id===row.id))rows.push(row);}if(!rows.length){const created=await request('/rest/v1/products',{method:'POST',body:{...payload,barcode:digits(code)},authenticated:true,extra:{Prefer:'return=representation'}});if(!created?.[0])throw Error('Database did not confirm product creation.');return created;}const patch={...payload};delete patch.barcode;const updated=[];for(const row of rows){const response=await request('/rest/v1/products?id=eq.'+encodeURIComponent(row.id),{method:'PATCH',body:patch,authenticated:true,extra:{Prefer:'return=representation'}});if(!response?.[0]||response[0].vegan_status!==patch.vegan_status&&patch.vegan_status!=null)throw Error('Database did not confirm status for every matching barcode record.');updated.push(response[0]);}return updated;}
+async function vvWriteAdminProduct(code,payload){if(!vvGs1Key(code))throw Error('Invalid product barcode');const rows=[];for(const v of variants(code)){const found=await request('/rest/v1/products?barcode=eq.'+encodeURIComponent(v)+'&select=id,barcode&limit=100',{authenticated:true,extra:{'Cache-Control':'no-cache'}});for(const row of Array.isArray(found)?found:[])if(row.id!=null&&sameBarcode(row.barcode,code)&&!rows.some(x=>x.id===row.id))rows.push(row);}if(!rows.length){const created=await request('/rest/v1/products',{method:'POST',body:{...payload,barcode:digits(code)},authenticated:true,extra:{Prefer:'return=representation'}});if(!created?.[0])throw Error('Database did not confirm product creation.');return created;}const patch={...payload};delete patch.barcode;const updated=[];for(const row of rows){const response=await request('/rest/v1/products?id=eq.'+encodeURIComponent(row.id),{method:'PATCH',body:patch,authenticated:true,extra:{Prefer:'return=representation'}});if(!response?.[0]||response[0].vegan_status!==patch.vegan_status&&patch.vegan_status!=null)throw Error('Database did not confirm status for every matching barcode record.');updated.push(response[0]);}return updated;}
 function vvAdminDecision(ingredients,choice){const evaluated=classify(ingredients),chosen=normalizedStatus(choice);if(chosen==='Not Vegan')return {...evaluated,status:'Not Vegan',reasons:evaluated.status==='Not Vegan'?evaluated.reasons:['Administrator confirmed Not Vegan from product evidence.'],explanation:'Administrator verified this product as Not Vegan.'};if(chosen==='Vegan'&&evaluated.status!=='Vegan')throw Error('Cannot mark Vegan while the label contains animal ingredients or an unresolved ingredient origin.');return evaluated;}
 function vvIdentityEvidence(name){const n=clean(name);return !/\b(?:vegan|plant[ -]based|alternative|substitute|coral[ -]free)\b/i.test(n)&&/\b(?:coral calcium|calcium from coral|bovine collagen|porcine collagen|fish oil|krill oil|oyster shell calcium|eggshell calcium)\b/i.test(n)?classify(n):null;}
 function vvLookupAnimalEvidence(code,ingredients,row,saved,ext){
@@ -1939,8 +1953,9 @@ $('startCamera').onclick=async()=>{
 $('takePhoto').onclick=()=>{if(!barcode)return alert('Scan a barcode first.');$('photoInput').setAttribute('capture','environment');$('photoInput').click();};$('choosePhoto').onclick=()=>{if(!barcode)return alert('Scan a barcode first.');$('photoInput').removeAttribute('capture');$('photoInput').click();};
 async function compressed(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,1200/Math.max(bitmap.width,bitmap.height)),c=document.createElement('canvas');c.width=Math.round(bitmap.width*scale);c.height=Math.round(bitmap.height*scale);c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.8));if(!blob)throw Error('Could not convert picture.');return new File([blob],'product.jpg',{type:'image/jpeg'});}finally{bitmap.close();}}
 $('photoInput').onchange=async()=>{const f=$('photoInput').files?.[0];if(!f)return;selectedPhoto=null;$('submitPhoto').disabled=true;$('photoMessage').textContent='Preparing product picture…';try{selectedPhoto=await compressed(f);if(selectedPhotoUrl)URL.revokeObjectURL(selectedPhotoUrl);selectedPhotoUrl=URL.createObjectURL(selectedPhoto);setPicture(selectedPhotoUrl);$('submitPhoto').style.display='block';$('photoMessage').textContent='Picture ready. Tap Submit Picture for Approval. No ingredient verification is required.';}catch(e){$('photoMessage').textContent='Photo error: '+e.message;}finally{$('submitPhoto').disabled=false;}};
-async function uploadPhoto(file){const filename=barcode+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.jpg';const r=await fetch(BASE+'/storage/v1/object/product-images/'+encodeURIComponent(filename),{method:'POST',headers:{...headers(user?await token():null),'Content-Type':'image/jpeg','x-upsert':'false'},body:file});if(!r.ok)throw Error(await errorResponse(r));return BASE+'/storage/v1/object/public/product-images/'+encodeURIComponent(filename);}
+async function uploadPhoto(file,targetBarcode=barcode){if(!vvGs1Key(targetBarcode))throw Error('Invalid product barcode');const filename=String(targetBarcode)+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.jpg';const r=await fetch(BASE+'/storage/v1/object/product-images/'+encodeURIComponent(filename),{method:'POST',headers:{...headers(user?await token():null),'Content-Type':'image/jpeg','x-upsert':'false'},body:file});if(!r.ok)throw Error(await errorResponse(r));return BASE+'/storage/v1/object/public/product-images/'+encodeURIComponent(filename);}
 async function submit(type,url,ingredients){
+ if(!vvGs1Key(barcode))throw Error('Invalid product barcode');
  const description=type==='product_photo'?'Replacement or missing product packaging photo':type==='ingredients'?'Contributed ingredients':'Corrected product information';
  if(user)return request('/rest/v1/rpc/vv_submit_contribution_v2',{method:'POST',authenticated:true,body:{p_barcode:barcode,p_type:type,p_description:description,p_image_url:url||null,p_ingredients:ingredients||null,p_product_name:clean($('productName').value)||null,p_brand:clean($('brand').value)||null}});
  return request('/rest/v1/rpc/vv_submit_public_correction',{method:'POST',body:{p_barcode:barcode,p_type:type,p_description:description,p_image_url:url||null,p_ingredients:ingredients||null,p_product_name:clean($('productName').value),p_brand:clean($('brand').value)}});
@@ -2280,8 +2295,7 @@ async function loadPublicAdmin(){
    if(raw){const p=document.createElement('p');p.textContent='REPORT / EXPLANATION: '+raw;card.append(p);}
    let old=null;
    try{
-    const existing=await request('/rest/v1/products?barcode=eq.'+encodeURIComponent(c.barcode)+'&select=product_name,brand,ingredients,vegan_status,image_url&limit=1',{authenticated:true});
-    old=existing?.[0]||null;
+    old=await cloudLookup(c.barcode);
     if(old){const current=document.createElement('div');current.style.whiteSpace='pre-wrap';current.textContent='CURRENT PRODUCT\nName: '+(old.product_name||'—')+'\nBrand: '+(old.brand||'—')+'\nStatus: '+(old.vegan_status||'—')+'\nIngredients: '+(old.ingredients||'—');card.append(current);}
    }catch(e){const p=document.createElement('p');p.textContent='Unable to load original product: '+e.message;card.append(p);}
    const statusSuggestion=(raw.match(/Suggested vegan result:\s*([^|]+)/i)?.[1]||'').trim();
@@ -2311,45 +2325,16 @@ async function loadPublicAdmin(){
      for(const sibling of actions.querySelectorAll('button'))sibling.disabled=true;
      try{
       $('adminMessage').textContent='Saving review to Supabase…';
-      // A new barcode must exist before the existing database review RPC can approve it.
-      // Create only for an explicitly approved correction, never for a rejection.
+      let approvedName=null,approvedBrand=null,ingredients=null,result=null;
       if(approve){
-       if(!valid(c.barcode))throw Error('Invalid barcode. Cannot approve this report.');
-       const matches=await Promise.all(variants(c.barcode).map(code=>request('/rest/v1/products?barcode=eq.'+encodeURIComponent(code)+'&select=id,barcode,product_name,brand,ingredients,vegan_status,image_url&limit=1',{authenticated:true})));
-       let current=matches.flat().find(row=>sameBarcode(row.barcode,c.barcode));
-       if(!current){
-        const name=clean(nameEdit.value),brand=clean(brandEdit.value),ingredients=clean(ingredientReview?statusIngredients.value:c.ingredients);
-        if(!name||!brand)throw Error('Enter the product name and brand in the fields above, then approve again.');
-        // Never treat missing or incomplete ingredients as a verified Vegan result.
-        const result=ingredientReview?vvAdminDecision(ingredients,statusChoice.value):classify(ingredients);
-        const payload={barcode:digits(c.barcode),product_name:name,brand,ingredients,vegan_status:result.status,vegan_reason:result.reasons.join('; ')||'Ingredients require verification'};
-        // A supporting evidence photo is not automatically a replacement product photo.
-        if(photo&&c.image_url)payload.image_url=c.image_url;
-        const created=await request('/rest/v1/products',{method:'POST',authenticated:true,body:payload,extra:{Prefer:'return=representation'}});
-        if(!Array.isArray(created)||!created[0]?.id)throw Error('Product creation was not confirmed by Supabase. Correction remains pending.');
-        current=created[0];
-       }
-      }
-      if(approve){
-       const approvedName=clean(nameEdit.value),approvedBrand=clean(brandEdit.value);
+       if(!vvGs1Key(c.barcode))throw Error('Invalid barcode. Cannot approve this report.');
+       approvedName=clean(nameEdit.value);approvedBrand=clean(brandEdit.value);
        if(!approvedName||!approvedBrand)throw Error('Enter the product name and brand before approval.');
-       const productRows=await request('/rest/v1/products?barcode=eq.'+encodeURIComponent(c.barcode)+'&select=id,product_name,brand&limit=1',{authenticated:true});
-       const row=productRows?.[0];
-       if(row&&(row.product_name!==approvedName||row.brand!==approvedBrand)){
-        const updated=await request('/rest/v1/products?id=eq.'+encodeURIComponent(row.id),{method:'PATCH',body:{product_name:approvedName,brand:approvedBrand},authenticated:true,extra:{Prefer:'return=representation'}});
-        if(!updated?.[0])throw Error('Supabase did not confirm the product name and brand update.');
-       }
+       if(ingredientReview){ingredients=clean(statusIngredients.value);result=vvAdminDecision(ingredients,statusChoice.value);}
       }
-      await request('/rest/v1/rpc/vv_review_public_correction',{method:'POST',authenticated:true,body:{p_id:c.id,p_approve:approve}});
+      await request('/rest/v1/rpc/vv_review_public_correction_v2',{method:'POST',authenticated:true,body:{p_id:c.id,p_approve:approve,p_confirmed_name:approvedName,p_confirmed_brand:approvedBrand,p_confirmed_ingredients:ingredients,p_confirmed_status:result?.status||null,p_confirmed_reason:result?.reasons.join('; ')||null}});
       const review=await request('/rest/v1/vv_public_corrections?id=eq.'+encodeURIComponent(c.id)+'&select=id,status&limit=1',{authenticated:true});
-      if(!review?.[0]||review[0].status==='pending')throw Error('Supabase did not mark this correction as reviewed. Check the vv_review_public_correction database function and its permissions.');
-      if(approve){
-       const products=await request('/rest/v1/products?barcode=eq.'+encodeURIComponent(c.barcode)+'&select=product_name,brand,ingredients,image_url&limit=1',{authenticated:true});
-       const saved=products?.[0];
-       if(ingredientReview&&saved){const ingredients=clean(statusIngredients.value),result=vvAdminDecision(ingredients,statusChoice.value);const patch={ingredients,vegan_status:result.status,vegan_reason:result.reasons.join('; ')};if(c.image_url&&saved.image_url===c.image_url)patch.image_url=old?.image_url||null;const rows=await vvWriteAdminProduct(c.barcode,{...patch,product_name:clean(nameEdit.value),brand:clean(brandEdit.value)});if(!rows?.length||rows[0].vegan_status!==result.status||clean(rows[0].ingredients)!==ingredients)throw Error('Review recorded, but the independently verified product status was not saved. Check product permissions.');}
-       if(!saved)throw Error('Review was processed, but the product was not created in Supabase. The database approval function needs to create missing products.');
-       if(c.image_url&&photo&&saved.image_url!==c.image_url)throw Error('Review was processed, but the replacement product photo was not applied in Supabase.');
-      }
+      if(review?.[0]?.status!==(approve?'approved':'rejected'))throw Error('Supabase did not confirm the review.');
       if(approve){vvGeneralRecent.clear();if(ingredientReview)rememberVerified(c.barcode,clean(statusIngredients.value),vvAdminDecision(clean(statusIngredients.value),statusChoice.value));}card.remove();$('adminMessage').textContent=approve?'✅ Correction saved successfully in Supabase.':'✅ Report dismissed successfully.';
       await loadAdmin();
      }
@@ -2371,7 +2356,7 @@ window.addEventListener('pagehide',()=>{stopCamera();if(ocrBitmap)ocrBitmap.clos
 // Privacy-preserving, best-effort analytics. No account ID, location, or ingredient text.
 const vvAltSeen=new Set();let vvMainObserver=null,vvMainTimer=null,vvMainSerial=-1,vvMainCounted=false;
 const vvAnalyticsQueueKey='vv-event-queue-v1';let vvEventQueue=[];try{vvEventQueue=JSON.parse(localStorage.getItem(vvAnalyticsQueueKey)||'[]');if(!Array.isArray(vvEventQueue))vvEventQueue=[];}catch{}let vvSending=false;
-function vvCanonical(code){return digits(code).padStart(14,'0');}
+function vvCanonical(code){return vvGs1Key(code)||'';}
 function vvKeepQueue(){try{localStorage.setItem(vvAnalyticsQueueKey,JSON.stringify(vvEventQueue));}catch{}}
 function vvEvent(kind,code,name,brand,placement){if(!valid(code))return;try{const id=crypto.randomUUID();vvEventQueue.push({p_id:id,p_kind:kind,p_code:vvCanonical(code),p_name:clean(name).slice(0,160),p_brand:clean(brand).slice(0,100),p_placement:placement});if(vvEventQueue.length>250)vvEventQueue.shift();vvKeepQueue();void vvFlushEvents();}catch(e){console.warn('Analytics event unavailable',e);}}
 async function vvFlushEvents(){if(vvSending||!navigator.onLine)return;vvSending=true;try{while(vvEventQueue.length){const e=vvEventQueue[0];try{await request('/rest/v1/rpc/vv_record_analytics',{method:'POST',body:e});}catch(err){console.warn('Analytics queued: ',err.message);break;}vvEventQueue=vvEventQueue.filter(x=>x.p_id!==e.p_id);vvKeepQueue();}}finally{vvSending=false;}}
