@@ -6,6 +6,7 @@ permissions:
 concurrency:
   group: verified-vegan-bulk-catalog
   cancel-in-progress: false
+  queue: max
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -254,20 +255,23 @@ jobs:
           and can be exported through its REST API. This importer does not copy product images.
           
           vv_bulk_usda.csv: USDA FoodData Central branded foods,
-          https://fdc.nal.usda.gov/download-datasets/ (April 2026 release).
+          https://fdc.nal.usda.gov/download-datasets/ (October 2026 release).
           See https://fdc.nal.usda.gov/data-documentation/ for source documentation.
           
           These are ingredient-screened candidate records, not vegan certification or stock guarantees.
           Ingredients and formulations may change. Preserve the exact source record link.
           VV_FILE_5_END
       - name: Validate importer
-        run: python vv-bulk-setup/test_import.py
+        run: |
+          set -euo pipefail
+          python scripts/vv_build_shared_screen.py index.html vv-bulk-setup/screen.cjs
+          python vv-bulk-setup/test_import.py
       - name: Fetch official bulk exports
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/vv"
           curl --fail --location --retry 3 --retry-delay 10 --max-time 1800 https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz -o "$RUNNER_TEMP/vv/off.tsv.gz"
-          curl --fail --location --retry 3 --retry-delay 10 --max-time 1800 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_2026-04-30.zip -o "$RUNNER_TEMP/vv/usda.zip"
+          curl --fail --location --retry 3 --retry-delay 10 --max-time 1800 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_2026-10-29.zip -o "$RUNNER_TEMP/vv/usda.zip"
       - name: Build bounded and screened source catalogs
         run: |
           set -euo pipefail
