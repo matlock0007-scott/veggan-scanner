@@ -1204,7 +1204,7 @@ async function externalLookup(b){
 // Public identity-only lookup uses no private staging fields or vegan claims.
 async function vvPublicImportedIdentity(b){
  const code=digits(b),canonical=vvGs1Key(code);if(!canonical)return null;
- try{const rows=await request('/rest/v1/vv_catalog_identity?select=code,name,brand,product_type,label_language,source_url,country&code=eq.'+encodeURIComponent(canonical)+'&limit=1');const r=rows?.[0];if(!r||r.code!==canonical||!clean(r.name)||!clean(r.brand)||!/^https:\/\/world\.openfoodfacts\.org\/product\/\d{8,14}$/.test(r.source_url))return null;return {code,product_name:r.name,brands:r.brand,lang:r.label_language||'',countries_tags:r.country?[r.country]:[],_vvType:r.product_type||'unknown',_source:'Open Food Facts (identity only)',_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:r.source_url};}catch{return null;}
+ try{const rows=await request('/rest/v1/vv_catalog_identity?select=code,name,brand,product_type,label_language,source_url,country&code=eq.'+encodeURIComponent(canonical)+'&limit=1');const r=rows?.[0];if(!r||r.code!==canonical||!clean(r.name)||!clean(r.brand)||(!/^https:\/\/world\.openfoodfacts\.org\/product\/\d{8,14}$/.test(r.source_url)||r.source_url.split('/').pop().padStart(14,'0')!==canonical))return null;return {code,product_name:r.name,brands:r.brand,lang:r.label_language||'',countries_tags:r.country?[r.country]:[],_vvType:r.product_type||'unknown',_source:'Open Food Facts (identity only)',_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:r.source_url};}catch{return null;}
 }
 // Exact barcode reads from the imported catalogs; separate from camera and alternatives.
 async function vvImportedBarcodeLookup(b){
