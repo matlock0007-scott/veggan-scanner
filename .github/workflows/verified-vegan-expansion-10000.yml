@@ -64,8 +64,9 @@ jobs:
           p.write_text(patched)
           print('Recovered all six original importer files; raised family cap to 10000 in runner-local copy only.')
           PY
-      - name: Validate original importer tests
+      - name: Build and validate current app-derived screen
         run: |
+          python scripts/vv_build_shared_screen.py index.html vv-bulk-setup/screen.cjs
           node --check vv-bulk-setup/import.cjs
           python vv-bulk-setup/test_import.py
       - name: Fetch same official sources as current import

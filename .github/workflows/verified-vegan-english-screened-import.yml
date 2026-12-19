@@ -19,15 +19,13 @@ jobs:
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4
-      with:
-        ref: db56a140f98f909a5341ab4586e5a708148cbd32
     - uses: actions/setup-node@v4
       with:
         node-version: '22'
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - name: Extract original screening rules at preview commit
+    - name: Extract current reviewed importer
       run: |
         set -euo pipefail
         python - <<'PY'
@@ -50,8 +48,9 @@ jobs:
             raise SystemExit('Importer layout changed; inspect before proceeding. Missing: ' + str(expected-found))
         print('Recovered all six original importer files without changes.')
         PY
-    - name: Validate unchanged importer
+    - name: Build and validate current app-derived screen
       run: |
+        python scripts/vv_build_shared_screen.py index.html vv-bulk-setup/screen.cjs
         node --check vv-bulk-setup/import.cjs
         python vv-bulk-setup/test_import.py
     - name: Verify exact saved preview and re-screen English rows
@@ -101,7 +100,7 @@ jobs:
         const {vvLabelScreen}=require('./screen.cjs');
         (async()=>{let n=0;for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
          const r=JSON.parse(line);if(!vvLabelScreen(r.ingredients,'en'))throw Error('Re-screen failed for '+r.code+' / '+r.country);n++;
-        }if(n!==26663)throw Error('Wrong re-screen count: '+n);console.log('All 26,663 rows passed the unchanged English screen.');})().catch(e=>{console.error(e.message);process.exitCode=1;});
+        }if(n!==26663)throw Error('Wrong re-screen count: '+n);console.log('All 26,663 rows passed the current English screen.');})().catch(e=>{console.error(e.message);process.exitCode=1;});
         NODE
         node --check "$GITHUB_WORKSPACE/vv-bulk-setup/rescreen.cjs"
         node "$GITHUB_WORKSPACE/vv-bulk-setup/rescreen.cjs" < rescreen.jsonl
