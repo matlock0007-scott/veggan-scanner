@@ -11,15 +11,15 @@ DECLARE
   n text := nullif(btrim(left(p_product_name,300)),''); b text := nullif(btrim(left(p_brand,200)),'');
 BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'Sign in to contribute'; END IF;
-  IF p_barcode IS NULL OR p_barcode !~ '^[0-9]{8,14}$' THEN RAISE EXCEPTION 'Invalid barcode'; END IF;
-  IF img IS NOT NULL AND img NOT LIKE 'https://bluaqqfcsjudoiaxkbjn.supabase.co/storage/v1/object/public/product-images/%' THEN RAISE EXCEPTION 'Invalid image source'; END IF;
+  IF public.vv_barcode_key(p_barcode) IS NULL THEN RAISE EXCEPTION 'Invalid barcode'; END IF;
+  IF img IS NOT NULL AND NOT public.vv_photo_matches(img,p_barcode) THEN RAISE EXCEPTION 'Invalid image source'; END IF;
   award := CASE p_type WHEN 'product_photo' THEN 10 WHEN 'ingredients' THEN 15 WHEN 'correction' THEN 20 WHEN 'major_correction' THEN 50 ELSE NULL END;
   IF award IS NULL THEN RAISE EXCEPTION 'Invalid contribution type'; END IF;
   IF p_type='product_photo' AND img IS NULL THEN RAISE EXCEPTION 'Photo required'; END IF;
-  key := lpad(p_barcode,14,'0');
+  key := public.vv_barcode_key(p_barcode);
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('vv_contribution:'||uid::text||':'||key,0));
   SELECT c.id INTO existing_id FROM public.vv_contributions c
-    WHERE c.user_id=uid AND lpad(c.barcode,14,'0')=key AND c.contribution_type=p_type AND c.status='pending'
+    WHERE c.user_id=uid AND public.vv_barcode_key(c.barcode)=key AND c.contribution_type=p_type AND c.status='pending'
       AND c.description IS NOT DISTINCT FROM d AND c.image_url IS NOT DISTINCT FROM img
       AND c.proposed_product_name IS NOT DISTINCT FROM n AND c.proposed_brand IS NOT DISTINCT FROM b
       AND lower(regexp_replace(btrim(coalesce(c.proposed_ingredients,'')),'[[:space:]]+',' ','g')) =
@@ -48,17 +48,17 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Submission unavailable or already reviewed'; END IF;
  IF c.user_id=uid THEN RAISE EXCEPTION 'Cannot review own contribution'; END IF;
  IF p_approve THEN
-   IF n IS NULL OR b IS NULL OR c.barcode !~ '^[0-9]{8,14}$' THEN RAISE EXCEPTION 'Valid confirmed identity required'; END IF;
+   IF n IS NULL OR b IS NULL OR public.vv_barcode_key(c.barcode) IS NULL THEN RAISE EXCEPTION 'Valid confirmed identity required'; END IF;
    IF ing IS NOT NULL AND (p_confirmed_status IS NULL OR p_confirmed_status NOT IN ('Vegan','Not Vegan','Needs Verification')) THEN RAISE EXCEPTION 'Confirmed ingredient decision required'; END IF;
    IF c.contribution_type <> 'product_photo' AND nullif(btrim(c.proposed_ingredients),'') IS NOT NULL AND ing IS NULL THEN RAISE EXCEPTION 'Independently verified ingredients required'; END IF;
-   IF c.contribution_type='product_photo' AND (c.image_url IS NULL OR c.image_url NOT LIKE 'https://bluaqqfcsjudoiaxkbjn.supabase.co/storage/v1/object/public/product-images/%') THEN RAISE EXCEPTION 'Invalid replacement photo'; END IF;
+   IF c.contribution_type='product_photo' AND (c.image_url IS NULL OR NOT public.vv_photo_matches(c.image_url,c.barcode)) THEN RAISE EXCEPTION 'Invalid replacement photo'; END IF;
    LOCK TABLE public.products IN SHARE ROW EXCLUSIVE MODE;
-   SELECT count(*) INTO matching_count FROM public.products WHERE barcode ~ '^[0-9]{8,14}$' AND lpad(barcode,14,'0')=lpad(c.barcode,14,'0');
+   SELECT count(*) INTO matching_count FROM public.products WHERE public.vv_barcode_key(barcode)=public.vv_barcode_key(c.barcode);
    IF matching_count>1 THEN RAISE EXCEPTION 'Multiple matching products; resolve identity conflict first'; END IF;
-   IF matching_count=1 THEN SELECT * INTO current_product FROM public.products WHERE barcode ~ '^[0-9]{8,14}$' AND lpad(barcode,14,'0')=lpad(c.barcode,14,'0'); END IF;
+   IF matching_count=1 THEN SELECT * INTO current_product FROM public.products WHERE public.vv_barcode_key(barcode)=public.vv_barcode_key(c.barcode); END IF;
    result_status := CASE WHEN ing IS NOT NULL THEN p_confirmed_status WHEN matching_count=1 THEN coalesce(current_product.vegan_status,'Needs Verification') ELSE 'Needs Verification' END;
    reason := CASE WHEN ing IS NOT NULL THEN left(p_confirmed_reason,4000) WHEN matching_count=1 THEN current_product.vegan_reason ELSE 'Ingredients not independently verified' END;
-   img := CASE WHEN c.contribution_type='product_photo' THEN c.image_url WHEN matching_count=0 AND c.image_url LIKE 'https://bluaqqfcsjudoiaxkbjn.supabase.co/storage/v1/object/public/product-images/%' THEN c.image_url ELSE current_product.image_url END;
+   img := CASE WHEN c.contribution_type='product_photo' THEN c.image_url WHEN matching_count=0 AND public.vv_photo_matches(c.image_url,c.barcode) THEN c.image_url ELSE current_product.image_url END;
    IF matching_count=0 THEN
      INSERT INTO public.products(barcode,product_name,brand,ingredients,vegan_status,vegan_reason,image_url)
      VALUES(c.barcode,n,b,ing,result_status,reason,img);
