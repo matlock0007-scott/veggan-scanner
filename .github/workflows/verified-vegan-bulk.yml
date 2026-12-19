@@ -1,11 +1,6 @@
-name: Verified Vegan bulk catalog
-on:
+name: Verified Vegan bulk catalog preview (read-only)
+'on':
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Replace ONLY the two bulk catalog tables after a successful build (requires VV_DATABASE_URL secret)'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -285,22 +280,3 @@ jobs:
           name: verified-vegan-catalogs
           path: ${{ runner.temp }}/vv/output/
           retention-days: 30
-      - name: Publish validated catalog snapshot (optional)
-        if: inputs.publish == true
-        env:
-          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
-          PGSSLMODE: require
-        run: |
-          set -euo pipefail
-          test -n "$VV_DATABASE_URL" || { echo 'Missing VV_DATABASE_URL repository secret. Download the catalog artifact for manual import.'; exit 1; }
-          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          cd "$RUNNER_TEMP/vv/output"
-          python "$GITHUB_WORKSPACE/vv-bulk-setup/check_publish.py" coverage.json
-          psql "$VV_DATABASE_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
-          BEGIN;
-          SET LOCAL lock_timeout = '10s';
-          TRUNCATE public.vv_bulk_off,public.vv_bulk_usda;
-          \copy public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'vv_bulk_off.csv' WITH (FORMAT csv, HEADER true)
-          \copy public.vv_bulk_usda(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'vv_bulk_usda.csv' WITH (FORMAT csv, HEADER true)
-          COMMIT;
-          SQL
