@@ -160,70 +160,7 @@ jobs:
           DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off (LIKE public.vv_bulk_off INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
-          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode::text,14,'0') FROM public.products WHERE barcode::text ~ '^[0-9]{8,14}
-          CREATE UNIQUE INDEX ON existing_codes(code);
-          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
-          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
-          WITH added AS (
-            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
-            FROM stage_off s
-            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
-            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
-            ON CONFLICT DO NOTHING RETURNING code
-          ) INSERT INTO added_codes SELECT code FROM added;
-          SELECT count(*) AS new_unique_barcodes FROM added_codes;
-          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
-          COMMIT;
-          SQL
-          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
-          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
- UNION SELECT lpad(barcode::text,14,'0') FROM public.vv_product_catalog WHERE barcode::text ~ '^[0-9]{8,14}
-          CREATE UNIQUE INDEX ON existing_codes(code);
-          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
-          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
-          WITH added AS (
-            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
-            FROM stage_off s
-            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
-            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
-            ON CONFLICT DO NOTHING RETURNING code
-          ) INSERT INTO added_codes SELECT code FROM added;
-          SELECT count(*) AS new_unique_barcodes FROM added_codes;
-          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
-          COMMIT;
-          SQL
-          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
-          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
- UNION SELECT lpad(code::text,14,'0') FROM public.vv_alternative_catalog WHERE code::text ~ '^[0-9]{8,14}
-          CREATE UNIQUE INDEX ON existing_codes(code);
-          DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
-          CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
-          WITH added AS (
-            INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
-            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
-            FROM stage_off s
-            WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
-            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes)
-            ON CONFLICT DO NOTHING RETURNING code
-          ) INSERT INTO added_codes SELECT code FROM added;
-          SELECT count(*) AS new_unique_barcodes FROM added_codes;
-          SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
-          COMMIT;
-          SQL
-          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
-          echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
-;
+          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode::text,14,'0') FROM public.products WHERE barcode::text ~ '^[0-9]{8,14}$' UNION SELECT lpad(barcode::text,14,'0') FROM public.vv_product_catalog WHERE barcode::text ~ '^[0-9]{8,14}$' UNION SELECT lpad(code::text,14,'0') FROM public.vv_alternative_catalog WHERE code::text ~ '^[0-9]{8,14}$';
           CREATE UNIQUE INDEX ON existing_codes(code);
           DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
