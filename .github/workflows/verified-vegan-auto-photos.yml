@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore or download shared official source archive
+        uses: ./.github/actions/vv-off-export
       - name: Discover missing photos using current official image metadata
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -39,7 +41,6 @@ jobs:
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
           \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='') TO 'missing.csv' WITH (FORMAT csv, HEADER true)
           SQL
-          curl --fail --location --retry 1 --retry-delay 10 --max-time 4800 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz -o off.jsonl.gz
           cat > match.py <<'PYTHON'
           import csv, gzip, json, re, sys, unicodedata
           from collections import defaultdict, Counter
@@ -181,7 +182,7 @@ jobs:
               local_tests()
               run(*sys.argv[1:])
           PYTHON
-          python match.py missing.csv off.jsonl.gz output
+          python match.py missing.csv "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" output
           cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
           cd "$RUNNER_TEMP/vv-images"
           python - <<'PY'
