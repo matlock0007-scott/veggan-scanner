@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 300*1024*1024 AND (SELECT count(*) FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 300*1024*1024 AND (SELECT count(*) FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT code FROM public.vv_catalog_identity) x)<3000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Bulk import eligible: $eligible (3 million target; 300 MiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
@@ -122,7 +122,18 @@ jobs:
                   rows, duplicates, conflicts=choose(reader,existing)
               with open('bounded.csv','w',newline='',encoding='utf-8') as out:
                   writer=csv.DictWriter(out,fieldnames=FIELDS); writer.writeheader(); writer.writerows(rows)
-              print(f'Selected {len(rows)} new distinct codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
+              identity_fields=['code','name','brand','product_type','label_language','source_url','source_date','country']
+              chosen_codes=existing|{r['code'] for r in rows}
+              with open('identity-only-candidates.csv',newline='',encoding='utf-8') as f,open('bounded-identity.csv','w',newline='',encoding='utf-8') as o:
+                  reader=csv.DictReader(f);assert reader.fieldnames==identity_fields
+                  writer=csv.DictWriter(o,fieldnames=identity_fields);writer.writeheader();remaining=20000-len(rows)
+                  for r in reader:
+                      if remaining<=0:break
+                      if r['code'] in chosen_codes:continue
+                      if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
+                      if r['source_url'].rsplit('/',1)[1].zfill(14)!=r['code']:raise ValueError('Identity source mismatch')
+                      writer.writerow(r);chosen_codes.add(r['code']);remaining-=1
+              print(f'Selected {len(rows)} distinct screened codes and {20000-len(rows)-remaining} identity-only codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
           PY
       - name: Append screened candidates without replacing existing products
         if: steps.gate.outputs.eligible == 'yes'
@@ -137,17 +148,19 @@ jobs:
           BEGIN;
           SET LOCAL lock_timeout='10s';
           SET LOCAL statement_timeout='5min';
-          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda, public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
           DO $$ BEGIN IF pg_database_size(current_database()) >= 300*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda;
           CREATE UNIQUE INDEX ON existing_codes(code);
-          CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$';
+          CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$';
           CREATE UNIQUE INDEX ON known_codes(code);
+          CREATE TEMP TABLE stage_identity AS SELECT code,name,brand,product_type,label_language,source_url,source_date,country FROM public.vv_catalog_identity WITH NO DATA;
+          \copy stage_identity(code,name,brand,product_type,label_language,source_url,source_date,country) FROM 'bounded-identity.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE existing_off AS SELECT lpad(code,14,'0') AS code,country FROM public.vv_bulk_off;
           CREATE INDEX ON existing_off(code,country);
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM existing_codes);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known_codes);
           CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
@@ -158,10 +171,19 @@ jobs:
             ORDER BY s.code,s.country
             LIMIT 20000 ON CONFLICT DO NOTHING RETURNING code,country
           ) INSERT INTO inserted SELECT * FROM added;
+          CREATE TEMP TABLE inserted_identity AS SELECT code FROM stage_identity WITH NO DATA;
+          WITH added AS (
+            INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date,country)
+            SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.product_type,s.label_language,s.source_url,s.source_date,s.country FROM stage_identity s
+            WHERE NOT EXISTS (SELECT 1 FROM known_codes k WHERE k.code=s.code) AND NOT EXISTS (SELECT 1 FROM inserted i WHERE lpad(i.code,14,'0')=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000-(SELECT count(*) FROM inserted),3000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO inserted_identity SELECT code FROM added;
+          SELECT count(*) AS new_identity_only_codes FROM inserted_identity;
           SELECT count(*) AS new_market_rows FROM inserted;
           SELECT count(DISTINCT lpad(i.code,14,'0')) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=lpad(i.code,14,'0'));
           SELECT count(*) AS total_unique_bulk_barcodes FROM (SELECT code FROM existing_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
-          SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
+          SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted UNION SELECT code FROM inserted_identity) x;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
           DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
