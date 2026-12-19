@@ -1,10 +1,6 @@
 name: Verified Vegan automated photo import
 'on':
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/verified-vegan-auto-photos.yml'
   schedule:
     - cron: '53 * * * *'
 permissions:
@@ -23,9 +19,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check photo import capacity before downloading source archive
+        id: gate
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL" || { echo 'Missing database secret'; exit 1; }
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'SELECT pg_database_size(current_database())')
+          [[ "$size" =~ ^[0-9]+$ ]]
+          if (( size >= 450*1024*1024 )); then
+            echo 'eligible=no' >> "$GITHUB_OUTPUT"
+            echo 'Photo import skipped: 450 MiB capacity ceiling reached.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'eligible=yes' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes'
         uses: ./.github/actions/vv-off-export
       - name: Discover missing photos using current official image metadata
+        if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
@@ -216,6 +233,7 @@ jobs:
           if not seen: raise RuntimeError('Zero eligible photo candidates; inspect rejection breakdown in summary.json. No database writes attempted.')
           PY
       - name: Fill empty photos only and retain attribution
+        if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
@@ -228,7 +246,7 @@ jobs:
           SET LOCAL lock_timeout='30s';
           SET LOCAL statement_timeout='5min';
           LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
-          DO $$ BEGIN IF pg_database_size(current_database())>450*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database())>=450*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
@@ -252,7 +270,7 @@ jobs:
           SQL
           cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.gate.outputs.eligible == 'yes'
         with:
           name: verified-vegan-automated-photo-results
           path: ${{ runner.temp }}/vv-images/output/

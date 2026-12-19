@@ -1,10 +1,6 @@
 name: Verified Vegan additional food barcode import
 'on':
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/verified-vegan-nonvegan-food-import.yml'
   schedule:
     - cron: '23 * * * *'
 permissions:
