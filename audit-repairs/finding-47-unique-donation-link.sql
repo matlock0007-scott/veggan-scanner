@@ -1,0 +1,2 @@
+-- Enforce the sanctuary approval function's existing rule even during concurrent approvals.
+CREATE UNIQUE INDEX vv_animal_organizations_unique_donation_url ON public.vv_animal_organizations (donation_url);
