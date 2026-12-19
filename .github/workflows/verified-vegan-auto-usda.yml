@@ -39,7 +39,7 @@ jobs:
           SQL
           n=$(($(wc -l < existing.csv)-1))
           size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'select pg_database_size(current_database())')
-          if (( size < 400*1024*1024 && n < 3000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
+          if (( size < 450*1024*1024 && n < 3000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
       - name: Restore source-revision screened candidates
         if: steps.gate.outputs.eligible == 'yes'
         id: cache
@@ -73,7 +73,7 @@ jobs:
           SET LOCAL lock_timeout='10s';
           SET LOCAL statement_timeout='5min';
           LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda,public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
-          DO $$ BEGIN IF pg_database_size(current_database()) >= 400*1024*1024 THEN RAISE EXCEPTION 'Capacity guard'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database()) >= 450*1024*1024 THEN RAISE EXCEPTION 'Capacity guard'; END IF; END $$;
           CREATE TEMP TABLE stage_usda AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_usda WITH NO DATA;
           \copy stage_usda(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE known AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$';
