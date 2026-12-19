@@ -182,7 +182,12 @@ jobs:
           node --check vv-bulk-setup/full-international.cjs
           python vv-bulk-setup/full-international.py --test
           mkdir -p "$RUNNER_TEMP/vv-full-international/output"
-          curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs
+          archive="$RUNNER_TEMP/vv-off-archive/export.jsonl.gz"
+          if [[ -s "$archive" ]]; then
+            python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs < "$archive"
+          else
+            curl --fail --location --retry 0 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz | python vv-bulk-setup/full-international.py "$RUNNER_TEMP/vv-full-international/existing.csv" "$RUNNER_TEMP/vv-full-international/output" vv-bulk-setup/full-international.cjs
+          fi
           cp vv-bulk-setup/DATA-LICENSES.txt "$RUNNER_TEMP/vv-full-international/output/"
           cat "$RUNNER_TEMP/vv-full-international/output/summary.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Save screened English candidates and separate foreign review leads
