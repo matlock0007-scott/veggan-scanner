@@ -499,7 +499,8 @@ function vvBulkRow(p,kind,region){
  // Use the same label, animal-identity, barcode and local conflict checks as other alternatives.
  const rawCode=digits(p.code);if(!valid(rawCode)||vvCanonical(rawCode)===vvCanonical(barcode))return null;
  const code=rawCode.length===14?(rawCode.startsWith('000000')?rawCode.slice(6):rawCode.startsWith('00')?rawCode.slice(2):rawCode.startsWith('0')?rawCode.slice(1):rawCode):rawCode;
- const a=vvAltRow({code,product_name:p.name,brands:p.brand,ingredients_text_en:p.ingredients,countries_tags:[country],image_url:p.image},off?'Open Food Facts (imported catalog)':'USDA FoodData Central (imported catalog)');
+ if(p.product_type!=='food'||p.label_language!=='en')return null;
+ const a=vvAltRow({code,product_name:p.name,brands:p.brand,ingredients_text_en:p.ingredients,lang:p.label_language,countries_tags:[country],image_url:p.image},off?'Open Food Facts (imported catalog)':'USDA FoodData Central (imported catalog)');
  if(!a||!vvAltEligible(a))return null;
  return {...a,sourceUrl,carbKind:'unknown'};
 }
@@ -510,7 +511,7 @@ async function vvBulkPage(kind,q,region,page=1){
  const table=kind==='bulk-off'?'vv_bulk_off':'vv_bulk_usda',size=500;
  // Match words independently of order. Brand words may appear in the separate brand column.
  const terms=words.map(w=>'or(name.ilike.*'+w+'*,brand.ilike.*'+w+'*)');
- const params=new URLSearchParams({select:'code,name,brand,category,ingredients,country,url,image',country:region==='us'?'eq.en:united-states':'neq.en:united-states',and:'('+terms.join(',')+')',order:'code.asc,country.asc',limit:String(size),offset:String((page-1)*size)});
+ const params=new URLSearchParams({select:'code,name,brand,category,ingredients,country,url,image,product_type,label_language',country:region==='us'?'eq.en:united-states':'neq.en:united-states',and:'('+terms.join(',')+')',order:'code.asc,country.asc',limit:String(size),offset:String((page-1)*size)});
  const data=await request('/rest/v1/'+table+'?'+params.toString());
  if(!Array.isArray(data))throw Error('Invalid bulk catalog response');
  return {rows:data.map(p=>vvBulkRow(p,kind,region)).filter(Boolean),more:data.length===size};
@@ -1205,11 +1206,11 @@ async function vvImportedBarcodeLookup(b){
    // Retry the full projection without optional sorting before falling back to identity-only fields.
    params.delete('order');
    try{rows=await request('/rest/v1/'+table+'?'+params.toString());}
-   catch{params.set('select','code,name,brand,category,ingredients,country,url,image');rows=await request('/rest/v1/'+table+'?'+params.toString());}
+   catch{params.set('select','code,name,brand,category,ingredients,country,url,image,product_type,label_language');rows=await request('/rest/v1/'+table+'?'+params.toString());}
   }
   if(!Array.isArray(rows))throw Error('Invalid catalog response');
   const exact=rows.filter(r=>valid(r.code)&&digits(r.code).padStart(14,'0')===canonical);
-  const map=r=>({code:scanned,product_name:r.name,brands:r.brand,ingredients_text:r.ingredients,lang:'en',image_front_url:vvAltImage(r.image),countries_tags:[r.country],_source:source,_vvType:'food',_vvImported:true,_vvCatalogCode:r.code,_vvNutritionRecords:[r]});
+  const map=r=>({code:scanned,product_name:r.name,brands:r.brand,ingredients_text:r.label_language==='en'?r.ingredients:'',lang:r.label_language||'',image_front_url:vvAltImage(r.image),countries_tags:[r.country],_source:source,_vvType:r.product_type||'unknown',_vvImported:true,_vvCatalogCode:r.code,_vvNutritionRecords:[r]});
   return {matches:exact.filter(r=>clean(r.name)&&clean(r.brand)).map(map),nutritionRows:exact.map(map)};
  }));
  const matches=results.flatMap(r=>r.status==='fulfilled'?r.value.matches:[]);
@@ -1251,7 +1252,7 @@ function vvImportedCatalogIssues(primary,rows,external){
    const relation=vvImportedIdentityRelation(primary,r);
    if(relation==='brand-conflict')issues.add('Brand disagreement: '+describe(primary)+' versus '+describe(r)+'.');
    if(relation==='name-conflict')issues.add('Product-name disagreement: '+describe(primary)+' versus '+describe(r)+'.');
-   if(r._vvType&&r._vvType!=='food')issues.add('Product type disagreement: '+describe(r)+'.');
+   if(r._vvType&&primary._vvType&&r._vvType!=='unknown'&&primary._vvType!=='unknown'&&r._vvType!==primary._vvType)issues.add('Product type disagreement: '+describe(r)+'.');
   }
   const raw=r.ingredients_text_en||r.ingredients_text||'';
   if(quality(parseIngredients(raw))){const st=classify(raw).status;statuses.add(st);evidence.push(describe(r)+' ('+st+')');}
@@ -1335,7 +1336,7 @@ async function vvScanSourceLookup(b){
   // Preserve the existing live label and certification logic when a matching live record exists.
   const liveLabel=external.ingredients_text_en||external.ingredients_text;
   Object.assign(result,external,{code:digits(b),_source:primary._source+'; matched with '+(external._source||'Open Food Facts'),_vvImported:true,_vvCatalogCode:primary._vvCatalogCode});
-  if(!quality(liveLabel)){result.ingredients_text_en='';result.ingredients_text=primary.ingredients_text;result.lang='en';result.lc='en';}
+  if(!quality(liveLabel)){result.ingredients_text_en='';result.ingredients_text=primary.ingredients_text;result.lang=primary.lang||'';result.lc=primary.lang||'';}
   result.image_front_url=vvAltImage(external.image_front_url||external.image_url)||otherImage?.image_front_url||'';
   result.image_url=result.image_front_url;
   result._vvPhotoSource=vvAltImage(external.image_front_url||external.image_url)?external._source||'Open Food Facts':otherImage?otherImage._source:'';
