@@ -45,7 +45,7 @@ def build(archive,output):
             for line in inp:
                 r=json.loads(line);key=r['code'];old=chosen.get(key)
                 if key in conflicts:continue
-                if old and any(r[k]!=old[k] for k in ('name','brand','ingredients')):
+                if old and any(r[k]!=old[k] for k in ('name','brand','ingredients','category')):
                     chosen.pop(key);conflicts.add(key);continue
                 if not old or (r['country']!='en:united-states',r['country'])<(old['country']!='en:united-states',old['country']):chosen[key]=r
         out=P(output);out.parent.mkdir(parents=True,exist_ok=True)
@@ -56,10 +56,14 @@ def build(archive,output):
 def valid_key(code):
     return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and
                 (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
+def valid_identity(name,brand):
+    name=name.strip();brand=brand.strip()
+    return (1<=len(name)<=300 and 1<=len(brand)<=200 and not re.search(r'[\x00-\x1f\x7f-\x9f]',name+brand)
+            and name.casefold() not in {'mix','product','food','item','unknown','unnamed','not available','n/a'}
+            and brand.casefold() not in {'unknown','unbranded','not available','n/a'})
 def valid_row(r):
     if None in r or any(v is None for v in r.values()):return False
-    return bool(valid_key(r['code']) and 1<=len(r['name'].strip())<=300 and
-                1<=len(r['brand'].strip())<=200 and 1<=len(r['ingredients'].strip())<=3500 and
+    return bool(valid_key(r['code']) and valid_identity(r['name'],r['brand']) and 1<=len(r['ingredients'].strip())<=3500 and
                 re.fullmatch(r'en:[a-z][a-z-]+',r['country']) and
                 r['country'] not in {'en:world','en:unknown','en:international','en:other','en:unspecified'} and
                 re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']) and not r['image'])
