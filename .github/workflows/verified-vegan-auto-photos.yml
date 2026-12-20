@@ -42,6 +42,7 @@ jobs:
         if: steps.gate.outputs.eligible == 'yes'
         uses: ./.github/actions/vv-off-export
       - name: Discover missing photos using current official image metadata
+        id: screen
         if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -202,7 +203,7 @@ jobs:
           cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
           cd "$RUNNER_TEMP/vv-images"
           python - <<'PY'
-          import csv
+          import csv, os
           from match import canonical,photo_url,same_identity
           assert canonical('4006381333931')=='04006381333931'
           assert not canonical('4006381333932')
@@ -230,10 +231,13 @@ jobs:
                       assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
                       if len(seen)<=20000:w.writerow(r)
               print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),20000))
-          if not seen: raise RuntimeError('Zero eligible photo candidates; inspect rejection breakdown in summary.json. No database writes attempted.')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
+              f.write(f'selected={min(len(seen),20000)}\n')
+          if not seen:
+              print('Zero eligible photo candidates; no database writes needed. See summary.json for rejection counts.')
           PY
       - name: Fill empty photos only and retain attribution
-        if: steps.gate.outputs.eligible == 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
