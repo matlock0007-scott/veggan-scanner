@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   import-once:
-    if: github.event.head_commit.message == 'Run first guarded 80000-product OFF import'
+    if: github.event.head_commit.message == 'Resume guarded 80000-product import after completed additional-food scan'
     uses: ./.github/workflows/verified-vegan-auto-bulk.yml
     secrets:
       VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
