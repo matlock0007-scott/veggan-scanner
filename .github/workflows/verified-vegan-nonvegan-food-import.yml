@@ -93,6 +93,22 @@ jobs:
           }
           // Import factual label evidence independently of vegan status. The app screens the original text.
           function selectCandidate(p){return candidate(p);}
+          // A rejected/conflicting occurrence must not become eligible just because
+          // another occurrence appears later in the export (including after a cap slot opens).
+          function retainCandidate(p,key,state,limit=20000){
+           const {chosen,conflicts,excluded}=state;
+           if(conflicts.has(key))return 'conflictSkipped';
+           if(excluded.has(key))return 'previouslyExcluded';
+           if(chosen.has(key)){
+            const r=selectCandidate(p),prior=chosen.get(key);
+            if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);return 'conflictSkipped';}
+            return 'duplicate';
+           }
+           if(chosen.size>=limit){excluded.add(key);return 'capSkipped';}
+           const row=selectCandidate(p);
+           if(!row){excluded.add(key);return 'screenedOut';}
+           chosen.set(key,row);return 'eligible';
+          }
           function tests(){
            const b={code:'4006381333931',product_type:'food',product_name:'Example food',brands:'Fixture',lang:'en',ingredients_text:'whole milk, sugar',ingredients_analysis_tags:['en:non-vegan'],countries_tags:['en:france'],categories_tags:['en:desserts']};
            if(selectCandidate(b)?.ingredients!==b.ingredients_text||classify(b.ingredients_text).status!=='Not Vegan')throw Error('Animal ingredient fixture');
@@ -105,34 +121,37 @@ jobs:
            if(selectCandidate({...b,lang:'fr',ingredients_text_en:'egg, salt'})?.ingredients!=='egg, salt')throw Error('Explicit English evidence fixture');
            if(selectCandidate({...b,lang:'fr',ingredients_text:'lait, sucre'})!==null)throw Error('Foreign text must not be presented as English');
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
+           const state=()=>({chosen:new Map(),conflicts:new Set(),excluded:new Set()});
+           const key=gtin(b.code),bad={...b,ingredients_text:''},other={...b,code:'4006381333948'},otherKey=gtin(other.code);
+           let s=state();retainCandidate(bad,key,s);retainCandidate(b,key,s);
+           if(s.chosen.size)throw Error('Invalid first duplicate accepted');
+           s=state();retainCandidate(b,key,s);retainCandidate(bad,key,s);
+           if(s.chosen.size)throw Error('Invalid later duplicate accepted');
+           s=state();retainCandidate(b,key,s,1);retainCandidate(other,otherKey,s,1);retainCandidate(bad,key,s,1);retainCandidate(other,otherKey,s,1);
+           if(s.chosen.size)throw Error('Previously cap-excluded duplicate admitted after slot reopened');
            for(const key of Object.keys(rejected))delete rejected[key];
-           return 27;
+           return 30;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
-          const folder=process.argv[2],old=new Set(fs.readFileSync(path.join(folder,'existing.txt'),'utf8').split(/\r?\n/)),chosen=new Map(),conflicts=new Set();
+          const folder=process.argv[2],old=new Set(fs.readFileSync(path.join(folder,'existing.txt'),'utf8').split(/\r?\n/)),chosen=new Map(),conflicts=new Set(),excluded=new Set();
+          const state={chosen,conflicts,excluded};
           (async()=>{
-           let sourceRows=0,eligible=0,invalidBarcode=0,alreadyPresent=0,conflictSkipped=0,screenedOut=0,capSkipped=0;
+           let sourceRows=0,invalidBarcode=0,alreadyPresent=0;
+           const routing={eligible:0,conflictSkipped:0,screenedOut:0,capSkipped:0,previouslyExcluded:0,duplicate:0};
            for await(const line of readline.createInterface({input:process.stdin,crlfDelay:Infinity})){
             const p=JSON.parse(line);if(!p||typeof p!=='object'||!('code' in p))throw Error('Unexpected export schema');
             sourceRows++;const key=gtin(txt(p.code));
             if(!key){invalidBarcode++;continue;}
             if(old.has(key)){alreadyPresent++;continue;}
-            if(conflicts.has(key)){conflictSkipped++;continue;}
-            if(chosen.has(key)){
-             const r=selectCandidate(p),prior=chosen.get(key);
-             if(!r||r.name!==prior.name||r.brand!==prior.brand||r.ingredients!==prior.ingredients||r.country!==prior.country){chosen.delete(key);conflicts.add(key);}
-             continue;
-            }
-            if(chosen.size>=20000){capSkipped++;continue;}
-            const row=selectCandidate(p);if(row){chosen.set(key,row);eligible++;}else{screenedOut++;}
+            routing[retainCandidate(p,key,state)]++;
            }
            if(sourceRows<100000)throw Error('Export unexpectedly incomplete');
            const fields=['code','name','brand','category','ingredients','country','url','image','source_date'];
            const csv=v=>'"'+String(v??'').replaceAll('"','""')+'"';
            const output=[fields.join(','),...[...chosen.values()].sort((a,b)=>a.code.localeCompare(b.code)).map(r=>fields.map(k=>csv(r[k])).join(','))].join('\n')+'\n';
            fs.writeFileSync(path.join(folder,'bounded.csv'),output);
-           const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,rejectionReasons:rejected,note:'Open Food Facts ODbL 1.0; only evidence-backed candidates selected; no images copied or verified statuses stored.'};
+           const summary={sourceRows,...routing,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictsHeld:conflicts.size,excludedKeys:excluded.size,rejectionReasons:rejected,note:'Open Food Facts ODbL 1.0; only evidence-backed candidates selected; no images copied or verified statuses stored.'};
            console.log(JSON.stringify(summary));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(summary)+'\n');
            fs.appendFileSync(process.env.GITHUB_OUTPUT,'selected='+chosen.size+'\n');
            if(!chosen.size)console.log('No new eligible products found; clean no-op, no database writes.');
