@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   import-once:
-    if: github.event.head_commit.message == 'Increase guarded OFF catalog batches to 40000 and start one import'
+    if: github.event.head_commit.message == 'Run first guarded 80000-product OFF import'
     uses: ./.github/workflows/verified-vegan-auto-bulk.yml
     secrets:
       VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
