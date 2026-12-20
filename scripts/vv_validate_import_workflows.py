@@ -105,6 +105,12 @@ def main(root=ROOT):
         assert 'ON_ERROR_STOP=1' in source and 'set -euo pipefail' in source
         assert source.count('BEGIN;') == 1 and source.count('COMMIT;') == 1
         assert '5368709120' in source and 'RAISE EXCEPTION' in source
+        # Check persistent database capacity only after all private staging tables
+        # have been dropped, but still inside the same guarded transaction.
+        temp_tables = set(re.findall(r'CREATE TEMP TABLE ([a-z_]+)', source))
+        drop = re.search(r'DROP TABLE ([a-z_,. ]+);', source)
+        assert drop and set(t.strip().removeprefix('pg_temp.') for t in drop.group(1).split(',')) == temp_tables, f'{filename}: incomplete staging cleanup'
+        assert source.index('BEGIN;') < drop.start() < source.rindex('pg_database_size(current_database())') < source.index('COMMIT;'), f'{filename}: capacity guard/cleanup order changed'
         assert 'steps.gate.outputs.eligible' in writer['if']
         assert ('selected' in writer['if'] or 'rows' in writer['if']), f'{filename}: empty-batch gate missing'
         print(f'PASS: {filename}: schedule, writer exclusion, capacity and empty-batch protections')
