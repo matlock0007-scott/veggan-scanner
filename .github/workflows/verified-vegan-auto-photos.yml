@@ -38,11 +38,8 @@ jobs:
           else
             echo 'eligible=yes' >> "$GITHUB_OUTPUT"
           fi
-      - name: Restore or download shared official source archive
-        if: steps.gate.outputs.eligible == 'yes'
-        uses: ./.github/actions/vv-off-export
-      - name: Discover missing photos using current official image metadata
-        id: screen
+      - name: Snapshot missing photo targets before source download
+        id: targets
         if: steps.gate.outputs.eligible == 'yes'
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
@@ -58,6 +55,24 @@ jobs:
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
           \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='') TO 'missing.csv' WITH (FORMAT csv, HEADER true)
           SQL
+          python - <<'PY'
+          import csv,os
+          with open('missing.csv',newline='',encoding='utf-8') as f:
+              rd=csv.DictReader(f)
+              assert rd.fieldnames==['source','code','country','name','brand','url']
+              n=sum(1 for _ in rd)
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f: f.write(f'count={n}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as f: f.write(f'{n} catalog rows have missing photos.\n')
+          PY
+      - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
+        uses: ./.github/actions/vv-off-export
+      - name: Discover missing photos using current official image metadata
+        id: screen
+        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-images"
           cat > match.py <<'PYTHON'
           import csv, gzip, json, re, sys, unicodedata
           from collections import defaultdict, Counter
@@ -274,7 +289,7 @@ jobs:
           SQL
           cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.gate.outputs.eligible == 'yes'
+        if: always() && steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
         with:
           name: verified-vegan-automated-photo-results
           path: ${{ runner.temp }}/vv-images/output/
