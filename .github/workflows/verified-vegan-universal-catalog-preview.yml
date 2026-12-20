@@ -48,12 +48,48 @@ jobs:
               return raw.zfill(14)
           def txt(v,lim):
               return v.replace('\x00','').strip()[:lim] if isinstance(v,str) else ''
-          def photo(v):
-              v=txt(v,1000)
-              try:
-                  u=urlsplit(v)
-                  if u.scheme=='https' and u.hostname in {'images.openfoodfacts.org','images.openbeautyfacts.org','images.openproductsfacts.org','images.openpetfoodfacts.org','static.openfoodfacts.org'} and not u.username and not u.password: return v
-              except ValueError: pass
+          def photo_url(code,domain,v):
+              if domain not in SOURCES.values() or not gtin(code) or not isinstance(v,str) or len(v)>1000 or v!=v.strip() or re.search(r'[\x00-\x20\x7f-\x9f]',v): return ''
+              try: u=urlsplit(v)
+              except ValueError: return ''
+              if u.scheme!='https' or u.netloc!='images.'+domain+'.org' or u.query or u.fragment: return ''
+              prefix='/images/products/'
+              if not u.path.startswith(prefix): return ''
+              folder,_,name=u.path[len(prefix):].rpartition('/')
+              if not re.fullmatch(r'(?:[0-9]{8}|[0-9]{3}/[0-9]{3}/[0-9]{3}/[0-9]{1,5})',folder) or folder.replace('/','').lstrip('0')!=code.lstrip('0'): return ''
+              m=re.fullmatch(r'front(?:_[a-z]{2,3})?\.([0-9]{1,12})\.(100|200|400)\.jpg',name)
+              return v if m and int(m.group(1))>0 else ''
+          def photo(code,domain,p):
+              urls=[p.get(k) for k in ('image_front_url','image_url','image_front_small_url','image_small_url','image_front_thumb_url','image_thumb_url')]
+              selected=p.get('selected_images')
+              front=selected.get('front') if isinstance(selected,dict) else None
+              lang=p.get('lang') if isinstance(p.get('lang'),str) else ''
+              for kind in ('display','small','thumb'):
+                  values=front.get(kind) if isinstance(front,dict) else None
+                  if isinstance(values,dict):
+                      for language in dict.fromkeys([lang,'en',*sorted(k for k in values if isinstance(k,str))]): urls.append(values.get(language))
+              for size in ('400','200','100'):
+                  for v in urls:
+                      if photo_url(code,domain,v) and v.endswith('.'+size+'.jpg'): return v
+              # Product Opener exports may use legacy front_<lang> or schema-1002
+              # images.selected.front.<lang>. Require an actual selected revision and size.
+              images=p.get('images')
+              if not isinstance(images,dict): return ''
+              if 'selected' in images:
+                  selected=images['selected']
+                  front=selected.get('front') if isinstance(selected,dict) else None
+                  entries={'front_'+k:v for k,v in front.items() if isinstance(k,str) and re.fullmatch(r'[a-z]{2,3}',k) and isinstance(v,dict)} if isinstance(front,dict) else {}
+              else: entries={k:v for k,v in images.items() if isinstance(k,str) and re.fullmatch(r'front(?:_[a-z]{2,3})?',k) and isinstance(v,dict)}
+              # The source's code determines the actual folder; URLs remain preview
+              # candidates pending live availability and source-license verification.
+              folder=code if len(code)==8 else '/'.join((code[:3],code[3:6],code[6:9],code[9:]))
+              for size in ('400','200','100'):
+                  for name in dict.fromkeys(['front_'+lang,'front_en','front',*sorted(entries)]):
+                      if name not in entries: continue
+                      data=entries[name]; rev=str(data.get('rev','')); sizes=data.get('sizes')
+                      if not re.fullmatch(r'[0-9]{1,12}',rev) or int(rev)<=0 or not isinstance(sizes,dict) or not isinstance(sizes.get(size),dict): continue
+                      v='https://images.'+domain+'.org/images/products/'+folder+'/'+name+'.'+rev+'.'+size+'.jpg'
+                      if photo_url(code,domain,v): return v
               return ''
           def candidate(p,kind,domain):
               raw=p.get('code')
@@ -69,12 +105,25 @@ jobs:
               if re.search(r'[\x00-\x1f\x7f]',name+brand) or name.casefold() in absent or brand.casefold() in absent: return None
               if str(p.get('obsolete') or '').strip().lower() in {'1','true','yes'}: return None
               if p.get('product_type') and p['product_type']!=kind: return None
-              return dict(code=code,source_code=raw,product_type=kind,name=name,brand=brand,category=txt(p.get('categories'),600),ingredients=txt(p.get('ingredients_text_en') or p.get('ingredients_text'),8000),materials=txt(p.get('materials') or p.get('materials_text'),4000),language='en' if p.get('ingredients_text_en') else txt(p.get('lang') or p.get('lc'),20),image_url=photo(p.get('image_front_url') or p.get('image_url')),source_url='https://world.'+domain+'.org/product/'+raw,source_name=domain,source_data_license='ODbL-1.0 / DbCL-1.0 (confirm before publication)',image_license='CC BY-SA (verify version and attribution before publication)',status='Needs Verification')
+              return dict(code=code,source_code=raw,product_type=kind,name=name,brand=brand,category=txt(p.get('categories'),600),ingredients=txt(p.get('ingredients_text_en') or p.get('ingredients_text'),8000),materials=txt(p.get('materials') or p.get('materials_text'),4000),language='en' if p.get('ingredients_text_en') else txt(p.get('lang') or p.get('lc'),20),image_url=photo(raw,domain,p),source_url='https://world.'+domain+'.org/product/'+raw,source_name=domain,source_data_license='ODbL-1.0 / DbCL-1.0 (confirm before publication)',image_license='CC BY-SA (verify version and attribution before publication)',status='Needs Verification')
           assert gtin('3560070791460')=='03560070791460'
           assert not gtin('3560070791461')
           assert not gtin('00000000')
           assert not gtin(3560070791460)
-          assert not photo('https://evil.invalid/a')
+          for domain in SOURCES.values():
+              code='3560070791460'; folder='356/007/079/1460'
+              base='https://images.'+domain+'.org/images/products/'+folder+'/'
+              expected=base+'front_en.7.400.jpg'
+              assert photo(code,domain,{'image_front_url':expected})==expected
+              assert photo(code,domain,{'selected_images':{'front':{'display':{'en':expected}}}})==expected
+              assert photo(code,domain,{'images':{'front_en':{'rev':7,'sizes':{'400':{}}}}})==expected
+              assert photo(code,domain,{'images':{'selected':{'front':{'en':{'rev':7,'sizes':{'400':{}}}}}}})==expected
+              assert photo(code,domain,{'images':{'front_en':{'rev':7,'sizes':{'100':{}}}}})==base+'front_en.7.100.jpg'
+              for invalid in (expected.replace('images.'+domain+'.org','images.openfoodfacts.org'),expected.replace(folder,'356/007/079/1461'),expected.replace('front','ingredients'),expected+'?spoof=1',expected.replace('.7.','.0.'),expected.replace('.7.','.1234567890123.'),'https://evil.invalid/a'):
+                  assert not photo(code,domain,{'image_front_url':invalid}),invalid
+              for invalid in ({'rev':0,'sizes':{'400':{}}},{'rev':7,'sizes':{}},{'rev':'bad','sizes':{'400':{}}}):
+                  assert not photo(code,domain,{'images':{'front_en':invalid}})
+              assert not photo(code,domain,{'images':{'1':{'sizes':{'400':{}}}}})
           assert candidate({'code':'3560070791460','product_name':'Milk lotion','brands':'Fixture'},'beauty','openbeautyfacts')['status']=='Needs Verification'
           assert candidate({'code':'3560070791460','product_name':'x','brands':'Fixture','product_type':'food'},'beauty','openbeautyfacts') is None
           fixture={'code':'3560070791460','product_name':'Milk lotion','brands':'Fixture','product_type':'beauty'}
