@@ -159,6 +159,15 @@ def main(root=ROOT):
     ns = {'__name__': 'vv_photo_fixture'}
     exec(compile(match.group(1), photo_path.name, 'exec'), ns)
     ns['local_tests']()
+    # Verify identity photo imports remain isolated from vegan status and legacy attribution.
+    photo_writer = next(s['run'] for s in photo_steps if 'BEGIN;' in s.get('run','') and 'LOCK TABLE' in s['run'])
+    assert "INSERT INTO public.vv_catalog_identity_photo" in photo_writer
+    assert "FROM updated_photos WHERE source IN ('OFF','USDA')" in photo_writer
+    assert 'ON CONFLICT(code) DO NOTHING' in photo_writer and "t.product_type='food'" in photo_writer
+    assert 't.name=s.name' in photo_writer and 't.brand=s.brand' in photo_writer and 't.source_url=s.url' in photo_writer
+    assert 'FORCE_NOT_NULL(country)' in photo_writer
+    assert 'new_identity_photos' in photo_writer
+    subprocess.run(['node', str(root/'scripts'/'vv_test_identity_photos.cjs')],cwd=root,check=True)
     # The strict additional-food classifier uses the actual checked-out app's
     # original classifier; run all its --test fixtures, no source or DB access.
     strict_path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
