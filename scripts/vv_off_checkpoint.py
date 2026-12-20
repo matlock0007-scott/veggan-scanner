@@ -29,9 +29,9 @@ def candidate_codes(folder):
             for r in rd:
                 if None in r or any(v is None for v in r.values()):raise ValueError('Malformed checkpoint row')
                 c=r['code']
-                if not valid_key(c) or not r['name'].strip() or not r['brand'].strip():raise ValueError('Invalid checkpoint identity')
+                if not valid_key(c) or not 1<=len(r['name'].strip())<=300 or not 1<=len(r['brand'].strip())<=200:raise ValueError('Invalid checkpoint identity')
                 if filename==FILES[0]:
-                    if source_key(r['url'])!=c or not 1<=len(r['ingredients'].strip())<=3500:raise ValueError('Invalid screened checkpoint candidate')
+                    if (source_key(r['url'])!=c or not 1<=len(r['ingredients'].strip())<=3500 or r['image']):raise ValueError('Invalid or uncredited screened checkpoint candidate')
                 elif source_key(r['source_url'])!=c or r['product_type']!='food':
                     raise ValueError('Invalid identity-only checkpoint candidate')
                 yield c

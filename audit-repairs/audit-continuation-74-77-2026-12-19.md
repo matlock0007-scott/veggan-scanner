@@ -1,0 +1,13 @@
+# Verified Vegan audit continuation — findings 74–77
+December 19, 2026 Pacific
+
+Scott authorized the Supabase Pro upgrade, confirmed tier_pro, then explicitly set the hourly import safety limit to 5 GiB, leaving the existing 20,000-per-catalog-run and 3-million-code safeguards in place. Front page, scanner, and app code remain untouched.
+
+| # | Confirmed issue and repair | Verification |
+|---:|---|---|
+| 74 | After upgrading, the live Pro importer failed because PostgreSQL evaluated 5*1024*1024*1024 as an integer and overflowed. All four hourly capacity preflights/transactional ceilings now use the exact bigint literal 5368709120. Commit 2345e64c. | Actual failed run 50585509046; direct database query confirmed bigint and successful predicate; replacement production run 50585690876 passed capacity preflight and was in progress. |
+| 75 | OFF full checkpoint verification accepted uncredited nonempty image URLs and oversized product identity fields, unlike USDA repair #73. Validate whole screened and identity candidate files before selecting any batch, whether cached or freshly screened, reject nonempty screened image and names/brands outside existing bounds. | Reproduced old acceptance; fixed fixture rejects uncredited image and oversized product name, valid candidate accepted; entire hourly YAML/shell/embedded-code validation passed. |
+| 76 | OFF international source routing assigned product_type=food even for explicitly nonfood product_type values. Reject explicit nonfood records from food identity and screened paths; leave absent product_type behavior unchanged, preserve specified food. | Reproduced original beauty record routed as food; repaired beauty/pet_food/product/other fixtures rejected, legitimate food accepted; existing routing fixtures passed. |
+| 77 | Legacy manual expansion had malformed PostgreSQL dollar-quote delimiters in its post-write safety check. Correct the delimiter; do not raise its intentionally conservative 350 MiB legacy guard or activate old write paths until modern safeguards are reviewed. | Exact old/new SQL delimiter check, YAML and bash syntax validation passed; no production legacy write performed. |
+
+Production boundary: latest known database baseline 440,461 distinct canonical codes, 401553075 bytes. One-time guarded live import 50585690876 (job 156088321338) started and passed capacity preflight; it was downloading source archive during this audit. Its in-flight commit predates findings 75–77. Do not claim new committed products until job completion and direct database verification. No conflicting writers were launched. All four recurring import schedules and their shared writer exclusion remain unchanged. Future runs use findings 75–77.

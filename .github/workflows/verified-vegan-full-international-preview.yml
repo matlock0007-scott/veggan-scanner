@@ -78,7 +78,7 @@ jobs:
           def complete(raw): return bool(raw and len(raw)<=3500 and not re.search(r'…|\.\.\.|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]',raw,re.I))
           IDENTITY_FIELDS=['code','name','brand','product_type','label_language','source_url','source_date','country']
           def identity_record(r):
-              if str(r.get('obsolete','')).lower() in {'1','true','yes'}:return None
+              if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'):return None
               raw=txt(r.get('code')); key=codekey(raw); name=txt(r.get('product_name_en')) or txt(r.get('product_name')); brand=txt(r.get('brands'))
               if not key or not name or not brand or len(name)>300 or len(brand)>200:return None
               if name.lower() in {'unknown','not available','product','n/a'} or brand.lower() in {'unknown','not available','n/a'}:return None
@@ -87,7 +87,7 @@ jobs:
               country='en:united-states' if 'en:united-states' in countries else next(iter(countries),'')
               return dict(code=key,name=name,brand=brand,product_type='food',label_language=lang,source_url='https://world.openfoodfacts.org/product/'+raw,source_date=txt(r.get('last_modified_datetime')),country=country)
           def classify_record(r):
-              if str(r.get('obsolete','')).lower() in {'1','true','yes'}: return None
+              if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'): return None
               analysis=set(tags(r.get('ingredients_analysis_tags')))
               if analysis & {'en:non-vegan','en:maybe-vegan','en:vegan-status-unknown'}: return None
               code=txt(r.get('code')); key=codekey(code); brand=txt(r.get('brands'))
@@ -117,6 +117,10 @@ jobs:
               assert classify_record({**b,'code':'000000000000'}) is None
               assert identity_record({**b,'code':'00000000'}) is None
               assert identity_record({**b,'brands':''}) is None
+              for product_type in ('beauty','pet_food','product','other'):
+                  record={**b,'product_type':product_type,'ingredients_text_en':'water, salt'}
+                  assert identity_record(record) is None and classify_record(record) is None,product_type
+              assert identity_record({**b,'product_type':'food'})['product_type']=='food'
               print('PASS: routing, metadata, GTIN, mixed-status identity and rejection fixtures',flush=True)
 
           def run(existing,output,node):

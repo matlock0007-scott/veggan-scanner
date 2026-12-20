@@ -119,7 +119,7 @@ jobs:
           SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM (SELECT n.*,row_number() OVER (PARTITION BY category,country ORDER BY code) AS rr FROM new_usda n) ranked ORDER BY rr,category,country,code LIMIT :max_new ON CONFLICT DO NOTHING;
           SELECT 'OFF' AS source,count(*) AS rows_after FROM public.vv_bulk_off UNION ALL SELECT 'USDA',count(*) FROM public.vv_bulk_usda;
           SELECT count(DISTINCT lpad(code::text,14,'0')) AS distinct_barcodes_after FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda) x;
-          DO $ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds 350 MiB safety threshold after append; rolling back'; END IF; END $;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 350*1024*1024 THEN RAISE EXCEPTION 'Database exceeds 350 MiB safety threshold after append; rolling back'; END IF; END $$;
           COMMIT;
           \else
           ROLLBACK;

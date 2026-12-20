@@ -128,7 +128,9 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-full-international/output"
           python - <<'PY'
-          import csv,re,os
+          import csv,re,os,sys
+          sys.path.insert(0,os.path.join(os.environ['GITHUB_WORKSPACE'],'scripts'))
+          from vv_off_checkpoint import candidate_codes
           FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
           def valid_key(code):
               return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
@@ -166,6 +168,8 @@ jobs:
               print('PASS: distinct new barcode selection, existing codes, market deduplication, conflicting ingredients, bounded cap')
           if __name__=='__main__':
               tests()
+              # Validate every row of fresh or cached files, including rows beyond this batch.
+              for _ in candidate_codes('.'):pass
               with open('../existing.csv',newline='',encoding='utf-8') as f:
                   existing={r['code'].zfill(14) for r in csv.DictReader(f)}
               with open('english-screened-candidates.csv',newline='',encoding='utf-8') as f:
