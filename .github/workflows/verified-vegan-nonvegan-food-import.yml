@@ -135,7 +135,7 @@ jobs:
            const summary={sourceRows,eligible,selectedUnique:chosen.size,invalidBarcode,alreadyPresent,conflictSkipped,screenedOut,capSkipped,conflictsHeld:conflicts.size,rejectionReasons:rejected,note:'Open Food Facts ODbL 1.0; only evidence-backed candidates selected; no images copied or verified statuses stored.'};
            console.log(JSON.stringify(summary));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(summary)+'\n');
            fs.appendFileSync(process.env.GITHUB_OUTPUT,'selected='+chosen.size+'\n');
-           if(!chosen.size)throw Error('No new eligible products found; no database writes. See rejection reasons.');
+           if(!chosen.size)console.log('No new eligible products found; clean no-op, no database writes.');
           })().catch(e=>{console.error(e);process.exitCode=1;});
           
           NODE
