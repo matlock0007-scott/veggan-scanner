@@ -53,8 +53,8 @@ def remaining(existing,folder):
         with open(existing,newline='',encoding='utf-8') as f:old={r['code'].zfill(14) for r in csv.DictReader(f)}
         fresh=set()
         for code in candidate_codes(folder):
-            if code not in old and len(fresh)<40000:fresh.add(code)
-        return len(fresh)>=40000
+            if code not in old and len(fresh)<80000:fresh.add(code)
+        return len(fresh)>=80000
     except (OSError,ValueError,TypeError,KeyError,csv.Error):
         return False
 def cacheable(before,after,folder,proof):
