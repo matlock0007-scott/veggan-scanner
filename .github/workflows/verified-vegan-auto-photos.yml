@@ -135,9 +135,12 @@ jobs:
               if not isinstance(s,str):return set()
               return {norm(x) for x in re.split(r'[,;]',s or '') if norm(x) not in {'','unknown','unbranded','none','n a'}}
           
-          def same_identity(t,r):
+          def identity_match_parts(t,r):
               names={norm(v) for k,v in r.items() if isinstance(v,str) and (k=='product_name' or re.fullmatch(r'product_name_[a-z]{2,3}',k))}
-              return bool(brandset(t['brand']) & brandset(r.get('brands'))) and bool(norm(t['name'])) and norm(t['name']) in names
+              target_name=norm(t['name'])
+              return bool(target_name and target_name in names), bool(brandset(t['brand']) & brandset(r.get('brands')))
+          def same_identity(t,r):
+              return all(identity_match_parts(t,r))
           
           def photo_url(code, raw):
               try: u=urlsplit(raw or '')
@@ -211,8 +214,15 @@ jobs:
                       stats['matching_rows_with_valid_front_image' if image else 'matching_rows_without_valid_front_image']+=1
                       for t in target_by_code[key]:
                           ident=(t['source'],t['code'],t['country'])
-                          if not same_identity(t,r):
-                              stats['identity_rejections']+=1;conflicts.add(ident);continue
+                          source=t['source'].lower()
+                          stats[f'{source}_target_occurrences_with_image' if image else f'{source}_target_occurrences_without_image']+=1
+                          name_ok,brand_ok=identity_match_parts(t,r)
+                          if not (name_ok and brand_ok):
+                              stats['identity_rejections']+=1
+                              stats[f'{source}_identity_rejections']+=1
+                              if not name_ok:stats[f'{source}_name_mismatch']+=1
+                              if not brand_ok:stats[f'{source}_brand_mismatch']+=1
+                              conflicts.add(ident);continue
                           source_url='https://world.openfoodfacts.org/product/'+code
                           if t['source']=='OFF' and not source_matches(t['url'],code):
                               stats['provenance_rejections']+=1;conflicts.add(ident);continue
@@ -272,6 +282,9 @@ jobs:
                       for rows in ([good,bad],[bad,good]):
                           records,stats=screen(rows)
                           assert not records and stats['ambiguous_rows_excluded']==1
+                  records,stats=screen([good,{**b,'product_name':'Wrong name','brands':'Wrong brand'}])
+                  assert not records and stats['off_name_mismatch']==stats['off_brand_mismatch']==stats['off_identity_rejections']==1
+                  assert stats['off_target_occurrences_with_image']==1 and stats['off_target_occurrences_without_image']==1
                   for rows in ([good,b],[b,good],[good,{**good,'code':int(code)}]):
                       records,stats=screen(rows)
                       assert len(records)==1 and records[0]['photo_url']==url and not stats['ambiguous_rows_excluded']
