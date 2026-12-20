@@ -39,7 +39,7 @@ jobs:
           SQL
           n=$(($(wc -l < existing.csv)-1))
           size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'select pg_database_size(current_database())')
-          if (( size < 5368709120 && n < 3000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
+          if (( size < 5368709120 && n < 5000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
       - name: Discover the latest official USDA branded CSV release
         id: release
         if: steps.gate.outputs.eligible == 'yes'
@@ -162,7 +162,7 @@ jobs:
             INSERT INTO public.vv_bulk_usda(code,name,brand,category,ingredients,country,url,image,source_date)
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,s.image,s.source_date FROM stage_usda s
             WHERE NOT EXISTS(SELECT 1 FROM known k WHERE k.code=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,5000000-count(*))) FROM known)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO inserted SELECT code FROM added;
           SELECT count(DISTINCT code) AS new_unique_usda_barcodes FROM inserted;
