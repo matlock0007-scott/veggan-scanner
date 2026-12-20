@@ -86,13 +86,16 @@ jobs:
       - name: Restore source-revision screened candidates
         if: steps.gate.outputs.eligible == 'yes'
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv
-          key: vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
+          key: vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}-recovery-
+            vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
       - name: Validate complete restored USDA candidate cache
         id: cache_validation
-        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-hit == 'true'
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-matched-key != ''
         run: |
           set -euo pipefail
           if python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"; then
@@ -112,6 +115,13 @@ jobs:
           python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
           python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"
           rm "$RUNNER_TEMP/vv-usda/release.zip"
+      - name: Save validated rebuilt USDA candidates under an unused recovery key
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache_validation.outputs.reuse != 'yes'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/vv-usda/candidates.csv
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Select genuinely new distinct USDA barcodes
         id: select
         if: steps.gate.outputs.eligible == 'yes'
