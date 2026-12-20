@@ -4,6 +4,9 @@ name: Verified Vegan read-only audit validation
     branches: [main, verified-vegan-audit-repairs-2026-12-18]
     paths:
       - '.github/workflows/verified-vegan-audit-validation.yml'
+      - '.github/workflows/verified-vegan-auto-*.yml'
+      - '.github/workflows/verified-vegan-nonvegan-food-import.yml'
+      - '.github/actions/vv-off-export/**'
       - 'index.html'
       - 'sw.js'
       - 'scripts/vv_*.py'
@@ -24,6 +27,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate hourly import workflows without production access
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --only-binary=:all: PyYAML==6.0.3
+          python scripts/vv_validate_import_workflows.py
       - name: Validate app JavaScript and migration serialization without production access
         run: |
           set -euo pipefail
