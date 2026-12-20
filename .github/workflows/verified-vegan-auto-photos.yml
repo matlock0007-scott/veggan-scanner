@@ -297,7 +297,7 @@ jobs:
           dir="$RUNNER_TEMP/vv-images"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/empty-after" || true
           before=$(python scripts/vv_off_checkpoint.py revision "$dir/empty-before")
-          archive=$(python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-archive/before")
+          archive=$(cat "$RUNNER_TEMP/vv-off-archive/archive-revision.txt" 2>/dev/null || true)
           after=$(python scripts/vv_off_checkpoint.py revision "$dir/empty-after")
           if [[ "$before" != 'revision=' && "$before" == "$archive" && "$before" == "$after" ]]; then
             cp "$dir/empty-expected.txt" "$dir/proven-empty.txt"

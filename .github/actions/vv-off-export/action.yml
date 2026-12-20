@@ -17,16 +17,20 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
-        key: vv-off-archive-v1-${{ steps.revision.outputs.revision }}
+        key: vv-off-archive-v2-${{ steps.revision.outputs.revision }}
     - name: Download official source archive if necessary
       id: download
       shell: bash
+      env:
+        RESTORE_HIT: ${{ steps.restore.outputs.cache-hit }}
       run: |
         set -euo pipefail
         dir="$RUNNER_TEMP/vv-off-archive"
         corrupt_cache=no
+        rm -f "$dir/archive-revision.txt"
         if [[ -e "$dir/export.jsonl.gz" ]]; then
-          if [[ -s "$dir/export.jsonl.gz" ]] && gzip -t "$dir/export.jsonl.gz"; then
+          if [[ "$RESTORE_HIT" == true && -s "$dir/export.jsonl.gz" ]] && gzip -t "$dir/export.jsonl.gz"; then
+            python scripts/vv_off_checkpoint.py revision "$dir/before" > "$dir/archive-revision.txt"
             echo 'cacheable=no' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -34,14 +38,14 @@ runs:
           rm -f "$dir/export.jsonl.gz"
           corrupt_cache=yes
         fi
-        rm -f "$dir/export.partial"
-        curl --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 30 --speed-limit 32768 --speed-time 120 --retry 2 --retry-connrefused --retry-delay 10 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz -o "$dir/export.partial"
+        rm -f "$dir/export.partial" "$dir/download-headers"
+        curl --fail --dump-header "$dir/download-headers" --location --proto '=https' --proto-redir '=https' --connect-timeout 30 --speed-limit 32768 --speed-time 120 --retry 2 --retry-connrefused --retry-delay 10 --max-time 6600 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz -o "$dir/export.partial"
         gzip -t "$dir/export.partial"
         mv "$dir/export.partial" "$dir/export.jsonl.gz"
         curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/after" || true
-        before=$(python scripts/vv_off_checkpoint.py revision "$dir/before")
-        after=$(python scripts/vv_off_checkpoint.py revision "$dir/after")
-        if [[ "$corrupt_cache" == no && "$before" != 'revision=' && "$before" == "$after" ]] && (( $(stat -c %s "$dir/export.jsonl.gz") <= 6*1024*1024*1024 )); then
+        verified=$(python scripts/vv_off_checkpoint.py archive-proof "$dir/before" "$dir/download-headers" "$dir/after")
+        printf '%s\n' "$verified" > "$dir/archive-revision.txt"
+        if [[ "$corrupt_cache" == no && "$verified" != 'revision=' ]] && (( $(stat -c %s "$dir/export.jsonl.gz") <= 6*1024*1024*1024 )); then
           echo 'cacheable=yes' >> "$GITHUB_OUTPUT"
         else
           echo 'cacheable=no' >> "$GITHUB_OUTPUT"
@@ -51,4 +55,4 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
-        key: vv-off-archive-v1-${{ steps.revision.outputs.revision }}
+        key: vv-off-archive-v2-${{ steps.revision.outputs.revision }}

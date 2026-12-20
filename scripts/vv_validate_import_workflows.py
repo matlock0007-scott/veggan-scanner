@@ -78,6 +78,7 @@ def main(root=ROOT):
     exec(compile(match.group(1), preview_path.name, 'exec'), ns)
     ns['tests']()
     print('PASS: hourly OFF preview dependency and isolated source-screen fixtures')
+    subprocess.run([sys.executable, str(root/'scripts'/'vv_test_off_checkpoint.py')], check=True)
     action = yaml.safe_load((root / '.github' / 'actions' / 'vv-off-export' / 'action.yml').read_text())
     assert action['runs']['using'] == 'composite'
     count += syntax(action['runs']['steps'], 'vv-off-export')

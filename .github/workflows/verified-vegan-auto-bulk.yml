@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/vv-off-checkpoint"
-          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/headers" || true
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/headers" || true
           python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-checkpoint/headers" >> "$GITHUB_OUTPUT"
       - name: Restore screened candidates for this source and classifier revision
         if: steps.gate.outputs.eligible == 'yes' && steps.revision.outputs.revision != ''
@@ -111,8 +111,8 @@ jobs:
         id: savecheck
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --location --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/after" || true
-          python scripts/vv_off_checkpoint.py cacheable "$RUNNER_TEMP/vv-off-checkpoint/headers" "$RUNNER_TEMP/vv-off-checkpoint/after" "$RUNNER_TEMP/vv-full-international/output" >> "$GITHUB_OUTPUT"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$RUNNER_TEMP/vv-off-checkpoint/after" || true
+          python scripts/vv_off_checkpoint.py cacheable "$RUNNER_TEMP/vv-off-checkpoint/headers" "$RUNNER_TEMP/vv-off-checkpoint/after" "$RUNNER_TEMP/vv-full-international/output" "$RUNNER_TEMP/vv-off-archive/archive-revision.txt" >> "$GITHUB_OUTPUT"
       - name: Save screened source checkpoint for future hourly runs
         if: steps.savecheck.outputs.cacheable == 'yes'
         uses: actions/cache/save@v4

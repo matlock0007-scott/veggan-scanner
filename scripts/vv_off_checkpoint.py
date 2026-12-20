@@ -13,6 +13,13 @@ def revision(path):
     elif modified and length.isdigit():key=('last-modified',modified,length)
     else:return ''
     return hashlib.sha256(repr(key).encode()).hexdigest()[:32]
+def archive_proof(before, downloaded, after):
+    """Prove the actual GET response had the same immutable revision as both HEAD requests."""
+    try:
+        a=revision(before)
+        return a if a and a==revision(downloaded)==revision(after) else ''
+    except (OSError,ValueError):
+        return ''
 def valid_key(code):
     return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and
                 (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
@@ -44,10 +51,10 @@ def remaining(existing,folder):
         return len(fresh)>=40000
     except (OSError,ValueError,TypeError,KeyError,csv.Error):
         return False
-def cacheable(before,after,folder):
+def cacheable(before,after,folder,proof):
     try:
         a=revision(before);root=pathlib.Path(folder)
-        if not a or a!=revision(after) or not all((root/n).is_file() for n in FILES) or sum((root/n).stat().st_size for n in FILES)>200*1024*1024:return False
+        if not a or a!=revision(after) or pathlib.Path(proof).read_text().strip()!='revision='+a or not all((root/n).is_file() for n in FILES) or sum((root/n).stat().st_size for n in FILES)>200*1024*1024:return False
         for _ in candidate_codes(folder):pass
         return True
     except (OSError,ValueError,TypeError,KeyError,csv.Error):
@@ -55,6 +62,7 @@ def cacheable(before,after,folder):
 if __name__=='__main__':
     mode=sys.argv[1]
     if mode=='revision':print('revision='+revision(sys.argv[2]))
+    elif mode=='archive-proof':print('revision='+archive_proof(*sys.argv[2:]))
     elif mode=='remaining':print('reuse='+('yes' if remaining(*sys.argv[2:]) else 'no'))
     elif mode=='cacheable':print('cacheable='+('yes' if cacheable(*sys.argv[2:]) else 'no'))
     else:raise SystemExit('Unknown checkpoint mode')
