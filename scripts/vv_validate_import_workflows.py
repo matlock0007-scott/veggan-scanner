@@ -84,6 +84,39 @@ def strict_steps_for_cache(root):
     path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
     return [s for job in yaml.safe_load(path.read_text())['jobs'].values() for s in job['steps']]
 
+def test_usda_cache_recovery(root, steps):
+    """Verify immutable cache recovery keys and actual restored-file validation."""
+    ids = {s.get('id'): s for s in steps if s.get('id')}
+    restore = ids['cache']
+    assert restore['uses'] == 'actions/cache/restore@v4'
+    recovery, legacy = restore['with']['restore-keys'].splitlines()
+    assert recovery == legacy + '-recovery-'
+    assert restore['with']['key'] == recovery + '${{ github.run_id }}-${{ github.run_attempt }}'
+    assert "steps.release.outputs.date" in legacy and 'hashFiles(' in legacy
+    assert "steps.cache.outputs.cache-matched-key != ''" in ids['cache_validation']['if']
+    save = next(s for s in steps if s.get('uses') == 'actions/cache/save@v4')
+    build = next(s for s in steps if s.get('name') == 'Screen official USDA release once per revision')
+    assert save['if'] == build['if'] and 'reuse !=' in save['if']
+    assert save['with']['key'] == '${{ steps.cache.outputs.cache-primary-key }}'
+    assert save['with']['path'] == restore['with']['path']
+    assert 'vv_prepare_usda.py validate' in build['run']
+    assert steps.index(build) < steps.index(save) < steps.index(ids['select'])
+    with tempfile.TemporaryDirectory() as tmp:
+        temp = Path(tmp)
+        directory = temp / 'vv-usda'; directory.mkdir()
+        candidates = directory / 'candidates.csv'
+        output = temp / 'out'
+        env = dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output))
+        def validate():
+            output.write_text('')
+            subprocess.run(['bash','-euo','pipefail','-c',ids['cache_validation']['run']],cwd=root,env=env,check=True)
+            return output.read_text()
+        candidates.write_text('code,name,brand,category,ingredients,country,url,image,source_date\n04006381333931,Example food,Fixture,other,"water, salt",en:united-states,https://fdc.nal.usda.gov/food-details/1/nutrients,,2026-10-29\n')
+        assert validate() == 'reuse=yes\n' and candidates.exists()
+        candidates.write_text('invalid cache\n')
+        assert validate() == 'reuse=no\n' and not candidates.exists()
+    print('PASS: USDA cache recovery uses a new immutable key, prefers exact-revision recovered candidates, and rebuilds invalid files')
+
 def main(root=ROOT):
     count = 0
     for filename, cron in SCHEDULES.items():
@@ -98,6 +131,8 @@ def main(root=ROOT):
         assert lock['queue'] == 'max' and not lock.get('cancel-in-progress', False)
         steps = [s for job in wf['jobs'].values() for s in job['steps']]
         count += syntax(steps, filename)
+        if filename == 'verified-vegan-auto-usda.yml':
+            test_usda_cache_recovery(root, steps)
         writers = [s for s in steps if 'BEGIN;' in s.get('run', '') and 'LOCK TABLE' in s['run']]
         assert len(writers) == 1, f'{filename}: expected one guarded writer'
         writer = writers[0]
