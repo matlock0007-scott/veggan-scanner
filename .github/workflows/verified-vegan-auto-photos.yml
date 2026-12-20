@@ -432,7 +432,7 @@ jobs:
           CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA','IDENTITY')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true, FORCE_NOT_NULL(country))
           CREATE UNIQUE INDEX ON stage_photos(code) WHERE source='IDENTITY';
-          DO $ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $;
+          DO $vv_photo_cap$ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $vv_photo_cap$;
           CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
           WITH changed AS (
             UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
