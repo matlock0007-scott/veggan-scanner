@@ -1,0 +1,9 @@
+# Verified Vegan audit continuation — findings 82–83
+December 20, 2026 Pacific
+
+| # | Confirmed issue | Repair and verification |
+|---:|---|---|
+| 82 | The full international OFF preview accepted generic placeholder names (such as Item, Unnamed, Mix) and Unbranded or names/brands containing control characters that the stricter additional-food importer rejected. Both screened and identity-only candidates could use these low-quality identities. The derived checkpoint parser accepted them as well. | Apply a shared-in-spirit bounded identity rule to the full preview's ingredient and identity-only paths and to full checkpoint validation. Require meaningful nonempty name/brand within established lengths; reject the strict importer's known placeholder set and control characters. New fixtures reject placeholder names/brands and control characters; valid product fixtures remain accepted. |
+| 83 | Both full international screening and strict additional-food screening treated whitespace-padded obsolete flags such as " YES " and " 1 " as current products, whereas photo screening already trimmed those flags. | Trim before the existing case-insensitive flag test in both food-screening paths. New fixtures reject padded obsolete flags. |
+
+Verification: 42 shell/embedded syntax checks, full international preview fixtures, OFF archive/checkpoint fixtures, plus all 27 strict additional-food screening fixtures using the unchanged current app classifier passed locally. The old candidate checkpoint is naturally invalidated by the changed classifier/validation hashes. No existing records deleted or reclassified; production writes, UI, scanner, hourly schedules, safety ceiling and limits unchanged. First 40,000-cap production run 50630805572 still screening on its pinned older commit at last observation; do not interrupt it or claim committed additions yet.

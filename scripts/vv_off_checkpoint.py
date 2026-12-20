@@ -26,6 +26,12 @@ def valid_key(code):
 def source_key(url):
     m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',url)
     return m.group(1).zfill(14) if m and valid_key(m.group(1).zfill(14)) else ''
+def valid_identity(name,brand):
+    name=name.strip();brand=brand.strip()
+    return (1<=len(name)<=300 and 1<=len(brand)<=200
+            and not re.search(r'[\x00-\x1f\x7f-\x9f]',name+brand)
+            and name.casefold() not in {'mix','product','food','item','unknown','unnamed','not available','n/a'}
+            and brand.casefold() not in {'unknown','unbranded','not available','n/a'})
 def candidate_codes(folder):
     """Validate both complete candidate files before reusing or publishing a cache."""
     root=pathlib.Path(folder)
@@ -36,7 +42,7 @@ def candidate_codes(folder):
             for r in rd:
                 if None in r or any(v is None for v in r.values()):raise ValueError('Malformed checkpoint row')
                 c=r['code']
-                if not valid_key(c) or not 1<=len(r['name'].strip())<=300 or not 1<=len(r['brand'].strip())<=200:raise ValueError('Invalid checkpoint identity')
+                if not valid_key(c) or not valid_identity(r['name'],r['brand']):raise ValueError('Invalid checkpoint identity')
                 if filename==FILES[0]:
                     if (source_key(r['url'])!=c or not 1<=len(r['ingredients'].strip())<=3500 or r['image']):raise ValueError('Invalid or uncredited screened checkpoint candidate')
                 elif source_key(r['source_url'])!=c or r['product_type']!='food':

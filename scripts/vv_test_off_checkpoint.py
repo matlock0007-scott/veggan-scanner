@@ -36,6 +36,15 @@ def main():
             assert not ck.cacheable(before,after,out,proof)
         proof.write_text('revision='+rev+'\n')
         assert ck.cacheable(before,after,out,proof)
+        fields=ck.HEADERS[1]
+        record=dict(code='04006381333931',name='Example',brand='Fixture',product_type='food',label_language='en',source_url='https://world.openfoodfacts.org/product/4006381333931',source_date='',country='en:france')
+        for patch in ({'name':'Item'},{'brand':'Unbranded'},{'name':'Bad\x00name'},{'brand':'Bad\x7fbrand'}):
+            with (out/ck.FILES[1]).open('w',newline='',encoding='utf-8') as f:
+                w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerow({**record,**patch})
+            assert not ck.cacheable(before,after,out,proof)
+        with (out/ck.FILES[1]).open('w',newline='',encoding='utf-8') as f:
+            w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerow(record)
+        assert ck.cacheable(before,after,out,proof)
         header(after,'changed')
         assert not ck.cacheable(before,after,out,proof)
     print('PASS: actual GET/HEAD revision proof, redirects, missing or mismatched response, and safe derived checkpoint caching')

@@ -79,11 +79,16 @@ jobs:
           IDENTITY_FIELDS=['code','name','brand','product_type','label_language','source_url','source_date','country']
           # Retain up to five bounded 40k write batches per immutable source revision.
           IDENTITY_RESERVE_LIMIT=200000
+          def valid_identity(name,brand):
+              name=name.strip();brand=brand.strip()
+              return (1<=len(name)<=300 and 1<=len(brand)<=200
+                      and not re.search(r'[\x00-\x1f\x7f-\x9f]',name+brand)
+                      and name.casefold() not in {'mix','product','food','item','unknown','unnamed','not available','n/a'}
+                      and brand.casefold() not in {'unknown','unbranded','not available','n/a'})
           def identity_record(r):
-              if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'):return None
+              if str(r.get('obsolete','')).strip().lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'):return None
               raw=txt(r.get('code')); key=codekey(raw); name=txt(r.get('product_name_en')) or txt(r.get('product_name')); brand=txt(r.get('brands'))
-              if not key or not name or not brand or len(name)>300 or len(brand)>200:return None
-              if name.lower() in {'unknown','not available','product','n/a'} or brand.lower() in {'unknown','not available','n/a'}:return None
+              if not key or not valid_identity(name,brand):return None
               lang=txt(r.get('lang')).lower(); lang=lang if re.fullmatch(r'[a-z]{2,3}',lang) and lang!='xx' else ''
               countries=sorted({c for c in tags(r.get('countries_tags')) if re.fullmatch(r'en:[a-z][a-z-]+',c) and c not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}})
               country='en:united-states' if 'en:united-states' in countries else next(iter(countries),'')
@@ -95,13 +100,13 @@ jobs:
                   identity.pop(key);identity_conflicts.add(key)
               elif not previous and len(identity)<limit:identity[key]=ident
           def classify_record(r):
-              if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'): return None
+              if str(r.get('obsolete','')).strip().lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'): return None
               analysis=set(tags(r.get('ingredients_analysis_tags')))
               if analysis & {'en:non-vegan','en:maybe-vegan','en:vegan-status-unknown'}: return None
               code=txt(r.get('code')); key=codekey(code); brand=txt(r.get('brands'))
               lang=txt(r.get('lang')).lower(); name=txt(r.get('product_name_en')) or txt(r.get('product_name'))
               countries=sorted({c for c in tags(r.get('countries_tags')) if re.fullmatch(r'en:[a-z][a-z-]+',c) and c not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}})
-              if not(key and brand and name and countries) or len(name)>300 or len(brand)>200:return None
+              if not(key and countries) or not valid_identity(name,brand):return None
               base=dict(dataset='off',code=code,name=name,brand=brand,url='https://world.openfoodfacts.org/product/'+code,tags=sorted(analysis),categories=','.join(tags(r.get('categories_tags'))),source_date=txt(r.get('last_modified_datetime')))
               english=txt(r.get('ingredients_text_en')) or (txt(r.get('ingredients_text')) if lang=='en' else '')
               if complete(english): return 'english',base,english,'en',countries
@@ -125,6 +130,9 @@ jobs:
               assert classify_record({**b,'code':'000000000000'}) is None
               assert identity_record({**b,'code':'00000000'}) is None
               assert identity_record({**b,'brands':''}) is None
+              for patch in ({'product_name':'  ITEM  '},{'product_name':'Unnamed'},{'product_name':'Mix'},{'brands':'Unbranded'},{'product_name':'Bad\x00name'},{'brands':'Bad\x7fbrand'},{'obsolete':' YES '},{'obsolete':' 1 '}):
+                  row={**b,**patch,'ingredients_text_en':'water, salt'}
+                  assert identity_record(row) is None and classify_record(row) is None,patch
               for product_type in ('beauty','pet_food','product','other'):
                   record={**b,'product_type':product_type,'ingredients_text_en':'water, salt'}
                   assert identity_record(record) is None and classify_record(record) is None,product_type

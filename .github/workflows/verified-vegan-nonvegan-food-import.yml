@@ -73,7 +73,7 @@ jobs:
           const rejected=Object.create(null);
           function reject(reason){rejected[reason]=(rejected[reason]||0)+1;return null;}
           function candidate(p){
-           if(!p||typeof p!=='object'||Array.isArray(p)||['1','true','yes'].includes(String(p.obsolete).toLowerCase())||(p.product_type&&p.product_type!=='food'))return reject('not_current_food');
+           if(!p||typeof p!=='object'||Array.isArray(p)||['1','true','yes'].includes(String(p.obsolete).trim().toLowerCase())||(p.product_type&&p.product_type!=='food'))return reject('not_current_food');
            const raw=txt(p.code),code=gtin(raw),name=txt(p.product_name_en)||txt(p.product_name),brand=txt(p.brands);
            if(!code||!name||!brand||name.length>300||brand.length>200||/[\u0000-\u001f]/.test(name+brand)||/^(?:mix|product|food|item|unknown|unnamed|not available|n\/a)$/i.test(name)||/^(?:unknown|unbranded|not available|n\/a)$/i.test(brand))return reject('invalid_identity');
            const language=(txt(p.lang)||txt(p.lc)).toLowerCase();
@@ -101,12 +101,12 @@ jobs:
            const u={...b,ingredients_text:'water, glycerin, sugar',ingredients_analysis_tags:['en:maybe-vegan']};
            if(selectCandidate(u)?.ingredients!==u.ingredients_text||classify(u.ingredients_text).status!=='Needs Verification')throw Error('Uncertain origin fixture');
            for(const p of [{...b,ingredients_text:'water, salt. May contain milk'},{...b,ingredients_text:'milk, ...'},{...b,ingredients_analysis_tags:['en:non-vegan','en:vegan']},{...b,product_name:'Vegan dessert'},{...b,lang:'fr'},{...b,ingredients_text:''},{...b,labels_tags:['en:vegan']},{...v,ingredients_analysis_tags:['en:vegan-status-unknown']},{...v,ingredients_text:'see package'}])if(selectCandidate(p)!==null)throw Error('Unsafe ingredient or status fixture accepted');
-           for(const p of [{...b,code:'4006381333932'},{...b,code:'00000000'},{...b,product_type:'beauty'},{...b,countries_tags:['en:world']},{...b,obsolete:'1'},{...b,product_name:''},{...b,brands:''},{...b,categories_tags:[]},{...b,product_name:'Unknown'},{...b,ingredients_text:'whole milk, '+ 'a'.repeat(3500)}])if(selectCandidate(p)!==null)throw Error('Unsafe identity fixture accepted');
+           for(const p of [{...b,code:'4006381333932'},{...b,code:'00000000'},{...b,product_type:'beauty'},{...b,countries_tags:['en:world']},{...b,obsolete:'1'},{...b,obsolete:' YES '},{...b,obsolete:' 1 '},{...b,product_name:''},{...b,brands:''},{...b,categories_tags:[]},{...b,product_name:'Unknown'},{...b,ingredients_text:'whole milk, '+ 'a'.repeat(3500)}])if(selectCandidate(p)!==null)throw Error('Unsafe identity fixture accepted');
            if(selectCandidate({...b,lang:'fr',ingredients_text_en:'egg, salt'})?.ingredients!=='egg, salt')throw Error('Explicit English evidence fixture');
            if(selectCandidate({...b,lang:'fr',ingredients_text:'lait, sucre'})!==null)throw Error('Foreign text must not be presented as English');
            if(classify('').status!=='Needs Verification')throw Error('Blank ingredient status unsafe');
            for(const key of Object.keys(rejected))delete rejected[key];
-           return 25;
+           return 27;
           }
           const verified=tests();console.log('PASS '+verified+' screening fixtures');
           if(process.argv[2]==='--test')process.exit(0);
