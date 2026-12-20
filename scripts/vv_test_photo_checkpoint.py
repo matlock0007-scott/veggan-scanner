@@ -68,4 +68,58 @@ def main():
         (d/'after').write_text('HTTP/1.1 200 OK\nETag: "changed"\nContent-Length: 123\n')
         assert not build()
         print('PASS: verified source/rules photo reserve, exact missing-target filtering, exhaustion, changed revision/rules, corruption, wrong barcode and proof requirements')
-if __name__=='__main__':main()
+
+def test_real_batch():
+    """Exercise exactly 80,000 rows on both actual fresh and restored paths."""
+    import os
+    import re
+    import subprocess
+    import sys
+    import textwrap
+    assert c.BATCH == 80_000 and c.RESERVE >= c.BATCH+1
+    root=Path(__file__).resolve().parents[1]
+    workflow=(root/'.github/workflows/verified-vegan-auto-photos.yml').read_text()
+    matcher=re.search(r"(?ms)^          cat > match\.py <<'PYTHON'\n(.*?)^          PYTHON$",workflow)
+    fresh=re.search(r"(?ms)^          python - <<'PY'\n(          import csv, os\n          from match import canonical,photo_url,same_identity\n.*?)^          PY$",workflow)
+    assert matcher and fresh
+    cap=re.search(r'DO \$vv_photo_cap\$ BEGIN IF \(SELECT count\(\*\) FROM stage_photos\)>(\d+) THEN',workflow)
+    assert cap and int(cap.group(1))==c.BATCH
+    assert f"selected={c.BATCH}" in workflow and f"steps.screen.outputs.selected == '{c.BATCH}'" in workflow
+    rules='a'*64
+    with tempfile.TemporaryDirectory() as t:
+        d=Path(t); (d/'output').mkdir()
+        (d/'match.py').write_text(textwrap.dedent(matcher.group(1)))
+        for label in ('before','after'):
+            (d/label).write_text('HTTP/1.1 200 OK\nETag: "batch-fixture"\nContent-Length: 123\n')
+        rev=revision(d/'before'); (d/'proof').write_text('revision='+rev+'\n')
+        def records():
+            for i in range(c.BATCH+1):
+                raw='0400638'+str(i).zfill(6)
+                code=raw+str((-sum(int(n)*(3 if j%2==0 else 1) for j,n in enumerate(raw[::-1])))%10)
+                folder='/'.join((code[:3],code[3:6],code[6:9],code[9:]))
+                url='https://world.openfoodfacts.org/product/'+code
+                yield dict(source='IDENTITY',code=code,country='',name='Fixture '+str(i),brand='Fixture',url=url,photo_url='https://images.openfoodfacts.org/images/products/'+folder+'/front_en.2.400.jpg',photo_source=url,photo_license=c.LICENSE)
+        write(d/'output/image-candidates.csv',c.FIELDS,records())
+        write(d/'missing.csv',c.TARGET,({k:r[k] for k in c.TARGET} for r in records()))
+        (d/'output/summary.json').write_text(json.dumps({'source_rows':100000,'candidate_rows':{'IDENTITY':c.BATCH+1}}))
+        out=d/'github-output'
+        subprocess.run([sys.executable,'-c',textwrap.dedent(fresh.group(1))],cwd=d,env=dict(os.environ,GITHUB_OUTPUT=str(out)),check=True)
+        assert out.read_text()==f'selected={c.BATCH}\n'
+        assert sum(1 for _ in c.rows(d/'bounded.csv',c.FIELDS))==c.BATCH
+        assert c.build(d,d/'before',d/'after',d/'proof',rules)
+        assert c.select(d,rev,rules)
+        assert sum(1 for _ in c.rows(d/'bounded.csv',c.FIELDS))==c.BATCH
+        # After one target is gone, the last eligible row must replace it, not
+        # be lost or duplicate an already filled photo.
+        remaining=records(); next(remaining)
+        write(d/'missing.csv',c.TARGET,({k:r[k] for k in c.TARGET} for r in remaining))
+        assert c.select(d,rev,rules)
+        assert sum(1 for _ in c.rows(d/'bounded.csv',c.FIELDS))==c.BATCH
+        remaining=records(); next(remaining); next(remaining)
+        write(d/'missing.csv',c.TARGET,({k:r[k] for k in c.TARGET} for r in remaining))
+        assert not c.select(d,rev,rules) and not (d/'bounded.csv').exists()
+    print('PASS: actual fresh and checkpoint paths enforce 80,000 rows and exact current missing-target filtering')
+
+if __name__=='__main__':
+    test_real_batch()
+    main()
