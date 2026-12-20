@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +73,18 @@ def main(root=ROOT):
     ns = {'__name__': 'vv_photo_fixture'}
     exec(compile(match.group(1), photo_path.name, 'exec'), ns)
     ns['local_tests']()
+    # The strict additional-food classifier uses the actual checked-out app's
+    # original classifier; run all its --test fixtures, no source or DB access.
+    strict_path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
+    strict = yaml.safe_load(strict_path.read_text())
+    strict_steps = [s for job in strict['jobs'].values() for s in job['steps']]
+    source = next(s['run'] for s in strict_steps if s.get('id') == 'screen')
+    match = re.search(r"(?ms)^cat > .*? <<'NODE'\n(.*?)^NODE$", source)
+    assert match, 'Missing strict screening fixture code'
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / 'screen.cjs'
+        script.write_text(match.group(1))
+        subprocess.run(['node', str(script), '--test'], cwd=root, check=True)
     # The hourly OFF importer extracts shell/embedded code directly from the preview,
     # so audit its dependencies and run the preview's isolated, no-database fixtures.
     preview_path = root / '.github' / 'workflows' / 'verified-vegan-full-international-preview.yml'
