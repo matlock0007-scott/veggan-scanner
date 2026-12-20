@@ -62,6 +62,22 @@ def main(root=ROOT):
         assert 'steps.gate.outputs.eligible' in writer['if']
         assert ('selected' in writer['if'] or 'rows' in writer['if']), f'{filename}: empty-batch gate missing'
         print(f'PASS: {filename}: schedule, writer exclusion, capacity and empty-batch protections')
+    # The hourly OFF importer extracts shell/embedded code directly from the preview,
+    # so audit its dependencies and run the preview's isolated, no-database fixtures.
+    preview_path = root / '.github' / 'workflows' / 'verified-vegan-full-international-preview.yml'
+    # PyYAML 1.1 interprets an unquoted YAML "on" as a boolean.
+    preview = yaml.safe_load(preview_path.read_text())
+    preview_events = preview.get('on', preview.get(True))
+    assert preview_events == {'workflow_dispatch': None}, 'Preview unexpectedly gained a live trigger'
+    preview_steps = [s for job in preview['jobs'].values() for s in job['steps']]
+    count += syntax(preview_steps, preview_path.name)
+    source = next(s['run'] for s in preview_steps if s.get('name') == 'Screen full official JSONL export (read-only preview)')
+    match = re.search(r"(?ms)^cat > vv-bulk-setup/full-international\.py <<'PYTHON'\n(.*?)^PYTHON$", source)
+    assert match, 'Missing preview fixture code'
+    ns = {'__name__': 'vv_preview_fixture'}
+    exec(compile(match.group(1), preview_path.name, 'exec'), ns)
+    ns['tests']()
+    print('PASS: hourly OFF preview dependency and isolated source-screen fixtures')
     action = yaml.safe_load((root / '.github' / 'actions' / 'vv-off-export' / 'action.yml').read_text())
     assert action['runs']['using'] == 'composite'
     count += syntax(action['runs']['steps'], 'vv-off-export')

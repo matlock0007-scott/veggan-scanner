@@ -77,6 +77,8 @@ jobs:
           def tags(x): return [v for v in x if isinstance(v,str)] if isinstance(x,list) else []
           def complete(raw): return bool(raw and len(raw)<=3500 and not re.search(r'…|\.\.\.|[,;]\s*$|\[\s*(?:unknown|illegible|unreadable)\s*\]',raw,re.I))
           IDENTITY_FIELDS=['code','name','brand','product_type','label_language','source_url','source_date','country']
+          # Retain up to five bounded 40k write batches per immutable source revision.
+          IDENTITY_RESERVE_LIMIT=200000
           def identity_record(r):
               if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'):return None
               raw=txt(r.get('code')); key=codekey(raw); name=txt(r.get('product_name_en')) or txt(r.get('product_name')); brand=txt(r.get('brands'))
@@ -86,6 +88,12 @@ jobs:
               countries=sorted({c for c in tags(r.get('countries_tags')) if re.fullmatch(r'en:[a-z][a-z-]+',c) and c not in {'en:world','en:unknown','en:international','en:other','en:unspecified'}})
               country='en:united-states' if 'en:united-states' in countries else next(iter(countries),'')
               return dict(code=key,name=name,brand=brand,product_type='food',label_language=lang,source_url='https://world.openfoodfacts.org/product/'+raw,source_date=txt(r.get('last_modified_datetime')),country=country)
+          def retain_identity(ident, old_codes, identity, identity_conflicts, limit=IDENTITY_RESERVE_LIMIT):
+              if not ident or ident['code'] in old_codes or ident['code'] in identity_conflicts:return
+              key=ident['code']; previous=identity.get(key)
+              if previous and any(ident[k]!=previous[k] for k in ('name','brand','product_type','label_language','source_url')):
+                  identity.pop(key);identity_conflicts.add(key)
+              elif not previous and len(identity)<limit:identity[key]=ident
           def classify_record(r):
               if str(r.get('obsolete','')).lower() in {'1','true','yes'} or (r.get('product_type') and r.get('product_type')!='food'): return None
               analysis=set(tags(r.get('ingredients_analysis_tags')))
@@ -121,7 +129,14 @@ jobs:
                   record={**b,'product_type':product_type,'ingredients_text_en':'water, salt'}
                   assert identity_record(record) is None and classify_record(record) is None,product_type
               assert identity_record({**b,'product_type':'food'})['product_type']=='food'
-              print('PASS: routing, metadata, GTIN, mixed-status identity and rejection fixtures',flush=True)
+              assert IDENTITY_RESERVE_LIMIT==200000
+              a=identity_record(b); c={**a,'code':'04006381333948','source_url':'https://world.openfoodfacts.org/product/4006381333948'}
+              kept={}; held=set()
+              retain_identity(a,{a['code']},kept,held,1);assert not kept
+              retain_identity(a,set(),kept,held,1);retain_identity(c,set(),kept,held,1);assert set(kept)=={a['code']}
+              retain_identity({**a,'name':'Conflicting name'},set(),kept,held,1);assert not kept and held=={a['code']}
+              retain_identity(a,set(),kept,held,1);retain_identity(c,set(),kept,held,1);assert set(kept)=={c['code']}
+              print('PASS: routing, metadata, GTIN, mixed-status identity, rejection and bounded-reserve fixtures',flush=True)
 
           def run(existing,output,node):
               tests(); out=Path(output);out.mkdir(parents=True,exist_ok=True)
@@ -135,11 +150,7 @@ jobs:
                       if not isinstance(r,dict): raise ValueError('Unexpected product schema')
                       if r.get('lang'):stats['rows_with_explicit_language']+=1
                       ident=identity_record(r)
-                      if ident and ident['code'] not in old_codes and ident['code'] not in identity_conflicts:
-                          key=ident['code']; previous=identity.get(key)
-                          if previous and any(ident[k]!=previous[k] for k in ('name','brand','product_type','label_language','source_url')):
-                              identity.pop(key);identity_conflicts.add(key)
-                          elif not previous and len(identity)<40000:identity[key]=ident
+                      retain_identity(ident,old_codes,identity,identity_conflicts)
                       candidate=classify_record(r)
                       if not candidate:continue
                       kind,base,raw,lang,countries=candidate
@@ -171,7 +182,7 @@ jobs:
                   w=csv.DictWriter(f,fieldnames=['code','name','brand','country','url','original_language','original_ingredients','source_analysis','review_status']);w.writeheader();w.writerows(review.values())
               with (out/'identity-only-candidates.csv').open('w',encoding='utf-8',newline='') as f:
                   w=csv.DictWriter(f,fieldnames=IDENTITY_FIELDS);w.writeheader();w.writerows(identity.values())
-              stats['identity_only_candidates']=len(identity);stats['identity_conflicts']=len(identity_conflicts)
+              stats['identity_only_candidates']=len(identity);stats['identity_conflicts']=len(identity_conflicts);stats['identity_reserve_limit']=IDENTITY_RESERVE_LIMIT
               english_codes={k[0] for k in screened}; foreign_codes={k[0] for k in review}; langs=Counter(r['original_language'] for r in review.values())
               report=dict(stats,existing_unique_barcodes=len(old_codes),english_screened_new_market_rows=len(screened),english_screened_additional_unique_barcodes=len(english_codes-old_codes),potential_total_after_english_review=len(old_codes|english_codes),foreign_review_only_market_rows=len(review),foreign_review_only_additional_unique_barcodes=len(foreign_codes-old_codes-english_codes),foreign_review_only_by_language=dict(langs),ambiguous_rows_excluded=len(conflicts)+len(conflicts_en),note='English rows pass the existing importer; foreign rows are unverified review leads, NOT vegan approvals. No database writes.')
               (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print('PREVIEW ONLY: no persistent database rows changed.')
