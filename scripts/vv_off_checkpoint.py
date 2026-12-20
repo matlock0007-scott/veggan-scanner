@@ -2,6 +2,7 @@
 """Reuse only complete screened candidates from an unchanged source revision."""
 import csv, hashlib, pathlib, re, sys
 FILES=('english-screened-candidates.csv','identity-only-candidates.csv')
+HEADERS=(('code','name','brand','category','ingredients','country','url','image','source_date'),('code','name','brand','product_type','label_language','source_url','source_date','country'))
 def revision(path):
     text=pathlib.Path(path).read_text(errors='replace')
     response=re.split(r'(?m)^HTTP/\S+ ',text)[-1]
@@ -12,24 +13,45 @@ def revision(path):
     elif modified and length.isdigit():key=('last-modified',modified,length)
     else:return ''
     return hashlib.sha256(repr(key).encode()).hexdigest()[:32]
-def remaining(existing,folder):
+def valid_key(code):
+    return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and
+                (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
+def source_key(url):
+    m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',url)
+    return m.group(1).zfill(14) if m and valid_key(m.group(1).zfill(14)) else ''
+def candidate_codes(folder):
+    """Validate both complete candidate files before reusing or publishing a cache."""
     root=pathlib.Path(folder)
-    if not all((root/n).is_file() for n in FILES):return False
-    with open(existing,newline='',encoding='utf-8') as f:old={r['code'].zfill(14) for r in csv.DictReader(f)}
-    fresh=set()
-    for n in FILES:
-        with (root/n).open(newline='',encoding='utf-8') as f:
-            rd=csv.DictReader(f)
-            if not rd.fieldnames or 'code' not in rd.fieldnames:return False
+    for filename,fields in zip(FILES,HEADERS):
+        with (root/filename).open(newline='',encoding='utf-8') as f:
+            rd=csv.DictReader(f,strict=True)
+            if tuple(rd.fieldnames or ())!=fields:raise ValueError('Unexpected checkpoint columns')
             for r in rd:
+                if None in r or any(v is None for v in r.values()):raise ValueError('Malformed checkpoint row')
                 c=r['code']
-                if not re.fullmatch(r'[0-9]{14}',c):return False
-                if c not in old:fresh.add(c)
-                if len(fresh)>=20000:return True
-    return False
+                if not valid_key(c) or not r['name'].strip() or not r['brand'].strip():raise ValueError('Invalid checkpoint identity')
+                if filename==FILES[0]:
+                    if source_key(r['url'])!=c or not 1<=len(r['ingredients'].strip())<=3500:raise ValueError('Invalid screened checkpoint candidate')
+                elif source_key(r['source_url'])!=c or r['product_type']!='food':
+                    raise ValueError('Invalid identity-only checkpoint candidate')
+                yield c
+def remaining(existing,folder):
+    try:
+        with open(existing,newline='',encoding='utf-8') as f:old={r['code'].zfill(14) for r in csv.DictReader(f)}
+        fresh=set()
+        for code in candidate_codes(folder):
+            if code not in old and len(fresh)<20000:fresh.add(code)
+        return len(fresh)>=20000
+    except (OSError,ValueError,TypeError,KeyError,csv.Error):
+        return False
 def cacheable(before,after,folder):
-    a=revision(before);root=pathlib.Path(folder)
-    return bool(a and a==revision(after) and all((root/n).is_file() for n in FILES) and sum((root/n).stat().st_size for n in FILES)<=200*1024*1024)
+    try:
+        a=revision(before);root=pathlib.Path(folder)
+        if not a or a!=revision(after) or not all((root/n).is_file() for n in FILES) or sum((root/n).stat().st_size for n in FILES)>200*1024*1024:return False
+        for _ in candidate_codes(folder):pass
+        return True
+    except (OSError,ValueError,TypeError,KeyError,csv.Error):
+        return False
 if __name__=='__main__':
     mode=sys.argv[1]
     if mode=='revision':print('revision='+revision(sys.argv[2]))
