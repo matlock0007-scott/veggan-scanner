@@ -373,6 +373,8 @@ jobs:
           SELECT source,code,country,photo_url,photo_source,photo_license,:'run_id'::bigint FROM updated_photos
           ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
           SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes FROM updated_photos;
+          DROP TABLE pg_temp.stage_photos,pg_temp.updated_photos;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
           DO $$ BEGIN IF pg_database_size(current_database())>5368709120 THEN RAISE EXCEPTION 'Storage safety limit exceeded'; END IF; END $$;
           COMMIT;
           SQL
