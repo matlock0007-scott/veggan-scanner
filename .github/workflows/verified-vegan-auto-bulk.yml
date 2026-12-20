@@ -126,10 +126,15 @@ jobs:
           python - <<'PY'
           import csv,re,os
           FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
+          def valid_key(code):
+              return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
+          def source_key(url):
+              m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',url)
+              return m.group(1).zfill(14) if m and valid_key(m.group(1).zfill(14)) else ''
           def choose(rows, old, limit=20000):
               chosen={}; conflicts=set(); skipped=0
               for r in rows:
-                  if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['ingredients'].strip() or len(r['ingredients'].strip())>3500 or not r['url'].startswith('https://world.openfoodfacts.org/product/'):
+                  if not valid_key(r['code']) or source_key(r['url'])!=r['code'] or not r['ingredients'].strip() or len(r['ingredients'].strip())>3500:
                       raise ValueError('Unsafe screened candidate')
                   key=r['code']
                   if key in old: skipped+=1; continue
@@ -144,12 +149,16 @@ jobs:
           def tests():
               b={'code':'0004006381333931','name':'Example','brand':'Test','category':'en:food','ingredients':'water, salt','country':'en:france','url':'https://world.openfoodfacts.org/product/4006381333931','image':'','source_date':''}
               b['code']='04006381333931'
-              a={**b,'code':'04006381333948'}
-              c={**b,'code':'04006381333955'}
+              a={**b,'code':'04006381333948','url':'https://world.openfoodfacts.org/product/4006381333948'}
+              c={**b,'code':'04006381333955','url':'https://world.openfoodfacts.org/product/4006381333955'}
               rows,skipped,conflicts=choose([b,{**b,'country':'en:united-states'},a,c,{**c,'ingredients':'milk'}],{a['code']})
               assert len(rows)==1 and rows[0]['country']=='en:united-states' and skipped==1 and conflicts==1
               assert len(choose([b,a],set(),1)[0])==1
               assert not choose([b],{b['code']})[0]
+              for invalid in ({**b,'code':'00000000000000'},{**b,'code':'04006381333932'},{**b,'url':a['url']},{**b,'url':b['url']+'?spoof=true'}):
+                  try: choose([invalid],set())
+                  except ValueError: pass
+                  else: raise AssertionError('Invalid barcode/source accepted')
               print('PASS: distinct new barcode selection, existing codes, market deduplication, conflicting ingredients, bounded cap')
           if __name__=='__main__':
               tests()
@@ -168,8 +177,8 @@ jobs:
                   for r in reader:
                       if remaining<=0:break
                       if r['code'] in chosen_codes:continue
-                      if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
-                      if r['source_url'].rsplit('/',1)[1].zfill(14)!=r['code']:raise ValueError('Identity source mismatch')
+                      if not valid_key(r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
+                      if source_key(r['source_url'])!=r['code']:raise ValueError('Identity source mismatch')
                       writer.writerow(r);chosen_codes.add(r['code']);remaining-=1
               identity_count=20000-len(rows)-remaining
               selected=len(rows)+identity_count
