@@ -34,14 +34,52 @@ jobs:
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Additional food import eligible: $eligible" >> "$GITHUB_STEP_SUMMARY"
           if [ "$eligible" = yes ]; then
-            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-more-food/existing.txt"
+            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$' ORDER BY 1" > "$RUNNER_TEMP/vv-more-food/existing.txt"
+          fi
+      - name: Resolve exact source revision and full-record key snapshot
+        id: zero_key
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-more-food"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/zero-before" || true
+          revision=$(python scripts/vv_off_checkpoint.py revision "$dir/zero-before")
+          revision="${revision#revision=}"
+          targets=$(sha256sum "$dir/existing.txt" | cut -d' ' -f1)
+          if [[ "$revision" =~ ^[a-f0-9]{32}$ && "$targets" =~ ^[a-f0-9]{64}$ ]]; then
+            printf '%s\n%s\n' "$revision" "$targets" > "$dir/zero-expected.txt"
+            printf 'eligible=yes\nrevision=%s\ntargets=%s\n' "$revision" "$targets" >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=no' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore zero-result proof for exactly the same source and full-record keys
+        id: zero_restore
+        if: steps.zero_key.outputs.eligible == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/vv-more-food/proven-zero.txt
+          key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}
+      - name: Validate zero-result proof
+        id: zero_reuse
+        if: steps.zero_key.outputs.eligible == 'yes'
+        env:
+          ZERO_HIT: ${{ steps.zero_restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-more-food"
+          if [[ "$ZERO_HIT" == true ]] && cmp -s "$dir/zero-expected.txt" "$dir/proven-zero.txt"; then
+            echo 'reuse=yes' >> "$GITHUB_OUTPUT"
+            echo 'Verified prior zero eligible additional-food candidates for identical source revision, rules and full-record keys; skipped source scan and database writes.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            rm -f "$dir/proven-zero.txt"
+            echo 'reuse=no' >> "$GITHUB_OUTPUT"
           fi
       - name: Restore or download shared official source archive
-        if: steps.gate.outputs.eligible == 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.zero_reuse.outputs.reuse != 'yes'
         uses: ./.github/actions/vv-off-export
       - name: Validate and stream official Open Food Facts export
         id: screen
-        if: steps.gate.outputs.eligible == 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.zero_reuse.outputs.reuse != 'yes'
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/vv-more-food/screen.cjs" <<'NODE'
@@ -166,6 +204,28 @@ jobs:
           NODE
           node "$RUNNER_TEMP/vv-more-food/screen.cjs" --test
           gzip -dc "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" | node "$RUNNER_TEMP/vv-more-food/screen.cjs" "$RUNNER_TEMP/vv-more-food"
+      - name: Verify completed zero-result scan and actual archive revision
+        id: zero_save
+        if: steps.zero_key.outputs.eligible == 'yes' && steps.zero_reuse.outputs.reuse != 'yes' && steps.screen.outputs.selected == '0'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-more-food"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/zero-after" || true
+          before=$(python scripts/vv_off_checkpoint.py revision "$dir/zero-before")
+          archive=$(cat "$RUNNER_TEMP/vv-off-archive/archive-revision.txt" 2>/dev/null || true)
+          after=$(python scripts/vv_off_checkpoint.py revision "$dir/zero-after")
+          if [[ "$before" != 'revision=' && "$before" == "$archive" && "$before" == "$after" ]]; then
+            cp "$dir/zero-expected.txt" "$dir/proven-zero.txt"
+            echo 'cacheable=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo 'cacheable=no' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache verified complete zero-result scan
+        if: steps.zero_save.outputs.cacheable == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/vv-more-food/proven-zero.txt
+          key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}
       - name: Import up to 20000 foods across vegan statuses with reliable label evidence
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
