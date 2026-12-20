@@ -90,14 +90,27 @@ jobs:
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv
           key: vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
+      - name: Validate complete restored USDA candidate cache
+        id: cache_validation
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          if python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"; then
+            echo 'reuse=yes' >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$RUNNER_TEMP/vv-usda/candidates.csv"
+            echo '::warning::Invalid USDA candidate cache; rebuilding from official source.'
+            echo 'reuse=no' >> "$GITHUB_OUTPUT"
+          fi
       - name: Screen official USDA release once per revision
-        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache_validation.outputs.reuse != 'yes'
         env:
           USDA_ARCHIVE: ${{ steps.release.outputs.url }}
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 1800 "$USDA_ARCHIVE" -o "$RUNNER_TEMP/vv-usda/release.zip"
           python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
+          python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"
           rm "$RUNNER_TEMP/vv-usda/release.zip"
       - name: Select genuinely new distinct USDA barcodes
         id: select
