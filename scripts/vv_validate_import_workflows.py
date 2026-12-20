@@ -139,6 +139,9 @@ def main(root=ROOT):
         source = writer['run']
         assert 'ON_ERROR_STOP=1' in source and 'set -euo pipefail' in source
         assert source.count('BEGIN;') == 1 and source.count('COMMIT;') == 1
+        for sql in re.findall(r'(?mi)^DO\s+[^\n]+', source):
+            m = re.fullmatch(r'DO\s+(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)\s+.+\s+\1;', sql)
+            assert m, f'{filename}: invalid PL/pgSQL dollar delimiter: {sql}'
         assert '5368709120' in source and 'RAISE EXCEPTION' in source
         # Check persistent database capacity only after all private staging tables
         # have been dropped, but still inside the same guarded transaction.
