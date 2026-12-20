@@ -88,8 +88,8 @@ jobs:
           path: |
             ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
             ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
-          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-
+          key: vv-off-screen-v2-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-bulk.yml','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vv-off-screen-v2-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-bulk.yml','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-
       - name: Determine if checkpoint has a full new batch remaining
         if: steps.gate.outputs.eligible == 'yes'
         id: checkpoint
@@ -116,7 +116,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
             ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
-          key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vv-off-screen-v2-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-bulk.yml','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Prepare genuinely new distinct screened barcode batch
         id: select
         if: steps.gate.outputs.eligible == 'yes'
