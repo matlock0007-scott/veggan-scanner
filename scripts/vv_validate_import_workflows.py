@@ -195,6 +195,23 @@ def main(root=ROOT):
     assert 'FORCE_NOT_NULL(country)' in photo_writer
     assert 'new_identity_photos' in photo_writer
     subprocess.run(['node', str(root/'scripts'/'vv_test_identity_photos.cjs')],cwd=root,check=True)
+    # Non-food preview tests run against its actual embedded parser without downloading.
+    universal_path = root / '.github' / 'workflows' / 'verified-vegan-universal-catalog-preview.yml'
+    universal = yaml.safe_load(universal_path.read_text())
+    assert set(universal['on']) == {'workflow_dispatch','schedule'}
+    universal_steps = [s for job in universal['jobs'].values() for s in job['steps']]
+    count += syntax(universal_steps, universal_path.name)
+    preview_source = next(s['run'] for s in universal_steps if 'prepare identity-only candidates' in s.get('name',''))
+    preview_match = re.search(r"(?ms)^cat > .*? <<'PY'\n(.*?)^PY$",preview_source)
+    assert preview_match, 'Non-food preview parser not found'
+    source = preview_match.group(1)
+    assert source.count('summary={}; conflicts=set(); all_rows={}') == 1
+    fixtures = source.split('summary={}; conflicts=set(); all_rows={}')[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp=Path(tmp); keys=tmp/'existing.txt'; keys.write_text('')
+        test=tmp/'test.py'; test.write_text(fixtures)
+        subprocess.run([sys.executable,str(test),str(tmp),str(keys)],check=True)
+    print('PASS: non-food source-specific front photo, direct/selected metadata, exact barcode and revision fixtures; no download or database writes')
     # The strict additional-food classifier uses the actual checked-out app's
     # original classifier; run all its --test fixtures, no source or DB access.
     strict_path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
