@@ -40,6 +40,9 @@ def build(archive,output):
         with out.open('w',newline='',encoding='utf-8') as f:
             w=csv.DictWriter(f,fieldnames=FIELDS,extrasaction='ignore');w.writeheader();w.writerows(chosen[k] for k in sorted(chosen))
         print(f'Screened {len(chosen)} USDA identities, held {len(conflicts)} conflicting formulations')
+def valid_key(code):
+    return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and
+                (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
 def select(source,existing,output,limit=20000):
     old={r['code'].zfill(14) for r in csv.DictReader(open(existing,newline='',encoding='utf-8'))}
     count=0;seen=set()
@@ -49,7 +52,7 @@ def select(source,existing,output,limit=20000):
             if count>=limit:break
             c=r['code']
             if c in old or c in seen:continue
-            if not re.fullmatch(r'[0-9]{14}',c) or not r['name'].strip() or not r['brand'].strip() or not r['ingredients'].strip() or not re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']):raise RuntimeError('Invalid cached USDA candidate')
+            if not valid_key(c) or not 1<=len(r['name'].strip())<=300 or not 1<=len(r['brand'].strip())<=200 or not 1<=len(r['ingredients'].strip())<=3500 or not re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']):raise RuntimeError('Invalid cached USDA candidate')
             wr.writerow(r);seen.add(c);count+=1
     print(f'Selected {count} genuinely new USDA barcodes')
 if __name__=='__main__':
