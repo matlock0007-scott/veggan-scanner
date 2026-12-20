@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vv-images"
           cd "$RUNNER_TEMP/vv-images"
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
-          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='') TO 'missing.csv' WITH (FORMAT csv, HEADER true)
+          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='' ORDER BY 1,2,3,4,5,6) TO 'missing.csv' WITH (FORMAT csv, HEADER true)
           SQL
           python - <<'PY'
           import csv,os
@@ -64,12 +64,50 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f: f.write(f'count={n}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as f: f.write(f'{n} catalog rows have missing photos.\n')
           PY
-      - name: Restore or download shared official source archive
+      - name: Identify source revision and exact missing-target snapshot
+        id: empty_key
         if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-images"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/empty-before" || true
+          revision=$(python scripts/vv_off_checkpoint.py revision "$dir/empty-before")
+          revision="${revision#revision=}"
+          targets=$(sha256sum "$dir/missing.csv" | cut -d' ' -f1)
+          if [[ "$revision" =~ ^[a-f0-9]{32}$ && "$targets" =~ ^[a-f0-9]{64}$ ]]; then
+            printf '%s\n%s\n' "$revision" "$targets" > "$dir/empty-expected.txt"
+            printf 'eligible=yes\nrevision=%s\ntargets=%s\n' "$revision" "$targets" >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=no' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore verified zero-match marker for identical source and targets
+        id: empty_restore
+        if: steps.empty_key.outputs.eligible == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/vv-images/proven-empty.txt
+          key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
+      - name: Verify restored zero-match marker
+        id: empty_reuse
+        if: steps.empty_key.outputs.eligible == 'yes'
+        env:
+          EMPTY_HIT: ${{ steps.empty_restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-images"
+          if [[ "$EMPTY_HIT" == true ]] && cmp -s "$dir/empty-expected.txt" "$dir/proven-empty.txt"; then
+            echo 'reuse=yes' >> "$GITHUB_OUTPUT"
+            echo 'Verified zero eligible photo matches for identical source revision and target snapshot; no source download or database writes needed.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            rm -f "$dir/proven-empty.txt"
+            echo 'reuse=no' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore or download shared official source archive
+        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
         uses: ./.github/actions/vv-off-export
       - name: Discover missing photos using current official image metadata
         id: screen
-        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
+        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-images"
@@ -251,6 +289,28 @@ jobs:
           if not seen:
               print('Zero eligible photo candidates; no database writes needed. See summary.json for rejection counts.')
           PY
+      - name: Verify unchanged photo source before caching zero-match result
+        id: empty_save
+        if: steps.empty_key.outputs.eligible == 'yes' && steps.empty_reuse.outputs.reuse != 'yes' && steps.screen.outputs.selected == '0'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-images"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/empty-after" || true
+          before=$(python scripts/vv_off_checkpoint.py revision "$dir/empty-before")
+          archive=$(python scripts/vv_off_checkpoint.py revision "$RUNNER_TEMP/vv-off-archive/before")
+          after=$(python scripts/vv_off_checkpoint.py revision "$dir/empty-after")
+          if [[ "$before" != 'revision=' && "$before" == "$archive" && "$before" == "$after" ]]; then
+            cp "$dir/empty-expected.txt" "$dir/proven-empty.txt"
+            echo 'cacheable=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo 'cacheable=no' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache a complete verified zero-match photo result
+        if: steps.empty_save.outputs.cacheable == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/vv-images/proven-empty.txt
+          key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
       - name: Fill empty photos only and retain attribution
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
@@ -289,7 +349,7 @@ jobs:
           SQL
           cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != ''
+        if: always() && steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
         with:
           name: verified-vegan-automated-photo-results
           path: ${{ runner.temp }}/vv-images/output/
