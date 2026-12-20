@@ -1,0 +1,14 @@
+name: Verified Vegan one-time identity photo import
+'on':
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verified-vegan-photo-capacity-launch.yml'
+permissions:
+  contents: read
+jobs:
+  photo-once:
+    if: github.event.head_commit.message == 'Start first guarded identity-catalog photo import'
+    uses: ./.github/workflows/verified-vegan-auto-photos.yml
+    secrets:
+      VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
