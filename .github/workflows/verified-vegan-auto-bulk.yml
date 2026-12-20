@@ -1,6 +1,10 @@
 name: Verified Vegan automated bulk import
 'on':
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      VV_DATABASE_URL:
+        required: true
   schedule:
     - cron: '37 * * * *'
 permissions:
