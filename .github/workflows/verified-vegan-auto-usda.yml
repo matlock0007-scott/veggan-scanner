@@ -157,6 +157,8 @@ jobs:
           ) INSERT INTO inserted SELECT code FROM added;
           SELECT count(DISTINCT code) AS new_unique_usda_barcodes FROM inserted;
           SELECT count(*) AS total_catalog_barcodes FROM (SELECT code FROM known UNION SELECT code FROM inserted) x;
+          DROP TABLE pg_temp.stage_usda,pg_temp.known,pg_temp.inserted;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
           DO $$ BEGIN IF pg_database_size(current_database()) > 5368709120 THEN RAISE EXCEPTION 'Capacity ceiling; rolled back'; END IF; END $$;
           COMMIT;
           SQL
