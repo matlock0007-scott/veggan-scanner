@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-existing.txt"
+          psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code::text FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$'" > "$RUNNER_TEMP/vv-existing.txt"
       - name: Download official non-food exports and prepare identity-only candidates
         run: |
           set -euo pipefail
@@ -56,11 +56,18 @@ jobs:
               except ValueError: pass
               return ''
           def candidate(p,kind,domain):
-              raw=txt(p.get('code'),100)
+              raw=p.get('code')
+              if not isinstance(raw,str): return None
+              raw=raw.strip()
               code=gtin(raw)
-              name=txt(p.get('product_name_en') or p.get('product_name'),300)
-              brand=txt(p.get('brands'),200)
-              if not code or not name: return None
+              name=p.get('product_name_en') or p.get('product_name')
+              brand=p.get('brands')
+              if not isinstance(name,str) or not isinstance(brand,str): return None
+              name=name.strip(); brand=brand.strip()
+              absent={'unknown','unbranded','none','n/a','not available','unnamed'}
+              if not code or not 1<=len(name)<=300 or not 1<=len(brand)<=200: return None
+              if re.search(r'[\x00-\x1f\x7f]',name+brand) or name.casefold() in absent or brand.casefold() in absent: return None
+              if str(p.get('obsolete') or '').strip().lower() in {'1','true','yes'}: return None
               if p.get('product_type') and p['product_type']!=kind: return None
               return dict(code=code,source_code=raw,product_type=kind,name=name,brand=brand,category=txt(p.get('categories'),600),ingredients=txt(p.get('ingredients_text_en') or p.get('ingredients_text'),8000),materials=txt(p.get('materials') or p.get('materials_text'),4000),language='en' if p.get('ingredients_text_en') else txt(p.get('lang') or p.get('lc'),20),image_url=photo(p.get('image_front_url') or p.get('image_url')),source_url='https://world.'+domain+'.org/product/'+raw,source_name=domain,source_data_license='ODbL-1.0 / DbCL-1.0 (confirm before publication)',image_license='CC BY-SA (verify version and attribution before publication)',status='Needs Verification')
           assert gtin('3560070791460')=='03560070791460'
@@ -68,8 +75,11 @@ jobs:
           assert not gtin('00000000')
           assert not gtin(3560070791460)
           assert not photo('https://evil.invalid/a')
-          assert candidate({'code':'3560070791460','product_name':'Milk lotion'},'beauty','openbeautyfacts')['status']=='Needs Verification'
-          assert candidate({'code':'3560070791460','product_name':'x','product_type':'food'},'beauty','openbeautyfacts') is None
+          assert candidate({'code':'3560070791460','product_name':'Milk lotion','brands':'Fixture'},'beauty','openbeautyfacts')['status']=='Needs Verification'
+          assert candidate({'code':'3560070791460','product_name':'x','brands':'Fixture','product_type':'food'},'beauty','openbeautyfacts') is None
+          fixture={'code':'3560070791460','product_name':'Milk lotion','brands':'Fixture','product_type':'beauty'}
+          for bad in ({'brands':''},{'brands':'Unknown'},{'product_name':'x'*301},{'brands':'x'*201},{'product_name':'Bad\x00name'},{'obsolete':'1'},{'code':'000000000000'}):
+              assert candidate({**fixture,**bad},'beauty','openbeautyfacts') is None,bad
           fields=['code','source_code','product_type','name','brand','category','ingredients','materials','language','image_url','source_url','source_name','source_data_license','image_license','status']
           def options(domain):
               return [
@@ -108,7 +118,7 @@ jobs:
                           row=candidate(p,kind,domain)
                           if not row: counts['invalid_or_missing_identity']+=1; continue
                           code=row['code']
-                          if code in EXIST: counts['already_in_food_or_approved_catalog']+=1; continue
+                          if code in EXIST: counts['already_in_known_catalog']+=1; continue
                           if code in bad: continue
                           if code in trial:
                               if (trial[code]['name'].casefold(),trial[code]['brand'].casefold())!=(row['name'].casefold(),row['brand'].casefold()):
