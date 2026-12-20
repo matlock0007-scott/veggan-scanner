@@ -2,6 +2,7 @@
 """Read-only checks for recurring Verified Vegan imports. Never starts an import."""
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,29 @@ def main(root=ROOT):
     ns['tests']()
     print('PASS: hourly OFF preview dependency and isolated source-screen fixtures')
     subprocess.run([sys.executable, str(root/'scripts'/'vv_test_off_checkpoint.py')], check=True)
+    # Both the USDA and OFF writers recover this original importer. Test the
+    # actual shared classifier and source ZIP/TSV fixtures in a temporary copy.
+    with tempfile.TemporaryDirectory() as tmp:
+        sandbox = Path(tmp)
+        for name in ('index.html','.github/workflows/verified-vegan-bulk.yml',
+                     'scripts/vv_prepare_usda.py','scripts/vv_build_shared_screen.py'):
+            target = sandbox / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, target)
+        subprocess.run([sys.executable, '-c',
+            "import sys; sys.path.insert(0,'scripts'); from vv_prepare_usda import recover; recover()"],
+            cwd=sandbox, check=True)
+        cache_fixture = """import sys
+sys.path.insert(0,'scripts')
+from vv_prepare_usda import valid_row
+b=dict(code='04006381333931',name='Example food',brand='Fixture',category='other',ingredients='water, salt',country='en:united-states',url='https://fdc.nal.usda.gov/food-details/1/nutrients',image='',source_date='2026-10-29')
+assert valid_row(b)
+for patch in ({'name':'Unknown'},{'brand':'Unbranded'},{'name':'Bad'+chr(127)+'name'},{'brand':'Bad'+chr(133)+'brand'},{'ingredients':'a'*3501}):
+    assert not valid_row(b|patch)
+print('PASS: USDA cached identity and bounded ingredient fixtures')
+"""
+        subprocess.run([sys.executable,'-c',cache_fixture],cwd=sandbox,check=True)
+    print('PASS: recovered original importer, actual app classifier and source archive fixtures')
     action = yaml.safe_load((root / '.github' / 'actions' / 'vv-off-export' / 'action.yml').read_text())
     assert action['runs']['using'] == 'composite'
     count += syntax(action['runs']['steps'], 'vv-off-export')
