@@ -106,12 +106,38 @@ jobs:
             rm -f "$dir/proven-empty.txt"
             echo 'reuse=no' >> "$GITHUB_OUTPUT"
           fi
+      - name: Restore bounded exact-source photo candidate checkpoint
+        id: photo_checkpoint
+        continue-on-error: true
+        if: steps.empty_key.outputs.eligible == 'yes' && steps.empty_reuse.outputs.reuse != 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/vv-images/photo-checkpoint/
+          key: vv-photo-candidates-v1-${{ steps.empty_key.outputs.revision }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vv-photo-candidates-v1-${{ steps.empty_key.outputs.revision }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}-
+      - name: Validate checkpoint and reselect exact current missing targets
+        id: photo_reuse
+        if: steps.empty_key.outputs.eligible == 'yes' && steps.empty_reuse.outputs.reuse != 'yes'
+        env:
+          PHOTO_REVISION: ${{ steps.empty_key.outputs.revision }}
+          PHOTO_RULES: ${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
+          PHOTO_MATCHED_KEY: ${{ steps.photo_checkpoint.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-images"
+          if [[ -n "$PHOTO_MATCHED_KEY" ]]; then
+            python scripts/vv_photo_checkpoint.py select "$dir" "$PHOTO_REVISION" "$PHOTO_RULES" >> "$GITHUB_OUTPUT"
+          else
+            echo 'reuse=no' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore or download shared official source archive
-        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes' && steps.photo_reuse.outputs.reuse != 'yes'
         uses: ./.github/actions/vv-off-export
       - name: Discover missing photos using current official image metadata
         id: screen
         if: steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
+        env:
+          PHOTO_REUSE: ${{ steps.photo_reuse.outputs.reuse }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-images"
@@ -353,6 +379,12 @@ jobs:
               local_tests()
               run(*sys.argv[1:])
           PYTHON
+          if [[ "$PHOTO_REUSE" == yes ]]; then
+            mkdir -p output
+            echo 'Verified unchanged source and rules; exact current missing-target checkpoint selected 20,000 rows. No source download.' | tee output/checkpoint-result.txt >> "$GITHUB_STEP_SUMMARY"
+            echo 'selected=20000' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           python match.py missing.csv "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" output
           cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
           cd "$RUNNER_TEMP/vv-images"
@@ -414,6 +446,23 @@ jobs:
         with:
           path: ${{ runner.temp }}/vv-images/proven-empty.txt
           key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
+      - name: Prove source and build bounded photo checkpoint
+        id: photo_save
+        if: steps.empty_key.outputs.eligible == 'yes' && steps.photo_reuse.outputs.reuse != 'yes' && steps.screen.outputs.selected == '20000'
+        env:
+          PHOTO_RULES: ${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-images"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --head --max-time 45 https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz > "$dir/photo-after" || true
+          python scripts/vv_photo_checkpoint.py build "$dir" "$dir/empty-before" "$dir/photo-after" "$RUNNER_TEMP/vv-off-archive/archive-revision.txt" "$PHOTO_RULES" >> "$GITHUB_OUTPUT"
+      - name: Save complete verified bounded photo checkpoint
+        continue-on-error: true
+        if: steps.photo_save.outputs.cacheable == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/vv-images/photo-checkpoint/
+          key: ${{ steps.photo_checkpoint.outputs.cache-primary-key }}
       - name: Fill empty photos only and retain attribution
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
@@ -467,3 +516,4 @@ jobs:
           name: verified-vegan-automated-photo-results
           path: ${{ runner.temp }}/vv-images/output/
           retention-days: 7
+
