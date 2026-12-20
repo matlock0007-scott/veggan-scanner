@@ -56,6 +56,23 @@ def build(archive,output):
 def valid_key(code):
     return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and
                 (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
+def valid_row(r):
+    if None in r or any(v is None for v in r.values()):return False
+    return bool(valid_key(r['code']) and 1<=len(r['name'].strip())<=300 and
+                1<=len(r['brand'].strip())<=200 and 1<=len(r['ingredients'].strip())<=3500 and
+                re.fullmatch(r'en:[a-z][a-z-]+',r['country']) and
+                r['country'] not in {'en:world','en:unknown','en:international','en:other','en:unspecified'} and
+                re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']) and not r['image'])
+def validate(source):
+    seen=set()
+    with open(source,newline='',encoding='utf-8') as f:
+        rd=csv.DictReader(f,strict=True)
+        if rd.fieldnames!=FIELDS:raise RuntimeError('Invalid USDA candidate headers')
+        for r in rd:
+            if not valid_row(r) or r['code'] in seen:raise RuntimeError('Invalid or duplicate USDA cached candidate')
+            seen.add(r['code'])
+    if not seen:raise RuntimeError('Empty USDA source candidate cache')
+    print(f'Validated {len(seen)} complete USDA candidate records')
 def select(source,existing,output,limit=20000):
     old={r['code'].zfill(14) for r in csv.DictReader(open(existing,newline='',encoding='utf-8'))}
     count=0;seen=set()
@@ -65,10 +82,11 @@ def select(source,existing,output,limit=20000):
             if count>=limit:break
             c=r['code']
             if c in old or c in seen:continue
-            if not valid_key(c) or not 1<=len(r['name'].strip())<=300 or not 1<=len(r['brand'].strip())<=200 or not 1<=len(r['ingredients'].strip())<=3500 or not re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']):raise RuntimeError('Invalid cached USDA candidate')
+            if not valid_row(r):raise RuntimeError('Invalid cached USDA candidate')
             wr.writerow(r);seen.add(c);count+=1
     print(f'Selected {count} genuinely new USDA barcodes')
 if __name__=='__main__':
     if sys.argv[1]=='build':build(*sys.argv[2:])
+    elif sys.argv[1]=='validate':validate(*sys.argv[2:])
     elif sys.argv[1]=='select':select(*sys.argv[2:])
     else:raise SystemExit('Unknown mode')
