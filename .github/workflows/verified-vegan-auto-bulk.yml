@@ -118,12 +118,13 @@ jobs:
             ${{ runner.temp }}/vv-full-international/output/identity-only-candidates.csv
           key: vv-off-screen-v1-${{ steps.revision.outputs.revision }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','.github/workflows/verified-vegan-full-international-preview.yml','.github/workflows/verified-vegan-auto-bulk.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Prepare genuinely new distinct screened barcode batch
+        id: select
         if: steps.gate.outputs.eligible == 'yes'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vv-full-international/output"
           python - <<'PY'
-          import csv,re
+          import csv,re,os
           FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
           def choose(rows, old, limit=20000):
               chosen={}; conflicts=set(); skipped=0
@@ -170,10 +171,15 @@ jobs:
                       if not re.fullmatch(r'[0-9]{14}',r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
                       if r['source_url'].rsplit('/',1)[1].zfill(14)!=r['code']:raise ValueError('Identity source mismatch')
                       writer.writerow(r);chosen_codes.add(r['code']);remaining-=1
-              print(f'Selected {len(rows)} distinct screened codes and {20000-len(rows)-remaining} identity-only codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
+              identity_count=20000-len(rows)-remaining
+              selected=len(rows)+identity_count
+              print(f'Selected {len(rows)} distinct screened codes and {identity_count} identity-only codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
+              with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f: f.write(f'selected={selected}\n')
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as f: f.write(f'Selected {selected} new screened or identity-only barcode candidates.\n')
+              if not selected: print('No new eligible barcode candidates; skipping database writes.')
           PY
       - name: Append screened candidates without replacing existing products
-        if: steps.gate.outputs.eligible == 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.select.outputs.selected != '0' && steps.select.outputs.selected != ''
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
