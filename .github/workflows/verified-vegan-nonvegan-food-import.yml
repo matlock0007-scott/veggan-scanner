@@ -29,7 +29,7 @@ jobs:
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
           mkdir -p "$RUNNER_TEMP/vv-more-food"
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 5368709120 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 5368709120 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<5000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Additional food import eligible: $eligible" >> "$GITHUB_STEP_SUMMARY"
@@ -263,7 +263,7 @@ jobs:
             WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code AND e.has_full_record)
             AND NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=s.code AND (lower(btrim(i.name))<>lower(btrim(s.name)) OR lower(btrim(i.brand))<>lower(btrim(s.brand))))
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known_codes)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,5000000-count(*))) FROM known_codes)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO added_codes SELECT code FROM added;
           SELECT count(*) AS new_unique_barcodes FROM added_codes a WHERE NOT EXISTS (SELECT 1 FROM known_codes k WHERE k.code=a.code);
