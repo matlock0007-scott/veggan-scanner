@@ -32,9 +32,9 @@ jobs:
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
           size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'SELECT pg_database_size(current_database())')
           [[ "$size" =~ ^[0-9]+$ ]]
-          if (( size >= 6*1024*1024*1024 )); then
+          if (( size >= 5*1024*1024*1024 )); then
             echo 'eligible=no' >> "$GITHUB_OUTPUT"
-            echo 'Photo import skipped: 6 GiB capacity ceiling reached.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Photo import skipped: 5 GiB capacity ceiling reached.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'eligible=yes' >> "$GITHUB_OUTPUT"
           fi
@@ -325,7 +325,7 @@ jobs:
           SET LOCAL lock_timeout='30s';
           SET LOCAL statement_timeout='5min';
           LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
-          DO $$ BEGIN IF pg_database_size(current_database())>=6*1024*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database())>=5*1024*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
@@ -344,7 +344,7 @@ jobs:
           SELECT source,code,country,photo_url,photo_source,photo_license,:'run_id'::bigint FROM updated_photos
           ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
           SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes FROM updated_photos;
-          DO $$ BEGIN IF pg_database_size(current_database())>6*1024*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit exceeded'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database())>5*1024*1024*1024 THEN RAISE EXCEPTION 'Storage safety limit exceeded'; END IF; END $$;
           COMMIT;
           SQL
           cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"

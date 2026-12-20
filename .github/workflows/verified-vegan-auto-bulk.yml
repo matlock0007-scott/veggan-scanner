@@ -31,10 +31,10 @@ jobs:
           set -euo pipefail
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 6*1024*1024*1024 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 5*1024*1024*1024 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
-          echo "Bulk import eligible: $eligible (3 million target; 6 GiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Bulk import eligible: $eligible (3 million target; 5 GiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
       - name: Recover existing international screening steps
         if: steps.gate.outputs.eligible == 'yes'
         run: |
@@ -201,7 +201,7 @@ jobs:
           SET LOCAL lock_timeout='10s';
           SET LOCAL statement_timeout='5min';
           LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda, public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
-          DO $$ BEGIN IF pg_database_size(current_database()) >= 6*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database soft limit reached'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database()) >= 5*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off AS SELECT code,name,brand,category,ingredients,country,url,image,source_date FROM public.vv_bulk_off WITH NO DATA;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE known_codes AS SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) x WHERE code ~ '^[0-9]{8,14}$';
@@ -234,7 +234,7 @@ jobs:
           SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted UNION SELECT code FROM inserted_identity) x;
           DROP TABLE stage_off, known_codes, stage_identity, selected_codes, inserted, inserted_identity;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 6*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 5*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
           SELECT 'Import transaction committed successfully' AS import_status;
           SQL

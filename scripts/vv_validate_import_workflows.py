@@ -58,7 +58,7 @@ def main(root=ROOT):
         source = writer['run']
         assert 'ON_ERROR_STOP=1' in source and 'set -euo pipefail' in source
         assert source.count('BEGIN;') == 1 and source.count('COMMIT;') == 1
-        assert '6*1024*1024*1024' in source and 'RAISE EXCEPTION' in source
+        assert '5*1024*1024*1024' in source and 'RAISE EXCEPTION' in source
         assert 'steps.gate.outputs.eligible' in writer['if']
         assert ('selected' in writer['if'] or 'rows' in writer['if']), f'{filename}: empty-batch gate missing'
         print(f'PASS: {filename}: schedule, writer exclusion, capacity and empty-batch protections')
