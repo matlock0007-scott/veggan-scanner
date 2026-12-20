@@ -35,10 +35,10 @@ jobs:
           set -euo pipefail
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 5368709120 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 5368709120 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<5000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
-          echo "Bulk import eligible: $eligible (3 million target; 5 GiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Bulk import eligible: $eligible (5 million target; 5 GiB soft stop)." >> "$GITHUB_STEP_SUMMARY"
       - name: Recover existing international screening steps
         if: steps.gate.outputs.eligible == 'yes'
         run: |
@@ -216,7 +216,7 @@ jobs:
           CREATE UNIQUE INDEX ON known_codes(code);
           CREATE TEMP TABLE stage_identity AS SELECT code,name,brand,product_type,label_language,source_url,source_date,country FROM public.vv_catalog_identity WITH NO DATA;
           \copy stage_identity(code,name,brand,product_type,label_language,source_url,source_date,country) FROM 'bounded-identity.csv' WITH (FORMAT csv, HEADER true)
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(80000,3000000-count(*))) FROM known_codes);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(80000,5000000-count(*))) FROM known_codes);
           CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
@@ -232,7 +232,7 @@ jobs:
             INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date,country)
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.product_type,s.label_language,s.source_url,s.source_date,s.country FROM stage_identity s
             WHERE NOT EXISTS (SELECT 1 FROM known_codes k WHERE k.code=s.code) AND NOT EXISTS (SELECT 1 FROM inserted i WHERE lpad(i.code,14,'0')=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(80000-(SELECT count(*) FROM inserted),3000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(80000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO inserted_identity SELECT code FROM added;
           SELECT count(*) AS new_identity_only_codes FROM inserted_identity;
