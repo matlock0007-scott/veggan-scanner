@@ -172,15 +172,24 @@ jobs:
                       for lang in [language,'en',*sorted(values)]: urls.append(values.get(lang))
               for u in urls:
                   if isinstance(u,str) and photo_url(code,u): return u
-              # OFF JSONL exports include selected-image revision metadata; construct the documented URL from real image revision.
+              # Product schema 1002 stores current selections under images.selected.front.<language>
+              # (older exports store front_<language> directly in images). Require actual
+              # selected front metadata, revision and 400px size, never a raw uploaded image.
               images=r.get('images')
               if not isinstance(images,dict):return ''
+              if 'selected' in images:
+                  selected=images['selected']
+                  front=selected.get('front') if isinstance(selected,dict) else None
+                  front_entries={f'front_{lang}':data for lang,data in front.items()
+                      if isinstance(lang,str) and re.fullmatch(r'[a-z]{2,3}',lang) and isinstance(data,dict)} if isinstance(front,dict) else {}
+              else:
+                  front_entries={k:v for k,v in images.items() if isinstance(k,str) and re.fullmatch(r'front(?:_[a-z]{2,3})?',k) and isinstance(v,dict)}
               folder=code if len(code)==8 else '/'.join((code[:3],code[3:6],code[6:9],code[9:]))
-              names=sorted(k for k,v in images.items() if isinstance(k,str) and re.fullmatch(r'front(?:_[a-z]{2,3})?',k) and isinstance(v,dict))
+              names=sorted(front_entries)
               preferred=[f"front_{r.get('lang','')}",'front_en','front',*names]
               for name in dict.fromkeys(preferred):
-                  if name not in names:continue
-                  data=images[name]; revision=str(data.get('rev',''))
+                  if name not in front_entries:continue
+                  data=front_entries[name]; revision=str(data.get('rev',''))
                   if not re.fullmatch(r'[0-9]{1,12}',revision) or int(revision)<=0:continue
                   sizes=data.get('sizes',{})
                   if not isinstance(sizes,dict) or not isinstance(sizes.get('400'),dict):continue
@@ -256,6 +265,16 @@ jobs:
               assert candidate_photo(code,{**b,'image_front_url':url})==url
               assert candidate_photo(code,{**b,'selected_images':{'front':{'display':{'en':url}}}})==url
               assert candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{'400':{'w':400,'h':300}}}}})==url
+              nested={'rev':'2','sizes':{'400':{'w':400,'h':300}}}
+              assert candidate_photo(code,{**b,'images':{'selected':{'front':{'en':nested}}}})==url
+              assert candidate_photo(code,{**b,'images':{'selected':{'front':{'fr':nested,'en':nested}}}})==url
+              assert candidate_photo(code,{**b,'lang':'fr','images':{'selected':{'front':{'fr':nested,'en':nested}}}})==url.replace('front_en','front_fr')
+              assert not candidate_photo(code,{**b,'images':{'uploaded':{'1':nested},'selected':{'ingredients':{'en':nested}}}})
+              assert not candidate_photo(code,{**b,'images':{'selected':{'front':{'en':{'rev':'2','sizes':{}}}}}})
+              assert not candidate_photo(code,{**b,'images':{'selected':{'front':{'en':{'rev':'0','sizes':{'400':{}}}}}}})
+              assert not candidate_photo(code,{**b,'images':{'selected':{'front':{'en/evil':nested}}}})
+              assert not candidate_photo(code,{**b,'images':{'selected':{},'front_en':nested}})
+              assert not candidate_photo(code,{**b,'images':{'selected':{'front':[]}}})
               assert not candidate_photo(code,{**b,'image_front_url':url.replace('3931','3932')})
               assert not candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{}}}})
               assert source_matches('https://fr.openfoodfacts.org/product/'+code+'/jus-de-pomme',code)
@@ -282,6 +301,18 @@ jobs:
                       for rows in ([good,bad],[bad,good]):
                           records,stats=screen(rows)
                           assert not records and stats['ambiguous_rows_excluded']==1
+                  modern={**b,'images':{'selected':{'front':{'en':nested}}}}
+                  records,stats=screen([modern])
+                  assert len(records)==1 and records[0]['photo_url']==url
+                  records,stats=screen([{**modern,'product_name':'Wrong name'}])
+                  assert not records and stats['identity_rejections']==1
+                  for rows in ([good,modern],[modern,good]):
+                      records,stats=screen(rows)
+                      assert len(records)==1 and records[0]['photo_url']==url
+                  modern_conflict={**b,'images':{'selected':{'front':{'en':{**nested,'rev':'3'}}}}}
+                  for rows in ([modern,modern_conflict],[modern_conflict,modern]):
+                      records,stats=screen(rows)
+                      assert not records and stats['ambiguous_rows_excluded']==1
                   records,stats=screen([good,{**b,'product_name':'Wrong name','brands':'Wrong brand'}])
                   assert not records and stats['off_name_mismatch']==stats['off_brand_mismatch']==stats['off_identity_rejections']==1
                   assert stats['off_target_occurrences_with_image']==1 and stats['off_target_occurrences_without_image']==1
