@@ -1,0 +1,10 @@
+# Verified Vegan audit continuation — findings 87–88
+December 20, 2026 Pacific
+
+**87 — conflicting source occurrences in the photo matcher.** The old matcher ignored obsolete or non-food duplicate occurrences and skipped identity-mismatched entries before marking a target conflicted, including duplicates without usable front photos. A previous or later matching photo could therefore survive a contradictory identity. Hold affected target rows across source occurrence order, including obsolete/non-food, identity/provenance conflicts and different valid photo revisions. A consistent identity without a front image does not count as contradictory evidence.
+
+**88 — malformed source metadata could abort photo scanning.** An integer-looking barcode was coerced to text for the first check, then passed to a direct string method; malformed brand/language metadata or excessively long image revisions could also raise exceptions. Require source barcode strings and ASCII digits (preserving checksum), reject non-string identity fields, handle malformed language metadata and constrain numeric image revisions. Preserve official host/path/exact barcode provenance requirements and all existing photo attribution rules. No image guesses or changes to existing images.
+
+Commit 7abbe3cb implements both; c25f5995 runs the real embedded photo matcher regression tests in the read-only GitHub validator. Local verification: all 42 syntax checks, archive/preview fixtures, and photo test group passed, including both duplicate orders, consistent no-image duplicates, malformed fields, mismatched barcode and source provenance. Exact committed file readback verified. CI 50647066310 and 50647067939 pending at handoff. Live execution still needs verification.
+
+No app/scanner/front page, production records, source licenses, schedule, shared writer lock, 20,000 photo batch cap, proven 80,000 bulk cap, billing, or 5 GiB safety ceiling changed. Latest verified catalog remains 640,528 distinct barcodes after the successful 80,000 import; additional food run 50643036639 was still screening at last observation. Do not interrupt or overlap. Next audit finding #89.
