@@ -102,8 +102,10 @@ jobs:
           }
           function gtin(code){if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(code)||!/[1-9]/.test(code))return false;let sum=0;for(let i=code.length-2,m=3;i>=0;i--,m=4-m)sum+=Number(code[i])*m;return (10-sum%10)%10===Number(code.at(-1));}
           function normalize(r){
-           const code=String(r.code||'').trim(),name=String(r.name||'').trim(),brand=String(r.brand||'').trim(),country=String(r.country||''),dataset=r.dataset;
-           if(!gtin(code)||!name||name.length>300||!brand||brand.length>200||!/^en:[a-z][a-z-]+$/.test(country)||['en:world','en:unknown','en:international','en:other','en:unspecified'].includes(country))return null;
+           if(!r||typeof r.code!=='string'||typeof r.name!=='string'||typeof r.brand!=='string'||typeof r.ingredients!=='string')return null;
+           const code=r.code.trim(),name=r.name.trim(),brand=r.brand.trim(),country=String(r.country||''),dataset=r.dataset;
+           if(!gtin(code)||!name||name.length>300||!brand||brand.length>200||/[\u0000-\u001f\u007f-\u009f]/.test(name+brand)||/^(?:mix|product|food|item|unknown|unnamed|not available|n\/a)$/i.test(name)||/^(?:unknown|unbranded|not available|n\/a)$/i.test(brand)||!/^en:[a-z][a-z-]+$/.test(country)||['en:world','en:unknown','en:international','en:other','en:unspecified'].includes(country))return null;
+           if(!r.ingredients.trim()||r.ingredients.trim().length>3500)return null;
            if(!['off','usda'].includes(dataset)||vvAltAnalysisBlocked((r.tags||[]).map(t=>String(t).trim()))||!vvLabelScreen(r.ingredients,r.lang??''))return null;
            // Browser catalog consumes English labels; do not label a foreign transcription as English.
            const lang=String(r.lang||'').toLowerCase().split(/[-_]/)[0];if(lang&&lang!=='en')return null;
@@ -169,7 +171,7 @@ jobs:
            # Select the most recent record BEFORE screening ingredients. Never resurrect an older vegan recipe.
            with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory() as td:
             db=sqlite3.connect(str(pathlib.Path(td)/'latest.sqlite'));db.execute('PRAGMA journal_mode=OFF');db.execute('PRAGMA synchronous=OFF')
-            db.execute('CREATE TABLE latest (code TEXT,country TEXT,version TEXT,fdc_id TEXT,brand TEXT,ingredients TEXT,category TEXT,discontinued TEXT,PRIMARY KEY(code,country)) WITHOUT ROWID')
+            db.execute('CREATE TABLE latest (code TEXT,country TEXT,version TEXT,fdc_id TEXT,brand TEXT,ingredients TEXT,category TEXT,discontinued TEXT,conflict INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(code,country)) WITHOUT ROWID')
             with zip_csv(z,'branded_food.csv') as f:
              rd=csv.DictReader(f);required={'fdc_id','gtin_upc','ingredients','market_country','modified_date'}
              if not required.issubset(rd.fieldnames or []):raise ValueError('Unexpected USDA branded_food.csv schema')
@@ -177,14 +179,21 @@ jobs:
               code=(r.get('gtin_upc') or '').strip();country=USDA_MARKETS.get((r.get('market_country') or '').strip().lower());fid=r.get('fdc_id') or ''
               if not (re.fullmatch(r'\d{8,14}',code) and country and fid.isdigit()):continue
               date=max(r.get('modified_date') or '',r.get('available_date') or '');version=date+'|'+fid.zfill(15)
-              db.execute('INSERT INTO latest VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(code,country) DO UPDATE SET version=excluded.version,fdc_id=excluded.fdc_id,brand=excluded.brand,ingredients=excluded.ingredients,category=excluded.category,discontinued=excluded.discontinued WHERE excluded.version>latest.version',(code.zfill(14),country,version,fid,r.get('brand_name') or r.get('brand_owner') or '',r.get('ingredients') or '',r.get('branded_food_category') or '',r.get('discontinued_date') or ''))
+              db.execute("""INSERT INTO latest(code,country,version,fdc_id,brand,ingredients,category,discontinued) VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(code,country) DO UPDATE SET
+                 version=excluded.version,fdc_id=excluded.fdc_id,brand=excluded.brand,ingredients=excluded.ingredients,
+                 category=excluded.category,discontinued=excluded.discontinued,
+                 conflict=CASE WHEN excluded.version>latest.version THEN 0
+                  WHEN excluded.fdc_id<>latest.fdc_id OR excluded.brand<>latest.brand OR excluded.ingredients<>latest.ingredients
+                    OR excluded.category<>latest.category OR excluded.discontinued<>latest.discontinued THEN 1 ELSE latest.conflict END
+                WHERE excluded.version>=latest.version""",(code.zfill(14),country,version,fid,r.get('brand_name') or r.get('brand_owner') or '',r.get('ingredients') or '',r.get('branded_food_category') or '',r.get('discontinued_date') or ''))
             db.execute('CREATE INDEX by_fdc ON latest(fdc_id)');db.commit()
             with zip_csv(z,'food.csv') as f:
              rd=csv.DictReader(f)
              if not {'fdc_id','description'}.issubset(rd.fieldnames or []):raise ValueError('Unexpected USDA food.csv schema')
              for r in rd:
               fid=r.get('fdc_id') or '';name=r.get('description') or ''
-              for code,country,version,brand,ing,cat,discontinued in db.execute('SELECT code,country,version,brand,ingredients,category,discontinued FROM latest WHERE fdc_id=?',(fid,)):
+              for code,country,version,brand,ing,cat,discontinued in db.execute('SELECT code,country,version,brand,ingredients,category,discontinued FROM latest WHERE fdc_id=? AND conflict=0',(fid,)):
                if discontinued or not(name and brand and ing):continue
                yield dict(dataset='usda',code=code,name=name,brand=brand,ingredients=ing,country=country,url=f'https://fdc.nal.usda.gov/food-details/{fid}/nutrients',lang='en',tags=[],categories=cat,source_date=version.split('|')[0])
             db.close()
@@ -205,7 +214,7 @@ jobs:
           if __name__=='__main__':main()
           VV_FILE_2_END
           cat > vv-bulk-setup/test_import.py <<'VV_FILE_3_END'
-          import csv,gzip,io,json,os,pathlib,subprocess,sys,tempfile,zipfile
+          import csv,gzip,io,json,os,pathlib,subprocess,sys,tempfile,zipfile,importlib.util
           HERE=pathlib.Path(__file__).resolve().parent
           
           def gtin(n):
@@ -234,7 +243,17 @@ jobs:
            assert all(r['code']!=gtin(105).zfill(14) for r in off_rows)
            assert all(r['url'].startswith('https://world.openfoodfacts.org/product/') for r in off_rows)
            assert json.loads((out/'coverage.json').read_text())['source_counts']=={'off':4,'usda':2}
-           print('PASS: import, region filtering, duplicates, current formulation, discontinued records, ambiguous ingredients, cross-contact, source URLs, coverage report')
+           spec=importlib.util.spec_from_file_location('source_import',HERE/'import.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+           tie={**b,'fdc_id':'108','gtin_upc':gtin(206),'modified_date':'2026-01-01'}
+           opposite={**tie,'ingredients':'Wheat flour, egg, salt'}
+           newer={**tie,'fdc_id':'109','modified_date':'2026-02-01'}
+           for ordered in ([tie,opposite],[opposite,tie],[tie,opposite,newer],[newer,opposite,tie]):
+            with zipfile.ZipFile(usda,'w') as z:
+             z.writestr('data/branded_food.csv',dump(ordered));z.writestr('data/food.csv',dump([dict(fdc_id=v,description='RICE NOODLES') for v in sorted({r['fdc_id'] for r in ordered})]))
+            found=list(mod.usda_rows(usda))
+            assert (not found) if len(ordered)==2 else (len(found)==1 and found[0]['source_date']=='2026-02-01'),found
+           subprocess.run(['node','-e',"const assert=require('node:assert/strict'),{normalize}=require(process.argv[1]);const b={dataset:'usda',code:'4006381333931',name:'Example food',brand:'Fixture',country:'en:united-states',ingredients:'water, salt',lang:'en',tags:[],url:'https://fdc.nal.usda.gov/food-details/1/nutrients'};assert.ok(normalize(b));for(const p of [{name:'Unknown'},{brand:'Unbranded'},{name:'Bad'+String.fromCharCode(127)+'name'},{brand:'Bad'+String.fromCharCode(133)+'brand'},{name:['Example food']},{ingredients:'water, '+ 'a'.repeat(3500)}])assert.equal(normalize({...b,...p}),null);console.log('PASS: shared identity and bounded ingredient fixtures');",str(HERE/'import.cjs')],check=True)
+           print('PASS: import, region filtering, duplicates, current formulation, equal-latest conflict holds, discontinued records, ambiguous ingredients, cross-contact, source URLs, coverage report')
           VV_FILE_3_END
           cat > vv-bulk-setup/check_publish.py <<'VV_FILE_4_END'
           import json,sys
