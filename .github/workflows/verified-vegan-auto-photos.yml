@@ -162,7 +162,7 @@ jobs:
               return bool(canonical(code) and m and u.scheme=='https' and re.fullmatch(r'(?:[a-z]{2,3}|world)\.openfoodfacts\.org',u.netloc) and not u.query and not u.fragment and canonical(m.group(1))==canonical(code))
           def candidate_photo(code,r):
               # Prefer actual front photo links in current product data.
-              urls=[r.get(k) for k in ('image_front_url','image_front_small_url','image_url','image_small_url')]
+              urls=[r.get(k) for k in ('image_front_url','image_url','image_front_small_url','image_small_url','image_front_thumb_url','image_thumb_url')]
               selected=r.get('selected_images')
               front=selected.get('front',{}) if isinstance(selected,dict) else {}
               for kind in ('display','small','thumb'):
@@ -170,11 +170,14 @@ jobs:
                   if isinstance(values,dict):
                       language=r.get('lang') if isinstance(r.get('lang'),str) else ''
                       for lang in [language,'en',*sorted(values)]: urls.append(values.get(lang))
-              for u in urls:
-                  if isinstance(u,str) and photo_url(code,u): return u
+              # All three official sizes are usable. Prefer higher-resolution direct URLs.
+              valid_urls=[u for u in urls if isinstance(u,str) and photo_url(code,u)]
+              for size in ('400','200','100'):
+                  for u in valid_urls:
+                      if u.endswith(f'.{size}.jpg'):return u
               # Product schema 1002 stores current selections under images.selected.front.<language>
               # (older exports store front_<language> directly in images). Require actual
-              # selected front metadata, revision and 400px size, never a raw uploaded image.
+              # selected front metadata, revision and documented available size, never a raw uploaded image.
               images=r.get('images')
               if not isinstance(images,dict):return ''
               if 'selected' in images:
@@ -187,14 +190,15 @@ jobs:
               folder=code if len(code)==8 else '/'.join((code[:3],code[3:6],code[6:9],code[9:]))
               names=sorted(front_entries)
               preferred=[f"front_{r.get('lang','')}",'front_en','front',*names]
-              for name in dict.fromkeys(preferred):
-                  if name not in front_entries:continue
-                  data=front_entries[name]; revision=str(data.get('rev',''))
-                  if not re.fullmatch(r'[0-9]{1,12}',revision) or int(revision)<=0:continue
-                  sizes=data.get('sizes',{})
-                  if not isinstance(sizes,dict) or not isinstance(sizes.get('400'),dict):continue
-                  url=f'https://images.openfoodfacts.org/images/products/{folder}/{name}.{revision}.400.jpg'
-                  if photo_url(code,url):return url
+              for size in ('400','200','100'):
+                  for name in dict.fromkeys(preferred):
+                      if name not in front_entries:continue
+                      data=front_entries[name]; revision=str(data.get('rev',''))
+                      if not re.fullmatch(r'[0-9]{1,12}',revision) or int(revision)<=0:continue
+                      sizes=data.get('sizes',{})
+                      if not isinstance(sizes,dict) or not isinstance(sizes.get(size),dict):continue
+                      url=f'https://images.openfoodfacts.org/images/products/{folder}/{name}.{revision}.{size}.jpg'
+                      if photo_url(code,url):return url
               return ''
           
           def read_matches(targets, export):
@@ -265,6 +269,18 @@ jobs:
               assert candidate_photo(code,{**b,'image_front_url':url})==url
               assert candidate_photo(code,{**b,'selected_images':{'front':{'display':{'en':url}}}})==url
               assert candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{'400':{'w':400,'h':300}}}}})==url
+              thumb=url.replace('.400.jpg','.100.jpg')
+              small=url.replace('.400.jpg','.200.jpg')
+              assert candidate_photo(code,{**b,'image_front_thumb_url':thumb})==thumb
+              assert candidate_photo(code,{**b,'image_thumb_url':thumb})==thumb
+              assert candidate_photo(code,{**b,'image_front_small_url':small,'selected_images':{'front':{'display':{'en':url}}}})==url
+              assert candidate_photo(code,{**b,'selected_images':{'front':{'thumb':{'en':thumb}}}})==thumb
+              assert candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{'200':{'w':200,'h':150},'100':{'w':100,'h':75}}}}})==small
+              assert candidate_photo(code,{**b,'images':{'selected':{'front':{'en':{'rev':'2','sizes':{'100':{'w':100,'h':75}}}}}}})==thumb
+              assert candidate_photo(code,{**b,'images':{'selected':{'front':{'en':{'rev':'2','sizes':{'200':{'w':200,'h':150}}}}}}})==small
+              assert not candidate_photo(code,{**b,'image_front_thumb_url':thumb.replace('front_en','ingredients_en')})
+              assert not candidate_photo(code,{**b,'image_front_thumb_url':thumb.replace('3931','3932')})
+              assert not candidate_photo(code,{**b,'images':{'selected':{'ingredients':{'en':{'rev':'2','sizes':{'100':{'w':100,'h':75}}}}}}})
               nested={'rev':'2','sizes':{'400':{'w':400,'h':300}}}
               assert candidate_photo(code,{**b,'images':{'selected':{'front':{'en':nested}}}})==url
               assert candidate_photo(code,{**b,'images':{'selected':{'front':{'fr':nested,'en':nested}}}})==url
