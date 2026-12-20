@@ -143,6 +143,22 @@ def main(root=ROOT):
             m = re.fullmatch(r'DO\s+(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)\s+.+\s+\1;', sql)
             assert m, f'{filename}: invalid PL/pgSQL dollar delimiter: {sql}'
         assert '5368709120' in source and 'RAISE EXCEPTION' in source
+        # Product-count targets are independent of the 5 GiB storage ceiling.
+        # Every recurring catalogue writer must clamp writes at the authorized
+        # 5M goal, including the combined OFF + identity-only batch.
+        if filename != 'verified-vegan-auto-photos.yml':
+            gate = next(s['run'] for s in steps if s.get('id') == 'gate')
+            assert re.search(r'<\s*5000000\b', gate), f'{filename}: catalogue preflight cap missing'
+            assert '3000000' not in gate and '3000000' not in source
+            cap = 80000 if filename == 'verified-vegan-auto-bulk.yml' else 20000
+            assert f'greatest(0,least({cap},5000000-count(*)))' in source
+            if filename == 'verified-vegan-auto-bulk.yml':
+                assert 'greatest(0,least(80000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted)))' in source
+            # Boundary cases: full batch, partial batch at target, and no
+            # write at or beyond target, including combined identity rows.
+            for known, first, expected in [(0,0,cap),(4999999,0,1),(5000000,0,0),(5000001,0,0),(4999999,1,0)]:
+                assert max(0,min(cap-first,5000000-known-first)) == expected, filename
+
         # Check persistent database capacity only after all private staging tables
         # have been dropped, but still inside the same guarded transaction.
         temp_tables = set(re.findall(r'CREATE TEMP TABLE ([a-z_]+)', source))
