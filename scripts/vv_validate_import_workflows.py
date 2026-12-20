@@ -162,6 +162,14 @@ def main(root=ROOT):
     ns = {'__name__': 'vv_photo_fixture'}
     exec(compile(match.group(1), photo_path.name, 'exec'), ns)
     ns['local_tests']()
+    photo_ids = {s.get('id'):s for s in photo_steps if s.get('id')}
+    checkpoint = photo_ids['photo_checkpoint']
+    assert checkpoint['with']['key'] == checkpoint['with']['restore-keys'] + '${{ github.run_id }}-${{ github.run_attempt }}'
+    assert 'steps.photo_reuse.outputs.reuse !=' in next(s['if'] for s in photo_steps if s.get('uses') == './.github/actions/vv-off-export')
+    assert 'steps.photo_reuse.outputs.reuse !=' in photo_ids['photo_save']['if']
+    assert 'archive-revision.txt' in photo_ids['photo_save']['run']
+    assert 'scripts/vv_photo_checkpoint.py' in checkpoint['with']['key']
+    subprocess.run([sys.executable, str(root/'scripts'/'vv_test_photo_checkpoint.py')],cwd=root,check=True)
     # Verify identity photo imports remain isolated from vegan status and legacy attribution.
     photo_writer = next(s['run'] for s in photo_steps if 'BEGIN;' in s.get('run','') and 'LOCK TABLE' in s['run'])
     assert "INSERT INTO public.vv_catalog_identity_photo" in photo_writer
@@ -231,3 +239,4 @@ print('PASS: USDA cached identity and bounded ingredient fixtures')
 
 if __name__ == '__main__':
     main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT)
+
