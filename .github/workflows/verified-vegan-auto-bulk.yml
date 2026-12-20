@@ -221,7 +221,8 @@ jobs:
           SELECT count(DISTINCT lpad(i.code,14,'0')) AS new_unique_barcodes FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=lpad(i.code,14,'0'));
           SELECT count(*) AS total_unique_bulk_barcodes FROM (SELECT code FROM existing_codes UNION SELECT lpad(code,14,'0') FROM inserted) x;
           SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT lpad(code,14,'0') FROM inserted UNION SELECT code FROM inserted_identity) x;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DROP TABLE IF EXISTS stage_off, existing_codes, known_codes, stage_identity, existing_off, selected_codes, inserted, inserted_identity;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
           DO $$ BEGIN IF pg_database_size(current_database()) > 450*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
           SQL
