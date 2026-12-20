@@ -29,7 +29,7 @@ jobs:
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
           mkdir -p "$RUNNER_TEMP/vv-more-food"
-          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 450*1024*1024 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
+          eligible=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN pg_database_size(current_database()) < 6*1024*1024*1024 AND (SELECT count(*) FROM (SELECT DISTINCT lpad(code,14,'0') AS code FROM (SELECT code::text AS code FROM public.vv_bulk_off UNION ALL SELECT code::text FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code::text FROM public.vv_catalog_identity) raw_keys WHERE code ~ '^[0-9]{8,14}$') x)<3000000 THEN 'yes' ELSE 'no' END")
           case "$eligible" in yes|no) ;; *) exit 1;; esac
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Additional food import eligible: $eligible" >> "$GITHUB_STEP_SUMMARY"
@@ -156,7 +156,7 @@ jobs:
           SET LOCAL statement_timeout='5min';
           LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda, public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
           LOCK TABLE public.products IN SHARE MODE;
-          DO $$ BEGIN IF pg_database_size(current_database()) >= 450*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database()) >= 6*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off (LIKE public.vv_bulk_off INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
           CREATE TEMP TABLE known_codes AS
@@ -187,7 +187,7 @@ jobs:
           SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
           DROP TABLE pg_temp.stage_off,pg_temp.known_codes,pg_temp.added_codes;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
-          DO $$ BEGIN IF pg_database_size(current_database()) > 450*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
+          DO $$ BEGIN IF pg_database_size(current_database()) > 6*1024*1024*1024 THEN RAISE EXCEPTION 'Pro-plan database safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
           SELECT 'Additional-food import transaction committed successfully' AS import_status;
           SQL
