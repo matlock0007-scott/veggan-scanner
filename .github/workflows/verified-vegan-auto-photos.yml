@@ -1,6 +1,10 @@
 name: Verified Vegan automated photo import
 'on':
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      VV_DATABASE_URL:
+        required: true
   schedule:
     - cron: '53 * * * *'
 permissions:
