@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only checks for recurring Verified Vegan imports. Never starts an import."""
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -39,6 +40,49 @@ def syntax(steps, label):
                 run_check(['node', '--check'], body, name)
             count += 1
     return count
+
+def test_strict_zero_cache(root, steps):
+    """Run actual cache shell gates with mocked OFF headers, no network or DB."""
+    steps = {s.get('id'):s for s in steps if s.get('id')}
+    assert 'zero_reuse.outputs.reuse !=' in steps['screen']['if']
+    assert "steps.screen.outputs.selected == '0'" in steps['zero_save']['if']
+    assert steps['zero_restore']['with']['key'] == next(
+        s['with']['key'] for s in strict_steps_for_cache(root) if s.get('name') == 'Cache verified complete zero-result scan')
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp=Path(tmp); folder=tmp/'vv-more-food'; folder.mkdir()
+        archive=tmp/'vv-off-archive';archive.mkdir()
+        mock=tmp/'mock';mock.mkdir();curl=mock/'curl'
+        curl.write_text('#!/bin/bash\ncat "$FAKE_HEADERS"\n');curl.chmod(0o755)
+        headers=tmp/'headers';out=tmp/'out';summary=tmp/'summary'
+        env=dict(os.environ,PATH=str(mock)+os.pathsep+os.environ['PATH'],RUNNER_TEMP=str(tmp),FAKE_HEADERS=str(headers),GITHUB_OUTPUT=str(out),GITHUB_STEP_SUMMARY=str(summary),ZERO_HIT='false')
+        def call(step):
+            out.write_text('')
+            subprocess.run(['bash','-euo','pipefail','-c',steps[step]['run']],cwd=root,env=env,check=True)
+            return dict(line.split('=',1) for line in out.read_text().splitlines())
+        def tag(name):
+            headers.write_text('HTTP/1.1 200 OK\nETag: "'+name+'"\nContent-Length: 123\n')
+        tag('a')
+        (folder/'existing.txt').write_text('04006381333931\n')
+        key=call('zero_key');assert key['eligible']=='yes'
+        assert call('zero_reuse')=={'reuse':'no'}
+        (archive/'archive-revision.txt').write_text('revision='+key['revision']+'\n')
+        assert call('zero_save')=={'cacheable':'yes'}
+        env['ZERO_HIT']='true'
+        assert call('zero_reuse')=={'reuse':'yes'}
+        # Same source but changed full-record keys is not a cache hit.
+        (folder/'existing.txt').write_text('04006381333931\n04006381333948\n')
+        changed=call('zero_key');assert changed['targets']!=key['targets']
+        assert call('zero_reuse')=={'reuse':'no'}
+        tag('b');assert call('zero_save')=={'cacheable':'no'}
+        (archive/'archive-revision.txt').unlink();tag('a')
+        assert call('zero_save')=={'cacheable':'no'}
+        headers.write_text('HTTP/1.1 503 Unavailable\n')
+        assert call('zero_key')=={'eligible':'no'}
+    print('PASS: additional-food zero-result proof, unchanged key snapshot, changed keys/source, missing GET proof and failed HEAD')
+
+def strict_steps_for_cache(root):
+    path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
+    return [s for job in yaml.safe_load(path.read_text())['jobs'].values() for s in job['steps']]
 
 def main(root=ROOT):
     count = 0
@@ -86,6 +130,7 @@ def main(root=ROOT):
         script = Path(tmp) / 'screen.cjs'
         script.write_text(match.group(1))
         subprocess.run(['node', str(script), '--test'], cwd=root, check=True)
+    test_strict_zero_cache(root, strict_steps)
     # The hourly OFF importer extracts shell/embedded code directly from the preview,
     # so audit its dependencies and run the preview's isolated, no-database fixtures.
     preview_path = root / '.github' / 'workflows' / 'verified-vegan-full-international-preview.yml'
