@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Read-only checks for recurring Verified Vegan imports. Never starts an import."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEDULES = {
+    'verified-vegan-auto-bulk.yml': '37 * * * *',
+    'verified-vegan-auto-photos.yml': '53 * * * *',
+    'verified-vegan-auto-usda.yml': '17 * * * *',
+    'verified-vegan-nonvegan-food-import.yml': '23 * * * *',
+}
+
+def run_check(args, source, label):
+    result = subprocess.run(args, input=source, text=True, capture_output=True)
+    if result.returncode:
+        raise AssertionError(f'{label}: {result.stderr.strip()}')
+
+def syntax(steps, label):
+    count = 0
+    for step in steps:
+        if 'run' not in step:
+            continue
+        source = step['run']
+        name = f"{label}: {step.get('name', '<unnamed>')}"
+        run_check(['bash', '-n'], source, name)
+        count += 1
+        # Compile embedded Python and JavaScript, without executing their code.
+        for m in re.finditer(r"(?m)^(?:.*?)(?:<<['\"](PYTHON|PY|NODE)['\"])[^\n]*\n(.*?)^\1\s*$", source, re.S | re.M):
+            tag, body = m.groups()
+            if tag in ('PYTHON', 'PY'):
+                compile(body, name, 'exec')
+            else:
+                run_check(['node', '--check'], body, name)
+            count += 1
+    return count
+
+def main(root=ROOT):
+    count = 0
+    for filename, cron in SCHEDULES.items():
+        path = root / '.github' / 'workflows' / filename
+        wf = yaml.safe_load(path.read_text())
+        events = wf['on']
+        assert events['schedule'] == [{'cron': cron}], f'{filename}: hourly cadence changed'
+        assert 'workflow_dispatch' in events and 'push' not in events, f'{filename}: unexpected production trigger'
+        assert wf['permissions']['contents'] == 'read', f'{filename}: unexpected repository write access'
+        lock = wf['concurrency']
+        assert lock['group'] == 'verified-vegan-bulk-catalog'
+        assert lock['queue'] == 'max' and not lock.get('cancel-in-progress', False)
+        steps = [s for job in wf['jobs'].values() for s in job['steps']]
+        count += syntax(steps, filename)
+        writers = [s for s in steps if 'BEGIN;' in s.get('run', '') and 'LOCK TABLE' in s['run']]
+        assert len(writers) == 1, f'{filename}: expected one guarded writer'
+        writer = writers[0]
+        source = writer['run']
+        assert 'ON_ERROR_STOP=1' in source and 'set -euo pipefail' in source
+        assert source.count('BEGIN;') == 1 and source.count('COMMIT;') == 1
+        assert '450*1024*1024' in source and 'RAISE EXCEPTION' in source
+        assert 'steps.gate.outputs.eligible' in writer['if']
+        assert ('selected' in writer['if'] or 'rows' in writer['if']), f'{filename}: empty-batch gate missing'
+        print(f'PASS: {filename}: schedule, writer exclusion, capacity and empty-batch protections')
+    action = yaml.safe_load((root / '.github' / 'actions' / 'vv-off-export' / 'action.yml').read_text())
+    assert action['runs']['using'] == 'composite'
+    count += syntax(action['runs']['steps'], 'vv-off-export')
+    print(f'PASS: {count} shell/embedded-code syntax checks; no source downloads, credentials or production writes')
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT)
