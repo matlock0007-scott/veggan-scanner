@@ -17,18 +17,31 @@ def recover():
     subprocess.run([sys.executable,'scripts/vv_build_shared_screen.py','index.html',str(root/'screen.cjs')],check=True)
     subprocess.run([sys.executable,str(root/'test_import.py')],check=True)
     return root
+def stream_normalized(rows,node,destination):
+    """Stream raw USDA records to the reviewed normalizer without duplicating the full raw export on disk."""
+    with P(destination).open('wb') as out:
+        process=subprocess.Popen(['node',str(node)],stdin=subprocess.PIPE,stdout=out)
+        try:
+            with process.stdin as inp:
+                for row in rows:
+                    inp.write((json.dumps(row,ensure_ascii=False)+'\n').encode('utf-8'))
+            result=process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        if result:
+            raise subprocess.CalledProcessError(result,process.args)
 def build(archive,output):
     root=recover();spec=importlib.util.spec_from_file_location('vv_import',root/'import.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     node=root/'screen-usda.cjs'
     node.write_text("const {normalize}=require('./import.cjs');const rl=require('node:readline');(async()=>{for await(const line of rl.createInterface({input:process.stdin})){const p=normalize(JSON.parse(line));if(p)console.log(JSON.stringify(p));}})().catch(e=>{console.error(e);process.exitCode=1;});")
     with tempfile.TemporaryDirectory() as td:
-        a=P(td)/'source.jsonl';b=P(td)/'normalized.jsonl'
-        with a.open('w') as out:
-            for row in mod.usda_rows(archive):out.write(json.dumps(row,ensure_ascii=False)+'\n')
-        with a.open('rb') as inp,b.open('wb') as out:subprocess.run(['node',str(node)],stdin=inp,stdout=out,check=True)
+        b=P(td)/'normalized.jsonl'
+        stream_normalized(mod.usda_rows(archive),node,b)
         # Resolve market duplicates conservatively before applying any batch cap.
         chosen={}; conflicts=set()
-        with b.open() as inp:
+        with b.open(encoding='utf-8') as inp:
             for line in inp:
                 r=json.loads(line);key=r['code'];old=chosen.get(key)
                 if key in conflicts:continue
