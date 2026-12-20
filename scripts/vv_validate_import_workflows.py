@@ -62,6 +62,16 @@ def main(root=ROOT):
         assert 'steps.gate.outputs.eligible' in writer['if']
         assert ('selected' in writer['if'] or 'rows' in writer['if']), f'{filename}: empty-batch gate missing'
         print(f'PASS: {filename}: schedule, writer exclusion, capacity and empty-batch protections')
+    # Execute isolated photo matcher regression fixtures without production access.
+    photo_path = root / '.github' / 'workflows' / 'verified-vegan-auto-photos.yml'
+    photo = yaml.safe_load(photo_path.read_text())
+    photo_steps = [s for job in photo['jobs'].values() for s in job['steps']]
+    source = next(s['run'] for s in photo_steps if s.get('id') == 'screen')
+    match = re.search(r"(?ms)^cat > match\.py <<'PYTHON'\n(.*?)^PYTHON$", source)
+    assert match, 'Missing photo regression fixture code'
+    ns = {'__name__': 'vv_photo_fixture'}
+    exec(compile(match.group(1), photo_path.name, 'exec'), ns)
+    ns['local_tests']()
     # The hourly OFF importer extracts shell/embedded code directly from the preview,
     # so audit its dependencies and run the preview's isolated, no-database fixtures.
     preview_path = root / '.github' / 'workflows' / 'verified-vegan-full-international-preview.yml'
