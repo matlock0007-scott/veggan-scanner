@@ -40,27 +40,83 @@ jobs:
           n=$(($(wc -l < existing.csv)-1))
           size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'select pg_database_size(current_database())')
           if (( size < 450*1024*1024 && n < 3000000 )); then echo 'eligible=yes' >> "$GITHUB_OUTPUT"; else echo 'eligible=no' >> "$GITHUB_OUTPUT"; fi
+      - name: Discover the latest official USDA branded CSV release
+        id: release
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, re, urllib.request
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin, urlsplit
+          BASE='https://fdc.nal.usda.gov/download-datasets/'
+          FLOOR='2026-10-29'
+          PATTERN=re.compile(r'/fdc-datasets/FoodData_Central_branded_food_csv_(\d{4}-\d{2}-\d{2})\.zip')
+          class ReleaseLinks(HTMLParser):
+              def __init__(self): super().__init__(); self.dates=set()
+              def handle_starttag(self,tag,attrs):
+                  if tag!='a': return
+                  href=dict(attrs).get('href') or ''
+                  u=urlsplit(urljoin(BASE,href))
+                  if u.scheme!='https' or u.netloc!='fdc.nal.usda.gov' or u.query or u.fragment: return
+                  m=PATTERN.fullmatch(u.path)
+                  if m:
+                      try: d=datetime.date.fromisoformat(m.group(1))
+                      except ValueError: return
+                      if d<=datetime.date.today(): self.dates.add(d.isoformat())
+          p=ReleaseLinks()
+          p.feed('<a href="/fdc-datasets/FoodData_Central_branded_food_csv_2026-10-29.zip">ok</a><a href="https://example.com/fdc-datasets/FoodData_Central_branded_food_csv_2026-11-01.zip">bad</a>')
+          assert p.dates=={FLOOR}
+          p=ReleaseLinks()
+          try:
+              req=urllib.request.Request(BASE,headers={'User-Agent':'Verified Vegan catalog import'})
+              with urllib.request.urlopen(req,timeout=30) as response:
+                  final=urlsplit(response.geturl())
+                  if final.scheme!='https' or final.netloc!='fdc.nal.usda.gov': raise ValueError('Unexpected official index redirect')
+                  page=response.read(4*1024*1024+1)
+              if len(page)>4*1024*1024: raise ValueError('Unexpectedly large official index')
+              p.feed(page.decode('utf-8'))
+          except (OSError,ValueError) as e:
+              print('::warning::USDA release discovery unavailable; retaining last approved release.',file=__import__('sys').stderr)
+              p.dates.clear()
+          release=max({FLOOR}|p.dates)
+          print('date='+release)
+          print('url=https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_'+release+'.zip')
+          PY
       - name: Restore source-revision screened candidates
         if: steps.gate.outputs.eligible == 'yes'
         id: cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv
-          key: vv-usda-2026-10-29-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
+          key: vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
       - name: Screen official USDA release once per revision
         if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          USDA_ARCHIVE: ${{ steps.release.outputs.url }}
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 1800 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_branded_food_csv_2026-10-29.zip -o "$RUNNER_TEMP/vv-usda/release.zip"
+          curl --fail --location --retry 3 --max-time 1800 "$USDA_ARCHIVE" -o "$RUNNER_TEMP/vv-usda/release.zip"
           python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
           rm "$RUNNER_TEMP/vv-usda/release.zip"
       - name: Select genuinely new distinct USDA barcodes
+        id: select
         if: steps.gate.outputs.eligible == 'yes'
         run: |
           set -euo pipefail
           python scripts/vv_prepare_usda.py select "$RUNNER_TEMP/vv-usda/candidates.csv" "$RUNNER_TEMP/vv-usda/existing.csv" "$RUNNER_TEMP/vv-usda/bounded.csv"
+          python - <<'PY'
+          import csv,os
+          from pathlib import Path
+          with (Path(os.environ['RUNNER_TEMP'])/'vv-usda'/'bounded.csv').open(newline='',encoding='utf-8') as f:
+              rd=csv.DictReader(f)
+              assert rd.fieldnames==['code','name','brand','category','ingredients','country','url','image','source_date']
+              n=sum(1 for _ in rd)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'selected={n}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(f'Selected {n} genuinely new USDA barcodes.\n')
+          PY
       - name: Append USDA batch transactionally within capacity
-        if: steps.gate.outputs.eligible == 'yes'
+        if: steps.gate.outputs.eligible == 'yes' && steps.select.outputs.selected != '0' && steps.select.outputs.selected != ''
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
           PGSSLMODE: require
