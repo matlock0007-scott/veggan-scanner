@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vv-images"
           cd "$RUNNER_TEMP/vv-images"
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
-          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='' ORDER BY 1,2,3,4,5,6) TO 'missing.csv' WITH (FORMAT csv, HEADER true)
+          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'IDENTITY' AS source,i.code,COALESCE(i.country,''),i.name,i.brand,i.source_url FROM public.vv_catalog_identity i LEFT JOIN public.vv_catalog_identity_photo p ON p.code=i.code WHERE i.product_type='food' AND p.code IS NULL ORDER BY 1,2,3,4,5,6) TO 'missing.csv' WITH (FORMAT csv, HEADER true)
           SQL
           python - <<'PY'
           import csv,os
@@ -237,7 +237,7 @@ jobs:
                               if not brand_ok:stats[f'{source}_brand_mismatch']+=1
                               conflicts.add(ident);continue
                           source_url='https://world.openfoodfacts.org/product/'+code
-                          if t['source']=='OFF' and not source_matches(t['url'],code):
+                          if t['source'] in ('OFF','IDENTITY') and not source_matches(t['url'],code):
                               stats['provenance_rejections']+=1;conflicts.add(ident);continue
                           # Consistent identity with no front image is not conflicting evidence.
                           if not image or ident in conflicts:continue
@@ -320,6 +320,14 @@ jobs:
                   modern={**b,'images':{'selected':{'front':{'en':nested}}}}
                   records,stats=screen([modern])
                   assert len(records)==1 and records[0]['photo_url']==url
+                  identity={**target,'source':'IDENTITY','code':canonical(code),'country':''}
+                  with gzip.open(source,'wt',encoding='utf-8') as f:f.write(json.dumps(modern)+'\n')
+                  records,stats=read_matches([identity],source)
+                  assert len(records)==1 and records[0]['photo_url']==url and records[0]['source']=='IDENTITY' and records[0]['country']==''
+                  records,stats=read_matches([{**identity,'url':'https://example.com/product/'+code}],source)
+                  assert not records and stats['provenance_rejections']==1
+                  records,stats=read_matches([{**identity,'name':'Wrong product'}],source)
+                  assert not records and stats['identity_identity_rejections']==1
                   records,stats=screen([{**modern,'product_name':'Wrong name'}])
                   assert not records and stats['identity_rejections']==1
                   for rows in ([good,modern],[modern,good]):
@@ -365,12 +373,14 @@ jobs:
                   for r in rd:
                       key=(r['source'],r['code'],r['country'])
                       assert key not in seen;seen.add(key)
-                      assert r['source'] in {'OFF','USDA'} and canonical(r['code'])
-                      assert r['name'] and r['brand'] and r['country']
+                      assert r['source'] in {'OFF','USDA','IDENTITY'} and canonical(r['code'])
+                      assert r['name'] and r['brand'] and (r['country'] or r['source']=='IDENTITY')
                       assert photo_url(r['code'],r['photo_url'])==r['photo_url'] and r['photo_url']
                       source_code=r['photo_source'].removeprefix('https://world.openfoodfacts.org/product/')
                       assert canonical(source_code)==canonical(r['code'])
                       assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
+                      if r['source']=='IDENTITY':
+                          assert canonical(r['code'])==r['code'] and r['url'].startswith('https://world.openfoodfacts.org/product/') and canonical(r['url'].split('/')[-1])==r['code']
                       if len(seen)<=20000:w.writerow(r)
               print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),20000))
           with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
@@ -413,11 +423,12 @@ jobs:
           BEGIN;
           SET LOCAL lock_timeout='30s';
           SET LOCAL statement_timeout='5min';
-          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda IN SHARE ROW EXCLUSIVE MODE;
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda,public.vv_catalog_identity,public.vv_catalog_identity_photo IN SHARE ROW EXCLUSIVE MODE;
           DO $$ BEGIN IF pg_database_size(current_database())>=5368709120 THEN RAISE EXCEPTION 'Storage safety limit reached'; END IF; END $$;
-          CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
-          \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
-          DO $$ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $$;
+          CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA','IDENTITY')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
+          \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true, FORCE_NOT_NULL(country))
+          CREATE UNIQUE INDEX ON stage_photos(code) WHERE source='IDENTITY';
+          DO $ BEGIN IF (SELECT count(*) FROM stage_photos)>20000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $;
           CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
           WITH changed AS (
             UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
@@ -429,10 +440,17 @@ jobs:
             WHERE s.source='USDA' AND t.code::text=s.code AND t.country::text=s.country AND t.name IS NOT DISTINCT FROM s.name AND t.brand IS NOT DISTINCT FROM s.brand AND t.url IS NOT DISTINCT FROM s.url AND COALESCE(btrim(t.image),'')=''
             RETURNING s.*
           ) INSERT INTO updated_photos SELECT * FROM changed;
+          WITH added AS (
+            INSERT INTO public.vv_catalog_identity_photo(code,identity_name,identity_brand,identity_source_url,photo_url,photo_source,photo_license,preview_run_id)
+            SELECT t.code,t.name,t.brand,t.source_url,s.photo_url,s.photo_source,s.photo_license,:'run_id'::bigint
+            FROM stage_photos s JOIN public.vv_catalog_identity t ON t.code=s.code
+            WHERE s.source='IDENTITY' AND t.product_type='food' AND t.name=s.name AND t.brand=s.brand AND t.source_url=s.url AND COALESCE(t.country,'')=s.country
+            ON CONFLICT(code) DO NOTHING RETURNING code
+          ) INSERT INTO updated_photos SELECT s.* FROM stage_photos s JOIN added a ON a.code=s.code WHERE s.source='IDENTITY';
           INSERT INTO public.vv_bulk_image_attribution(source,code,country,photo_url,photo_source,photo_license,preview_run_id)
-          SELECT source,code,country,photo_url,photo_source,photo_license,:'run_id'::bigint FROM updated_photos
+          SELECT source,code,country,photo_url,photo_source,photo_license,:'run_id'::bigint FROM updated_photos WHERE source IN ('OFF','USDA')
           ON CONFLICT(source,code,country) DO UPDATE SET photo_url=excluded.photo_url,photo_source=excluded.photo_source,photo_license=excluded.photo_license,preview_run_id=excluded.preview_run_id,imported_at=now();
-          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes FROM updated_photos;
+          SELECT count(*) AS updated_rows,count(DISTINCT lpad(code,14,'0')) AS updated_unique_barcodes,count(*) FILTER (WHERE source='IDENTITY') AS new_identity_photos FROM updated_photos;
           DROP TABLE pg_temp.stage_photos,pg_temp.updated_photos;
           SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
           DO $$ BEGIN IF pg_database_size(current_database())>5368709120 THEN RAISE EXCEPTION 'Storage safety limit exceeded'; END IF; END $$;
