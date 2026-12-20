@@ -159,9 +159,15 @@ jobs:
           DO $$ BEGIN IF pg_database_size(current_database()) >= 450*1024*1024 THEN RAISE EXCEPTION 'Free-plan soft limit reached'; END IF; END $$;
           CREATE TEMP TABLE stage_off (LIKE public.vv_bulk_off INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP;
           \copy stage_off(code,name,brand,category,ingredients,country,url,image,source_date) FROM 'bounded.csv' WITH (FORMAT csv, HEADER true)
-          CREATE TEMP TABLE existing_codes AS SELECT lpad(code,14,'0') AS code FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda UNION SELECT lpad(barcode::text,14,'0') FROM public.products WHERE barcode::text ~ '^[0-9]{8,14}$' UNION SELECT lpad(barcode::text,14,'0') FROM public.vv_product_catalog WHERE barcode::text ~ '^[0-9]{8,14}$' UNION SELECT lpad(code::text,14,'0') FROM public.vv_alternative_catalog WHERE code::text ~ '^[0-9]{8,14}$';
-          CREATE UNIQUE INDEX ON existing_codes(code);
-          CREATE TEMP TABLE known_codes AS SELECT code FROM existing_codes UNION SELECT code FROM public.vv_catalog_identity;
+          CREATE TEMP TABLE known_codes AS
+          SELECT code,bool_or(has_full_record) AS has_full_record FROM (
+            SELECT lpad(code,14,'0') AS code,true AS has_full_record FROM public.vv_bulk_off
+            UNION ALL SELECT lpad(code,14,'0'),true FROM public.vv_bulk_usda
+            UNION ALL SELECT lpad(barcode::text,14,'0'),true FROM public.products WHERE barcode::text ~ '^[0-9]{8,14}$'
+            UNION ALL SELECT lpad(barcode::text,14,'0'),true FROM public.vv_product_catalog WHERE barcode::text ~ '^[0-9]{8,14}$'
+            UNION ALL SELECT lpad(code::text,14,'0'),true FROM public.vv_alternative_catalog WHERE code::text ~ '^[0-9]{8,14}$'
+            UNION ALL SELECT code,false FROM public.vv_catalog_identity
+          ) x GROUP BY code;
           CREATE UNIQUE INDEX ON known_codes(code);
           DO $$ BEGIN IF EXISTS (SELECT 1 FROM stage_off WHERE ingredients IS NULL OR length(btrim(ingredients)) NOT BETWEEN 1 AND 3500) THEN RAISE EXCEPTION 'Preflight failed: invalid ingredient field'; END IF; END $$;
           CREATE TEMP TABLE added_codes(code text PRIMARY KEY);
@@ -170,7 +176,7 @@ jobs:
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.category,s.ingredients,s.country,s.url,NULL,s.source_date
             FROM stage_off s
             WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
-            AND NOT EXISTS (SELECT 1 FROM existing_codes e WHERE e.code=s.code)
+            AND NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code AND e.has_full_record)
             AND NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=s.code AND (lower(btrim(i.name))<>lower(btrim(s.name)) OR lower(btrim(i.brand))<>lower(btrim(s.brand))))
             ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,3000000-count(*))) FROM known_codes)
             ON CONFLICT DO NOTHING RETURNING code
@@ -179,9 +185,11 @@ jobs:
           SELECT count(*) AS upgraded_identity_only_barcodes FROM added_codes a WHERE EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=a.code);
           SELECT count(*) AS total_unique_catalog_barcodes FROM (SELECT code FROM known_codes UNION SELECT code FROM added_codes) x;
           SELECT count(*) AS total_distinct_bulk_barcodes FROM (SELECT lpad(code,14,'0') FROM public.vv_bulk_off UNION SELECT lpad(code,14,'0') FROM public.vv_bulk_usda) t;
-          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_including_staging;
+          DROP TABLE pg_temp.stage_off,pg_temp.known_codes,pg_temp.added_codes;
+          SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size_after_staging_cleanup;
           DO $$ BEGIN IF pg_database_size(current_database()) > 450*1024*1024 THEN RAISE EXCEPTION 'Free-plan safety ceiling exceeded; transaction rolled back'; END IF; END $$;
           COMMIT;
+          SELECT 'Additional-food import transaction committed successfully' AS import_status;
           SQL
           cat import-result.log >> "$GITHUB_STEP_SUMMARY"
           echo 'Source: Open Food Facts, https://world.openfoodfacts.org/data — ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Derived OFF data remains independently exportable in vv_bulk_off. No photos copied.' >> "$GITHUB_STEP_SUMMARY"
