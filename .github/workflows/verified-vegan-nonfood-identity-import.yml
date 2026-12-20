@@ -1,0 +1,117 @@
+name: Verified Vegan bounded non-food identity import
+'on':
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a validated identities-only batch (main only; false previews)'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  queue: max
+jobs:
+  nonfood:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify screening and check capacity before downloads
+        id: gate
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=120000'
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 scripts/vv_nonfood_identity_screen.py --test
+          test -n "$VV_DATABASE_URL"
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          dir="$RUNNER_TEMP/vv-nonfood"
+          mkdir -p "$dir"
+          if [[ "$PUBLISH" == 'true' ]]; then
+            test "$GITHUB_REF" = 'refs/heads/main'
+            grep -q 'function vvCatalogIdentitySource(' index.html
+            test "$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_constraint WHERE conrelid='public.vv_catalog_identity'::regclass AND conname='vv_catalog_identity_type_source_check' AND convalidated")" = '1'
+          fi
+          psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT code FROM (SELECT lpad(raw,14,'0') AS code FROM (SELECT code AS raw FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity) t WHERE raw ~ '^[0-9]{8,14}$' UNION SELECT public.vv_barcode_key(raw) FROM (SELECT code AS raw FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity) t) k WHERE code IS NOT NULL" > "$dir/existing.txt"
+          size=$(psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c 'SELECT pg_database_size(current_database())')
+          if [[ "$size" -lt 5368709120 && "$(wc -l < "$dir/existing.txt")" -lt 5000000 ]]; then
+            echo 'eligible=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=no' >> "$GITHUB_OUTPUT"
+            echo 'Capacity or catalogue ceiling reached; no downloads or writes.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Screen all three official non-food exports
+        if: steps.gate.outputs.eligible == 'yes'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vv-nonfood"
+          python3 scripts/vv_nonfood_identity_screen.py "$dir" "$dir/existing.txt"
+          cat "$dir/summary.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit at most 80000 new exact identities
+        if: steps.gate.outputs.eligible == 'yes' && inputs.publish == true && github.ref == 'refs/heads/main'
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vv-nonfood"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee import-result.log
+          BEGIN;
+          SET LOCAL lock_timeout='10s';
+          SET LOCAL statement_timeout='5min';
+          LOCK TABLE public.vv_bulk_off, public.vv_bulk_usda, public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
+          LOCK TABLE public.products, public.vv_product_catalog, public.vv_alternative_catalog IN SHARE MODE;
+          DO $$ BEGIN
+            IF pg_database_size(current_database()) >= 5368709120 THEN RAISE EXCEPTION 'Database safety ceiling reached'; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.vv_catalog_identity'::regclass AND conname='vv_catalog_identity_type_source_check' AND convalidated) THEN RAISE EXCEPTION 'Type specific source guard not deployed'; END IF;
+          END $$;
+          CREATE TEMP TABLE stage_nonfood (LIKE public.vv_catalog_identity INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES) ON COMMIT DROP;
+          \copy stage_nonfood(code,name,brand,product_type,label_language,source_url,source_date,country) FROM 'identities.csv' WITH (FORMAT csv, HEADER true)
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM stage_nonfood)>80000 OR EXISTS (SELECT 1 FROM stage_nonfood WHERE product_type NOT IN ('beauty','petfood','product')) THEN RAISE EXCEPTION 'Non-food staging contract violated'; END IF;
+          END $$;
+          CREATE TEMP TABLE all_raw_keys ON COMMIT DROP AS
+            SELECT code AS raw FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda
+            UNION ALL SELECT barcode FROM public.products UNION ALL SELECT barcode FROM public.vv_product_catalog
+            UNION ALL SELECT code FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity;
+          CREATE TEMP TABLE known_nonfood_keys ON COMMIT DROP AS
+            SELECT DISTINCT code FROM (SELECT lpad(raw,14,'0') AS code FROM all_raw_keys WHERE raw ~ '^[0-9]{8,14}$'
+            UNION SELECT public.vv_barcode_key(raw) FROM all_raw_keys) x WHERE code IS NOT NULL;
+          CREATE UNIQUE INDEX ON known_nonfood_keys(code);
+          CREATE TEMP TABLE new_nonfood_codes(code text PRIMARY KEY) ON COMMIT DROP;
+          WITH added AS (
+            INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date,country)
+            SELECT s.code,s.name,s.brand,s.product_type,s.label_language,s.source_url,s.source_date,s.country
+            FROM stage_nonfood s WHERE NOT EXISTS (SELECT 1 FROM known_nonfood_keys k WHERE k.code=s.code)
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(80000,5000000-count(*))) FROM known_nonfood_keys)
+            ON CONFLICT DO NOTHING RETURNING code
+          ) INSERT INTO new_nonfood_codes SELECT code FROM added;
+          SELECT count(*) AS new_distinct_nonfood_barcodes FROM new_nonfood_codes;
+          SELECT i.product_type,count(*) AS committed_candidates FROM new_nonfood_codes n JOIN public.vv_catalog_identity i USING(code) GROUP BY i.product_type;
+          DROP TABLE pg_temp.stage_nonfood,pg_temp.all_raw_keys,pg_temp.known_nonfood_keys,pg_temp.new_nonfood_codes;
+          DO $$ BEGIN IF pg_database_size(current_database())>5368709120 THEN RAISE EXCEPTION 'Database safety ceiling exceeded; rolling back'; END IF; END $$;
+          COMMIT;
+          SELECT 'Non-food identity transaction committed' AS import_status;
+          SQL
+          cat import-result.log >> "$GITHUB_STEP_SUMMARY"
+          echo 'Source: Open Beauty Facts, Open Products Facts and Open Pet Food Facts (ODbL 1.0); product URLs retained. Identity-only, not verified vegan.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vv-nonfood-identities
+          path: |
+            ${{ runner.temp }}/vv-nonfood/summary.json
+            ${{ runner.temp }}/vv-nonfood/identities.csv
+            ${{ runner.temp }}/vv-nonfood/import-result.log
+          if-no-files-found: warn
+          retention-days: 7
