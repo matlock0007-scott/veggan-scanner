@@ -7,6 +7,7 @@ name: Verified Vegan read-only audit validation
       - '.github/workflows/verified-vegan-auto-*.yml'
       - '.github/workflows/verified-vegan-nonvegan-food-import.yml'
       - '.github/workflows/verified-vegan-full-international-preview.yml'
+      - '.github/workflows/verified-vegan-universal-catalog-preview.yml'
       - '.github/workflows/verified-vegan-bulk.yml'
       - '.github/actions/vv-off-export/**'
       - 'index.html'
