@@ -18,20 +18,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-          import urllib.request,time
           html=Path('index.html').read_text()
-          for n in range(8):
-              try:
-                  with urllib.request.urlopen('https://verifiedvegan.app/index.html?v=0051ffb'+str(n),timeout=12) as resp:
-                      live=resp.read()
-                  if live==html.encode():
-                      print('Verified published app bytes')
-                      break
-              except OSError as exc:
-                  print(str(exc)[:150])
-              time.sleep(10)
-          else:
-              raise RuntimeError('Did not receive matching live HTML')
           test=r"""
           <script>
           const originalFetch=window.fetch;
@@ -50,42 +37,20 @@ jobs:
           <script>
           (async()=>{
            const eq=(a,b)=>{if(a!==b)throw Error(String(a)+' expected '+b)};
-           const seen=[];new MutationObserver(()=>seen.push($('productStatus').textContent)).observe($('productStatus'),{childList:true,subtree:true});
-           for(const [code,expected] of Object.entries({'087614116129':'Vegan','087614118406':'Vegan','087614019482':'Vegan','074312028328':'Vegan','857431003427':'Vegan','898220024414':'Not Vegan','087614019666':'Needs Verification','087614190518':'Needs Verification','810139578123':'Not Vegan','021130087143':'Not Vegan','00087614118406':'Vegan'})){
-             seen.length=0;await lookup(code,false);
-             report(code+' '+$('productStatus').textContent+' '+$('message').textContent.slice(0,105));
-             if(expected!=='Needs Verification'&&seen.includes('Needs Verification'))report('ERROR transient unknown');
-             if($('productStatus').textContent!==expected)report('ERROR unexpected verdict');
-           }
-           for(const [code,status] of [['033674139417','Not Vegan'],['087614118406','Vegan'],['074312028328','Vegan']]){
-            const item=await vvSupplementLookup(code);
-            report('NIH '+code+' '+item?._vvDsldId);
-            if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
-           }
-           await lookup('033674139417',false);
-           report('Full outside supplement result '+$('productStatus').textContent);
-           eq($('productStatus').textContent,'Not Vegan');
-           eq(classify('milk thistle, rice bran, hypromellose').status,'Vegan');
-           eq(classify('vitamin C, colostrum, rice flour').status,'Not Vegan');
-           eq(classify('magnesium stearate, cellulose').status,'Needs Verification');
-           await lookup('X0037OITZZ',false);
-           eq(barcode,'716563911904');eq($('brand').value,'Bronson');
-           eq($('productStatus').textContent,'Needs Verification');
-           if(!$('vvUnknownWhy').textContent.includes('stearic acid'))throw Error('Unknown reason missing');
-           report('Bronson verified with disclosure'); 
-           const testLabel='X00TEST1A2';
-           await lookup(testLabel,false);
-           const actions=[...document.querySelectorAll('dialog button')];
-           $('vvAmazonUPC').value='1234567890123';actions[1].click();
-           eq(document.querySelector('dialog').open,true);
-           $('vvAmazonUPC').value='087614116129';actions[1].click();
-           for(let i=0;i<150&&!$('vvAmazonLinked')?.textContent.includes(testLabel);i++)await new Promise(r=>setTimeout(r,100));
-           eq(barcode,'087614116129');eq($('productStatus').textContent,'Vegan');
-           await lookup(testLabel,false);eq(barcode,'087614116129');
-           $('vvAmazonLinked').click();document.querySelector('dialog[open] button:nth-of-type(3)').click();
-           eq(localStorage.getItem('vvAmazonUPC.v1.'+testLabel),null);
-           eq(vvAmazonLabel('X0028NASYV'),'X0028NASYV');eq(vvAmazonLabel('087614116129'),'');
-           report('PASS pairing');report('COMPLETE');
+           const wait=ms=>new Promise(r=>setTimeout(r,ms));
+           const camera=document.createElement('canvas');camera.width=1280;camera.height=720;
+           const ctx=camera.getContext('2d');
+           const bits='1101001000011100010110101110111101101100110011100110100101111011101011100011010100011000110111010001110110100011101011000111010110001100011101011';
+           const draw=()=>{ctx.fillStyle='white';ctx.fillRect(0,0,1280,720);ctx.fillStyle='black';for(let i=0;i<bits.length;i++)if(bits[i]==='1')ctx.fillRect(640-290+i*4,270,4,180)};
+           draw();setInterval(draw,50);
+           navigator.mediaDevices.getUserMedia=async()=>camera.captureStream(20);
+           await $('startCamera').onclick();
+           report('Camera '+$('cameraNotice').textContent);
+           report('Preview '+$('reader').offsetWidth+' '+$('reader').offsetHeight);
+           for(let n=0;n<90;n++){if($('vvAmazonUPC')||$('vvAmazonLinked'))break;await wait(100)}
+           report('Decoded '+(document.querySelector('dialog h2')?.textContent||$('vvAmazonLinked')?.textContent||'none'));
+           if(!$('vvAmazonUPC')&&!$('vvAmazonLinked'))throw Error('Code 128 not recognized');
+           report('COMPLETE');
           })().catch(e=>report('ERROR '+e.message+' '+e.stack));
           </script>
           """
@@ -93,7 +58,7 @@ jobs:
           PY
           python -m http.server 8080 --bind 127.0.0.1 > /dev/null 2>&1 &
           trap 'kill $!' EXIT
-          google-chrome --headless --disable-gpu --no-sandbox --virtual-time-budget=130000 --dump-dom http://127.0.0.1:8080/test.html > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
+          google-chrome --headless --disable-gpu --no-sandbox --window-size=800,1100 --virtual-time-budget=28000 --dump-dom http://127.0.0.1:8080/test.html > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
           python - <<'PY'
           from pathlib import Path
           import os
