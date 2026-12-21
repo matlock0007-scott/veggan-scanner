@@ -89,16 +89,19 @@ def test_usda_cache_recovery(root, steps):
     ids = {s.get('id'): s for s in steps if s.get('id')}
     restore = ids['cache']
     assert restore['uses'] == 'actions/cache/restore@v4'
+    assert restore['continue-on-error'] is True
     recovery, legacy = restore['with']['restore-keys'].splitlines()
     assert recovery == legacy + '-recovery-'
     assert restore['with']['key'] == recovery + '${{ github.run_id }}-${{ github.run_attempt }}'
     assert "steps.release.outputs.date" in legacy and 'hashFiles(' in legacy
     assert "steps.cache.outputs.cache-matched-key != ''" in ids['cache_validation']['if']
+    assert "steps.cache.outcome == 'success'" in ids['cache_validation']['if']
     save = next(s for s in steps if s.get('uses') == 'actions/cache/save@v4')
     build = next(s for s in steps if s.get('name') == 'Screen official USDA release once per revision')
     assert save['if'] == build['if'] and 'reuse !=' in save['if']
     assert save['with']['key'] == '${{ steps.cache.outputs.cache-primary-key }}'
     assert save['with']['path'] == restore['with']['path']
+    assert 'rm -f "$RUNNER_TEMP/vv-usda/candidates.csv"' in build['run']
     assert 'vv_prepare_usda.py validate' in build['run']
     assert steps.index(build) < steps.index(save) < steps.index(ids['select'])
     with tempfile.TemporaryDirectory() as tmp:

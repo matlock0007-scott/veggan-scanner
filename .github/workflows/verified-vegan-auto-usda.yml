@@ -86,6 +86,7 @@ jobs:
       - name: Restore source-revision screened candidates
         if: steps.gate.outputs.eligible == 'yes'
         id: cache
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv
@@ -95,7 +96,7 @@ jobs:
             vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}
       - name: Validate complete restored USDA candidate cache
         id: cache_validation
-        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outputs.cache-matched-key != ''
+        if: steps.gate.outputs.eligible == 'yes' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-matched-key != ''
         run: |
           set -euo pipefail
           if python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"; then
@@ -111,6 +112,7 @@ jobs:
           USDA_ARCHIVE: ${{ steps.release.outputs.url }}
         run: |
           set -euo pipefail
+          rm -f "$RUNNER_TEMP/vv-usda/candidates.csv"
           curl --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 30 --speed-limit 32768 --speed-time 120 --retry 3 --max-time 1800 "$USDA_ARCHIVE" -o "$RUNNER_TEMP/vv-usda/release.zip"
           python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
           python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"
