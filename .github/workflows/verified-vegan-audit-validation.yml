@@ -13,6 +13,7 @@ name: Verified Vegan read-only audit validation
       - 'sw.js'
       - 'scripts/vv_*.py'
       - 'scripts/vv_test_service_worker.cjs'
+      - 'scripts/vv_test_identity_photos.cjs'
       - 'audit-repairs/*.sql'
   workflow_dispatch:
 permissions:
