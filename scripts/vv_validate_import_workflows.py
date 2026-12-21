@@ -219,6 +219,13 @@ def main(root=ROOT):
     strict_path = root / '.github' / 'workflows' / 'verified-vegan-nonvegan-food-import.yml'
     strict = yaml.safe_load(strict_path.read_text())
     strict_steps = [s for job in strict['jobs'].values() for s in job['steps']]
+    # An existing identity may be upgraded only if it is explicitly food and matches name/brand.
+    # In particular, a matching beauty, general-product or petfood identity must not become food.
+    strict_writer = next(s['run'] for s in strict_steps if s.get('name','').startswith('Import up to 20000 foods'))
+    assert "i.product_type IS DISTINCT FROM 'food'" in strict_writer
+    assert "lower(btrim(i.name)) IS DISTINCT FROM lower(btrim(s.name))" in strict_writer
+    assert "lower(btrim(i.brand)) IS DISTINCT FROM lower(btrim(s.brand))" in strict_writer
+    assert "NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=s.code" in strict_writer
     source = next(s['run'] for s in strict_steps if s.get('id') == 'screen')
     match = re.search(r"(?ms)^cat > .*? <<'NODE'\n(.*?)^NODE$", source)
     assert match, 'Missing strict screening fixture code'

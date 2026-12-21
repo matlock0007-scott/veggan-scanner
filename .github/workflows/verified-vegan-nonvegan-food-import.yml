@@ -262,7 +262,7 @@ jobs:
             FROM stage_off s
             WHERE s.code ~ '^[0-9]{14}$' AND length(btrim(s.ingredients)) BETWEEN 1 AND 3500 AND s.url LIKE 'https://world.openfoodfacts.org/product/%'
             AND NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code AND e.has_full_record)
-            AND NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=s.code AND (lower(btrim(i.name))<>lower(btrim(s.name)) OR lower(btrim(i.brand))<>lower(btrim(s.brand))))
+            AND NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity i WHERE i.code=s.code AND (i.product_type IS DISTINCT FROM 'food' OR lower(btrim(i.name)) IS DISTINCT FROM lower(btrim(s.name)) OR lower(btrim(i.brand)) IS DISTINCT FROM lower(btrim(s.brand))))
             ORDER BY s.code LIMIT (SELECT greatest(0,least(20000,5000000-count(*))) FROM known_codes)
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO added_codes SELECT code FROM added;
