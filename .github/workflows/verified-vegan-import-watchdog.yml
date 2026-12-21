@@ -12,6 +12,7 @@ name: Verified Vegan import watchdog
       - Verified Vegan automated bulk import
       - Verified Vegan automated photo import
       - Verified Vegan hourly USDA new-barcode import
+      - Verified Vegan additional food barcode import
     types: [completed]
     branches: [main]
 permissions:
