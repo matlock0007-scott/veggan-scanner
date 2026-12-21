@@ -1433,6 +1433,7 @@ function vvSupplementScreen(ext,raw){
  if(animal.status==='Not Vegan')return animal;
  const uncertain=msg=>({status:'Needs Verification',reasons:[msg],explanation:'Supplement label review',caution:'Confirm the current formula with the manufacturer.'});
  if(ext._vvDsldConflict||vvCertConflict(raw,ext.product_name,ext))return uncertain('The supplement label contains conflicting ingredient or allergen information.');
+ if(/\b(?:bovine|porcine|animal[- ]derived|fish|liver extract|shark|deer antler|bone marrow|shellfish)\b/i.test(raw))return uncertain('The label has potential animal-source evidence. Confirm the full formula.');
  if(ext._vvDsldVegan)return {status:'Vegan',reasons:['This exact label lists Vegan in the NIH supplement database.'],explanation:'Based on the recorded label claim.',caution:'Confirm the label on your bottle. NIH does not certify products.'};
  if(animal.status==='Needs Verification')return animal;
  if(/\b(?:bovine|porcine|marine oil|fish|shark|cartilage|musk|liver|pancreatin|pepsin|chondroitin|glucosamine|animal|deer|ovine|bone|shellfish|hyaluronic acid|capsule shell|proprietary|unspecified|unknown)\b/i.test(raw))return uncertain('The supplement label does not establish the sources of all active ingredients and capsule materials.');
@@ -1444,17 +1445,25 @@ async function vvScanSourceLookup(b){
  const row=cloud&&sameBarcode(cloud.barcode,b)?cloud:null;
  const found=await vvExistingSourceLookup(b);
  const base=found.product;
- if(normalizedStatus(row?.vegan_status)||quality(row?.ingredients)||quality(base?.ingredients_text_en||base?.ingredients_text)||
-    base?._vvCatalogConflict||base?._vvType&&base._vvType!=='food'||packageIngredients(b)||/^Supplement label conflict\./.test(clean(row?.vegan_reason)))return found;
+ if(normalizedStatus(row?.vegan_status)||base?._vvCatalogConflict||base?._vvType&&base._vvType!=='food'||
+    packageIngredients(b)||/^Supplement label conflict\./.test(clean(row?.vegan_reason)))return found;
  const name=clean(row?.product_name||base?.product_name_en||base?.product_name);
- if(name&&!vvSupplementIdentity(name,base)&&!/\b(?:vitamins?|magnesium|tablets?|capsules?|melatonin|probiotics?|purslane|collagen|softgels?|multivitamin|thistle|extract|orotate|supplements?|iron|zinc|calcium|d3|b12|omega[- ]?3|ashwagandha|theanine|glynac|creatine|sleepquick)\b/i.test(name))return found;
+ const raw=quality(row?.ingredients)?row.ingredients:base?.ingredients_text_en||base?.ingredients_text||'';
+ // A missing label can be a supplement even if the name does not contain "vitamin".
+ // Where a label exists, never replace it. Look for corroborating declarations only.
+ if(quality(raw)&&(!vvSupplementIdentity(name,base)||classify(raw).status!=='Needs Verification'))return found;
  const label=await vvSupplementLookup(b);
  if(!label)return found;
  for(const candidate of [row&&{brands:row.brand,product_name:row.product_name},base]){
   if(!candidate)continue;
   if(!vvImportedIdentityMatch(candidate,label)||vvExternalIngredientConflict(candidate))return found;
  }
- return {...found,product:{...base,...label}};
+ if(quality(raw)){
+  const norm=v=>clean(v).toLowerCase().replace(/\s*,\s*/g,',');
+  if(!label._vvDsldVegan||norm(raw)!==norm(label.ingredients_text))return found;
+  return {...found,product:{...base,...label,ingredients_text:raw,ingredients_text_en:raw}};
+ }
+ return {...found,product:{...base,...label,ingredients_text_en:''}};
 }
 async function vvExistingSourceLookup(b){
  const [catalog,externalResult]=await Promise.all([vvImportedBarcodeLookup(b).catch(()=>({matches:[],nutritionRows:[],errors:1})),externalLookup(b).catch(()=>null)]);
