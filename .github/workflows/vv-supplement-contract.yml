@@ -18,7 +18,20 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
+          import urllib.request,time
           html=Path('index.html').read_text()
+          for n in range(8):
+              try:
+                  with urllib.request.urlopen('https://verifiedvegan.app/index.html?v=daa0220'+str(n),timeout=12) as resp:
+                      live=resp.read()
+                  if live==html.encode():
+                      print('Verified published app bytes')
+                      break
+              except OSError as exc:
+                  print(str(exc)[:150])
+              time.sleep(10)
+          else:
+              raise RuntimeError('Did not receive matching live HTML')
           test=r"""
           <script>
           const originalFetch=window.fetch;
