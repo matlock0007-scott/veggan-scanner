@@ -1,29 +1,79 @@
-name: Supplement label source contract
+name: Supplement and barcode regression
 'on':
   push:
     branches: [supplement-label-contract]
-    paths: ['.github/workflows/vv-supplement-contract.yml']
+    paths: ['.github/workflows/vv-supplement-contract.yml','index.html']
 permissions:
   contents: read
 jobs:
-  schema:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Validate NIH DSLD public API examples and browser availability
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run actual app in Chrome with read-only public catalog queries
         run: |
+          set -euo pipefail
           python - <<'PY'
-          import urllib.request, json
-          api='https://api.ods.od.nih.gov/dsld/v9/'
-          def get(path):
-              req=urllib.request.Request(api+path, headers={'Origin':'https://matlock0007-scott.github.io','Accept':'application/json'})
-              with urllib.request.urlopen(req,timeout=15) as response:
-                  print('CORS',response.headers.get('access-control-allow-origin'))
-                  return json.load(response)
-          for code in [308802,239805,273541,265070,328119]:
-              r=get('label/'+str(code))
-              print(code,r['upcSku'],r['targetGroups'],r['offMarket'])
-              print('active',str([i.get('notes') for i in r['ingredientRows']])[:500])
-              print('other',str(r['otheringredients'].get('text')),str([i.get('name') for i in r['otheringredients']['ingredients']])[:500])
-              print('claims',str([i for i in r['statements'] if any(k in i.get('notes','').lower() for k in ['vegan','milk','allergen'])])[:450])
+          from pathlib import Path
+          html=Path('index.html').read_text()
+          test=r"""
+          <script>
+          const originalFetch=window.fetch;
+          window.fetch=async (url,opts={})=>{
+            const path=new URL(url,location.href);
+            if((opts.method||'GET')==='GET'&&['/rest/v1/products','/rest/v1/vv_bulk_off','/rest/v1/vv_bulk_usda'].includes(path.pathname))return originalFetch(url,opts);
+            if(path.hostname==='api.ods.od.nih.gov')return originalFetch(url,opts);
+            if(path.pathname.startsWith('/rest/'))return new Response('[]');
+            return new Response(null,{status:404});
+          };
+          const report=x=>document.getElementById('testlog').textContent+=x+'\n';
+          window.addEventListener('error',e=>report('ERROR '+e.message));
+          </script>
+          """
+          after=r"""
+          <script>
+          (async()=>{
+           const eq=(a,b)=>{if(a!==b)throw Error(String(a)+' expected '+b)};
+           const seen=[];new MutationObserver(()=>seen.push($('productStatus').textContent)).observe($('productStatus'),{childList:true,subtree:true});
+           for(const [code,expected] of Object.entries({'087614116129':'Vegan','087614118406':'Vegan','087614019482':'Vegan','074312028328':'Vegan','857431003427':'Vegan','898220024414':'Not Vegan','087614019666':'Needs Verification','087614190518':'Needs Verification','810139578123':'Not Vegan','021130087143':'Not Vegan','00087614118406':'Vegan'})){
+             seen.length=0;await lookup(code,false);
+             report(code+' '+$('productStatus').textContent+' '+$('message').textContent.slice(0,105));
+             if(expected!=='Needs Verification'&&seen.includes('Needs Verification'))report('ERROR transient unknown');
+             if($('productStatus').textContent!==expected)report('ERROR unexpected verdict');
+           }
+           for(const [code,status] of [['033674139417','Not Vegan'],['087614118406','Vegan'],['074312028328','Vegan']]){
+            const item=await vvSupplementLookup(code);
+            report('NIH '+code+' '+item?._vvDsldId);
+            if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
+           }
+           const testLabel='X00TEST1A2';
+           await lookup(testLabel,false);
+           const actions=[...document.querySelectorAll('dialog button')];
+           $('vvAmazonUPC').value='1234567890123';actions[1].click();
+           eq(document.querySelector('dialog').open,true);
+           $('vvAmazonUPC').value='087614116129';actions[1].click();
+           for(let i=0;i<150&&!$('vvAmazonLinked');i++)await new Promise(r=>setTimeout(r,100));
+           eq($('productStatus').textContent,'Vegan');
+           await lookup(testLabel,false);eq(barcode,'087614116129');
+           $('vvAmazonLinked').click();document.querySelector('dialog[open] button:nth-of-type(3)').click();
+           eq(localStorage.getItem('vvAmazonUPC.v1.'+testLabel),null);
+           eq(vvAmazonLabel('X0028NASYV'),'X0028NASYV');eq(vvAmazonLabel('087614116129'),'');
+           report('PASS pairing');report('COMPLETE');
+          })().catch(e=>report('ERROR '+e.message+' '+e.stack));
+          </script>
+          """
+          Path('test.html').write_text(html.replace('<script>', '<pre id="testlog"></pre>'+test+'<script>',1).replace('</body>',after+'</body>'))
+          PY
+          python -m http.server 8080 --bind 127.0.0.1 > /dev/null 2>&1 &
+          trap 'kill $!' EXIT
+          google-chrome --headless --disable-gpu --no-sandbox --virtual-time-budget=130000 --dump-dom http://127.0.0.1:8080/test.html > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          out=(Path(os.environ['RUNNER_TEMP'])/'out').read_text().split('<pre id="testlog">',1)[1].split('</pre>',1)[0]
+          print(out[:2400])
+          assert 'COMPLETE' in out and 'ERROR' not in out
           PY
