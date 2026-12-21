@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   import-once:
-    if: github.event.head_commit.message == 'Start next guarded 80000-product import from 880528 verified catalog count'
+    if: github.event.head_commit.message == 'Start next guarded 80000-product import from 1040528 verified catalog count'
     uses: ./.github/workflows/verified-vegan-auto-bulk.yml
     secrets:
       VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
