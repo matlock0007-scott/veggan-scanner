@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open data and sources | Verified Vegan</title>
+<style>body{font:16px/1.65 system-ui,sans-serif;color:#17291d;background:#f8faf8;margin:0}main{max-width:760px;padding:36px 20px;margin:auto}h1,h2{line-height:1.2}h1{color:#17643a}a{color:#17643a;text-underline-offset:3px}code,pre{font-family:ui-monospace,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3ee;border:1px solid #d4e4d7;padding:14px;border-radius:8px}section{border-top:1px solid #d4e4d7;margin-top:26px;padding-top:16px}small{color:#415b47}</style></head><body><main>
+<a href="./">Verified Vegan</a>
+<h1>Open data and sources</h1>
+<p>Verified Vegan identifies barcodes using multiple independent data sources. Finding a product in a catalog does not establish that it is vegan.</p>
+<section><h2>Open Facts-derived data</h2>
+<p>Contains information from <a href="https://world.openfoodfacts.org/">Open Food Facts</a> and its contributors, made available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) 1.0</a>. Individual content and images may carry separate licenses; see the <a href="https://world.openfoodfacts.org/terms-of-use">source terms</a>. Product images may also contain trademarks or other material with separate rights.</p>
+<p>The non-food catalogs <a href="https://www.data.gouv.fr/datasets/open-beauty-facts">Open Beauty Facts</a>, <a href="https://www.data.gouv.fr/datasets/open-pet-food-facts">Open Pet Food Facts</a> and <a href="https://www.data.gouv.fr/datasets/open-products-facts">Open Products Facts</a> are separately attributed ODbL data sources. Production inclusion depends on source and lookup validation; this listing does not mean every record is currently imported.</p></section>
+<section><h2>Reuse the Open Facts-derived catalog</h2>
+<p>The separate open-data layers are available through our public read API. You can obtain a free, machine-readable gzip JSON Lines export using Python 3 and our <a href="https://github.com/matlock0007-scott/veggan-scanner">public repository</a>. No user account or service credentials are required.</p>
+<pre>git clone https://github.com/matlock0007-scott/veggan-scanner.git
+cd veggan-scanner
+python3 scripts/vv_export_open_catalog.py --out vv-open-data</pre>
+<p>Files contain the imported Open Food Facts catalog, the separate product-identity catalog, and public identity-photo link attribution. Each export includes a license/source manifest. No private account, reward, correction, or administrator-approved records are exported. The exporter uses only read requests. The catalog is continuously updated, so a live paginated export is not an atomic historical snapshot. Image URLs are references, not a download of image files or permission to reuse all packaging artwork.</p></section>
+<section><h2>Other sources</h2>
+<p><a href="https://fdc.nal.usda.gov/">USDA FoodData Central</a> supplies separate branded-food data. Manufacturer documentation, photographed product labels, user submissions, and independently reviewed records may provide additional evidence; these are not part of the Open Facts-derived data export.</p></section>
+<small>Verified Vegan • For the animals.</small></main></body></html>
