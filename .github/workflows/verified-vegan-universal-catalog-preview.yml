@@ -211,6 +211,40 @@ jobs:
                       reader=csv.DictReader(f,delimiter=delim)
                       if not reader.fieldnames or not {'code','product_name'}.issubset(reader.fieldnames): raise ValueError('unexpected CSV schema')
                       yield from reader
+          def publish_preview(out,summary,conflicts,all_rows):
+              # Cross-project conflicts cannot be ruled out if any source failed.
+              complete=all(summary.get(k,{}).get('download') and summary[k]['counts'].get('source_rows',0)>0 for k in SOURCES)
+              for kind in SOURCES:
+                  rows=[r for r in all_rows.values() if r['product_type']==kind]
+                  summary[kind]['screened_new_candidates']=len(rows)
+                  summary[kind]['new_unique_barcodes']=len(rows) if complete else 0
+                  summary[kind]['with_ingredients']=sum(bool(r['ingredients']) for r in rows) if complete else 0
+                  summary[kind]['with_materials']=sum(bool(r['materials']) for r in rows) if complete else 0
+                  summary[kind]['with_photo_url']=sum(bool(r['image_url']) for r in rows) if complete else 0
+                  path=out/(kind+'-identity-preview.csv')
+                  if complete:
+                      with path.open('w',encoding='utf-8',newline='') as f:
+                          w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
+                  else:
+                      path.unlink(missing_ok=True)
+              report=dict(sources=summary,complete_source_set=complete,new_unique_barcodes=len(all_rows) if complete else 0,partial_candidates_held=0 if complete else len(all_rows),identity_conflicts_held=len(conflicts),note='PREVIEW ONLY. All candidates are Needs Verification. No database writes. Review licensing, data quality and capacity before publication.' if complete else 'INCOMPLETE: source unavailable; all candidates held. No candidate CSVs published and no database writes.')
+              (out/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+              return report
+          # Exercise real artifact publication with a complete and incomplete
+          # source set. No network access, production credentials or writes.
+          import tempfile
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              rows={gtin(fixture['code']):candidate(fixture,'beauty','openbeautyfacts')}
+              evidence={k:{'download':'fixture','counts':{'source_rows':1}} for k in SOURCES}
+              report=publish_preview(root,evidence,set(),rows)
+              assert report['complete_source_set'] and report['new_unique_barcodes']==1
+              assert len(list(root.glob('*-identity-preview.csv')))==3
+              evidence['product']['download']=None
+              report=publish_preview(root,evidence,set(),rows)
+              assert not report['complete_source_set'] and report['new_unique_barcodes']==0 and report['partial_candidates_held']==1
+              assert not list(root.glob('*-identity-preview.csv'))
+              assert json.loads((root/'summary.json').read_text())['complete_source_set'] is False
           summary={}; conflicts=set(); all_rows={}
           for kind,domain in SOURCES.items():
               stats=Counter(); errors=[]; selected=None
@@ -228,30 +262,30 @@ jobs:
                   finally:
                       path.unlink(missing_ok=True)
               summary[kind]={'download':selected,'counts':dict(stats),'attempt_errors':errors}
-          for kind in SOURCES:
-              rows=[r for r in all_rows.values() if r['product_type']==kind]
-              summary[kind]['new_unique_barcodes']=len(rows)
-              summary[kind]['with_ingredients']=sum(bool(r['ingredients']) for r in rows)
-              summary[kind]['with_materials']=sum(bool(r['materials']) for r in rows)
-              summary[kind]['with_photo_url']=sum(bool(r['image_url']) for r in rows)
-              with (OUT/(kind+'-identity-preview.csv')).open('w',encoding='utf-8',newline='') as f:
-                  w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
-          report=dict(sources=summary,new_unique_barcodes=len(all_rows),identity_conflicts_held=len(conflicts),note='PREVIEW ONLY. All candidates are Needs Verification. No database writes. Review licensing, data quality and capacity before publication.')
-          (OUT/'summary.json').write_text(json.dumps(report,indent=2)+'\n')
+          report=publish_preview(OUT,summary,conflicts,all_rows)
           print(json.dumps(report,indent=2))
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
               f.write('## Universal catalog preview\n\n')
               for k,v in summary.items(): f.write(f"- {k}: {v['new_unique_barcodes']:,} new barcode candidates; export available: {bool(v['download'])}\n")
-              f.write(f"\nTotal distinct new candidates: {len(all_rows):,}. Preview only; no database writes.\n")
-          if not any(v['download'] for v in summary.values()): sys.exit('No usable official exports; no candidates published')
+              f.write(f"\nTotal distinct publishable preview candidates: {report['new_unique_barcodes']:,}. Preview only; no database writes.\n")
+              if not report['complete_source_set']: f.write(f"\nIncomplete source set: {report['partial_candidates_held']:,} screened candidates held, without publishing candidate CSVs.\n")
+          if not report['complete_source_set']: sys.exit('Incomplete official source set; candidates held and no candidate CSVs published')
           PY
           python "$RUNNER_TEMP/vv-universal-preview.py" "$RUNNER_TEMP/vv-universal" "$RUNNER_TEMP/vv-existing.txt"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: verified-vegan-universal-catalog-preview
           path: |
             ${{ runner.temp }}/vv-universal/*-identity-preview.csv
             ${{ runner.temp }}/vv-universal/summary.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: verified-vegan-universal-catalog-incomplete-diagnostics
+          path: ${{ runner.temp }}/vv-universal/summary.json
           if-no-files-found: warn
           retention-days: 7
