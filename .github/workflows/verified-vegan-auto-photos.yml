@@ -492,6 +492,7 @@ jobs:
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true, FORCE_NOT_NULL(country))
           CREATE UNIQUE INDEX ON stage_photos(code) WHERE source='IDENTITY';
           DO $vv_photo_cap$ BEGIN IF (SELECT count(*) FROM stage_photos)>80000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $vv_photo_cap$;
+          DO $vv_photo_evidence$ BEGIN IF EXISTS (SELECT 1 FROM stage_photos WHERE public.vv_barcode_key(code) IS NULL OR photo_license IS DISTINCT FROM 'CC BY-SA (Open Food Facts contributors)' OR photo_url !~ '^https://images[.]openfoodfacts[.]org/images/products/([0-9]{8}|[0-9]{3}/[0-9]{3}/[0-9]{3}/[0-9]{1,5})/front(_[a-z]{2,3})?[.][0-9]{1,12}[.](100|200|400)[.]jpg$' OR photo_url ~ '[.]0+[.](100|200|400)[.]jpg$' OR ltrim(replace(regexp_replace(split_part(photo_url,'/images/products/',2),'/front.*$',''),'/',''),'0') IS DISTINCT FROM ltrim(code,'0') OR photo_source !~ '^https://world[.]openfoodfacts[.]org/product/[0-9]{8,14}$' OR public.vv_barcode_key(regexp_replace(photo_source,'^.*/','')) IS DISTINCT FROM public.vv_barcode_key(code)) THEN RAISE EXCEPTION 'Photo source evidence missing or invalid; no batch applied'; END IF; END $vv_photo_evidence$;
           CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
           WITH changed AS (
             UPDATE public.vv_bulk_off t SET image=s.photo_url FROM stage_photos s
