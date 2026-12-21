@@ -1,0 +1,5 @@
+# Audit #110 — Dec 20 Pacific
+
+#109 CI 50709359727 passed. Live bulk 50709289505 succeeded; direct canonical union confirmed 1,120,528 distinct (+80,000), 698819 identity records, 180000 identity photos, 288205 distinct attributed photo codes, 601601715 bytes. After checking all queued/pending/running statuses were empty, started guarded photo run 50709643451 via e314785e; in progress downloading source. No duplicate writers. Verify photo commits.
+
+#110 confirmed review branch lacked repeatable source regression fixture/CI trigger. Added exact checked-out app fixture de74ff1e and branch-only validation workflow 9e2f94b9 on audit-105-nonfood-identity-review. Offline fixture passed, exact readback passed, CI 50709872943 queued. Main app untouched, no schema/policy changes; app repairs #105–106 and #108 staged pending controlled rollout and dated backup. Rebase narrowly onto latest main before rollout. SQL found no stale bulk attribution URL mismatch; 119082 OFF and 7722 USDA rows have OFF photo links, including two archive credits. Do not invent defect. Next #111. Preserve 80k caps, 5M target, 5 GiB safety, hourly schedules and shared writer lock.
