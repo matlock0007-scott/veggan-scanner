@@ -64,8 +64,8 @@ def valid_identity(name,brand):
 def valid_row(r):
     if None in r or any(v is None for v in r.values()):return False
     return bool(valid_key(r['code']) and valid_identity(r['name'],r['brand']) and 1<=len(r['ingredients'].strip())<=3500 and
-                re.fullmatch(r'en:[a-z][a-z-]+',r['country']) and
-                r['country'] not in {'en:world','en:unknown','en:international','en:other','en:unspecified'} and
+                r['country'] in {'en:united-states','en:canada','en:australia','en:new-zealand'} and
+                1<=len(r['category'])<=80 and bool(r['category'].strip()) and
                 re.fullmatch(r'https://fdc.nal.usda.gov/food-details/[0-9]+/nutrients',r['url']) and not r['image'])
 def validate(source):
     seen=set()

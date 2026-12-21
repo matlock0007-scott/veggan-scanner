@@ -274,7 +274,9 @@ sys.path.insert(0,'scripts')
 from vv_prepare_usda import valid_row
 b=dict(code='04006381333931',name='Example food',brand='Fixture',category='other',ingredients='water, salt',country='en:united-states',url='https://fdc.nal.usda.gov/food-details/1/nutrients',image='',source_date='2026-10-29')
 assert valid_row(b)
-for patch in ({'name':'Unknown'},{'brand':'Unbranded'},{'name':'Bad'+chr(127)+'name'},{'brand':'Bad'+chr(133)+'brand'},{'ingredients':'a'*3501}):
+for country in ('en:united-states','en:canada','en:australia','en:new-zealand'):
+    assert valid_row(b|{'country':country})
+for patch in ({'name':'Unknown'},{'brand':'Unbranded'},{'name':'Bad'+chr(127)+'name'},{'brand':'Bad'+chr(133)+'brand'},{'ingredients':'a'*3501},{'country':'en:france'},{'country':'en:world'},{'category':''},{'category':'   '},{'category':'x'*81}):
     assert not valid_row(b|patch)
 print('PASS: USDA cached identity and bounded ingredient fixtures')
 """
