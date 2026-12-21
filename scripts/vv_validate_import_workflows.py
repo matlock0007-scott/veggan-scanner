@@ -265,6 +265,27 @@ print('PASS: USDA cached identity and bounded ingredient fixtures')
 """
         subprocess.run([sys.executable,'-c',cache_fixture],cwd=sandbox,check=True)
     print('PASS: recovered original importer, actual app classifier and source archive fixtures')
+    # Exercise the universal non-food screen's own assertions without running
+    # the source download loop or requiring database credentials.
+    universal_path = root / '.github' / 'workflows' / 'verified-vegan-universal-catalog-preview.yml'
+    universal = yaml.safe_load(universal_path.read_text())
+    assert universal['on'] == {'workflow_dispatch': None, 'schedule': [{'cron': '43 16 * * 0'}]}
+    assert universal['permissions']['contents'] == 'read'
+    assert universal['concurrency'] == {'group': 'verified-vegan-bulk-catalog', 'queue': 'max'}
+    universal_steps = [s for job in universal['jobs'].values() for s in job['steps']]
+    count += syntax(universal_steps, universal_path.name)
+    universal_run = next(s['run'] for s in universal_steps if s.get('name') == 'Download official non-food exports and prepare identity-only candidates')
+    match = re.search(r"(?ms)^cat > \"\$RUNNER_TEMP/vv-universal-preview\.py\" <<'PY'\n(.*?)^PY$", universal_run)
+    assert match, 'Missing universal non-food screening code'
+    code = match.group(1)
+    compile(code, universal_path.name, 'exec')
+    fixture, boundary, body = code.partition('summary={}; conflicts=set(); all_rows={}')
+    assert boundary and 'def merge_screened(' in fixture and 'for pair in ' in fixture
+    with tempfile.TemporaryDirectory() as tmp:
+        existing = Path(tmp) / 'existing.txt'
+        existing.write_text('')
+        subprocess.run([sys.executable, '-c', fixture, tmp, str(existing)], cwd=root, check=True)
+    print('PASS: universal non-food actual barcode, photo, duplicate and cross-source screening fixtures; no downloads')
     action = yaml.safe_load((root / '.github' / 'actions' / 'vv-off-export' / 'action.yml').read_text())
     assert action['runs']['using'] == 'composite'
     count += syntax(action['runs']['steps'], 'vv-off-export')
