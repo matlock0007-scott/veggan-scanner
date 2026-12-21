@@ -2134,7 +2134,7 @@ canvas.onpointerup=e=>{if(fixedCropMode)return;if(drag){const p=point(e);crop={x
 canvas.onpointercancel=()=>{drag=null;};
 $('resetCrop').onclick=()=>{resetGuide();crop=null;photoOffsetX=0;photoOffsetY=0;setCropZoom(1);drawCrop();};
 $('showCrop').onclick=()=>{if(!sourceImage)return;$('cropBox').style.display='block';drawCrop();};
-$('rotateIngredient').onclick=()=>{if(!ocrBitmap)return;++ingredientOCRRequest;ocrRotation=(ocrRotation+1)%4;redrawWorkingPhoto();$('ocrMessage').textContent='Photo rotated. Draw a new box around the entire ingredient list.';};
+$('rotateIngredient').onclick=()=>{if(!ocrBitmap)return;++ingredientOCRRequest;vvClearIngredientDraft();ocrRotation=(ocrRotation+1)%4;redrawWorkingPhoto();$('ocrMessage').textContent='Photo rotated. Draw a new box around the entire ingredient list.';};
 $('zoomIngredientIn').onclick=()=>setCropZoom(cropZoom+0.5);
 $('zoomIngredientOut').onclick=()=>setCropZoom(cropZoom-0.5);
 $('fitIngredient').onclick=()=>setCropZoom(1);
@@ -2237,7 +2237,7 @@ function extractIngredientOCR(raw,selected){
  if(!heading&&!selected)return '';
  let text=heading?original.slice(heading.index+heading[0].length):original;
  // Reject nutrition panels, manufacturer addresses, website details and instructions.
- const stop=/\b(?:may\s+(?:also\s+)?contain\s*:|contains\s*:\s*(?!less\s+than|\d)|nutrition\s+facts\b|d[i1l]str[i1l]but(?:ed|ion)\s+(?:by|for)\b|manufactur(?:ed|er)\s+(?:by|for)\b|pack(?:ed|aged)\s+for\b|customer\s+service\b|questions\s*\?|questions\s+or\s+comments\b|www\.|https?:|serving\s+size\b|directions\s*:|recipe\s*:|suggested\s+use\s*:|warning\s*:|supplement\s+facts\b|total\s+fat\s*\d|certified\s+organic\s+by\b|store\s+in\s+a\s+cool\b)/i.exec(text);
+ const stop=/\b(?:may\s+(?:also\s+)?contain\b|contains\s*:(?!\s*(?:less\s+than|\d))|nutrition\s+facts\b|(?:proudly\s+)?d[i1l]str[i1l]but(?:ed|ion)\s+(?:by|for)\b|manufactur(?:ed|er)\s+(?:by|for)\b|pack(?:ed|aged)\s+for\b|customer\s+service\b|questions\s*\?|questions\s+or\s+comments\b|www\.|https?:|serving\s+size\b|directions\s*:|recipe\s*:|suggested\s+use\s*:|warning\s*:|supplement\s+facts\b|total\s+fat\s*\d|certified\s+organic\s+by\b|store\s+in\s+a\s+cool\b)/i.exec(text);
  if(stop)text=text.slice(0,stop.index);
  return clean(text.replace(/\s*\n\s*/g,' ')).slice(0,3500);
 }
@@ -2286,63 +2286,247 @@ function ocrQuality(t,confidence){
 }
 let vvOCRInit=null,vvOCRQueue=Promise.resolve();
 function vvPrepareOCR(){if(ocrWorker)return Promise.resolve(ocrWorker);if(vvOCRInit)return vvOCRInit;vvOCRInit=(async()=>{await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',()=>!!window.Tesseract);ocrWorker=await Tesseract.createWorker('eng');return ocrWorker;})().finally(()=>{vvOCRInit=null;});return vvOCRInit;}
-function readOCR(image,append=false,selected=true){
- const run=++ingredientOCRRequest,bar=barcode;
- const job=()=>run===ingredientOCRRequest&&bar===barcode?vvRunIngredientOCR(image,append,selected,run,bar):undefined;
+// Normalize uneven lighting, then follow each printed line independently across
+// the cylinder. Each strip searches only near the preceding strip's baseline.
+// Interpolate between strips, preserving the order and spacing of the words.
+function vvBandImage(pixels,w,h,arc=1.04,aspect=1.4,thresh=0.36){
+ if(w<90||h<24||w*h>2000000)return null;
+ const source=new Float32Array(w*h),ink=new Float32Array(w*h);
+ for(let i=0;i<source.length;i++)source[i]=.299*pixels[4*i]+.587*pixels[4*i+1]+.114*pixels[4*i+2];
+ const r=Math.max(4,Math.round(w/53));
+ const stride=w+1,sum=new Float64Array(stride*(h+1)),squares=new Float64Array(sum.length);
+ for(let y=0;y<h;y++){
+  let v=0,s=0;
+  for(let x=0;x<w;x++){
+   const a=source[y*w+x],i=(y+1)*stride+x+1;
+   v+=a;s+=a*a;sum[i]=sum[i-stride]+v;squares[i]=squares[i-stride]+s;
+  }
+ }
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1),y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);
+  const a=y0*stride+x0,b=y0*stride+x1,c=y1*stride+x0,d=y1*stride+x1,n=(x1-x0)*(y1-y0);
+  const m=(sum[a]+sum[d]-sum[b]-sum[c])/n,dev=Math.sqrt(Math.max(1,(squares[a]+squares[d]-squares[b]-squares[c])/n-m*m));
+  ink[y*w+x]=Math.max(0,Math.min(1,(m-source[y*w+x]-Math.max(6,dev*thresh))/Math.max(8,dev*.85)+.47));
+ }
+ // A neighboring nutrition panel often has a solid vertical frame. Ignore the
+ // frame only when it is in the small edge margin around the selection.
+ const extent=Math.floor(w*.046);
+ for(const side of [0,1]){
+  let border=-1;
+  for(let d=0;d<extent;d++){
+   const x=side?w-1-d:d;let n=0;
+   for(let y=0;y<h;y++)if(ink[y*w+x]>.36)n++;
+   if(n>h*.65)border=d;
+  }
+  if(border>=0)for(let y=0;y<h;y++)for(let d=0;d<=border+1;d++)ink[y*w+(side?w-1-d:d)]=0;
+ }
+ const N=20,profiles=[];
+ for(let j=0;j<N;j++){
+  const p=new Float32Array(h),l=Math.floor(w*j/N),end=Math.floor(w*(j+1)/N);
+  for(let y=0;y<h;y++)for(let x=l;x<end;x++)p[y]+=ink[y*w+x]/(end-l);
+  profiles.push(p);
+ }
+ const avg=new Float32Array(h);
+ for(let j=6;j<14;j++)for(let y=0;y<h;y++)avg[y]+=profiles[j][y]/8;
+ function groups(p){
+  const a=[];let j=0;
+  while(j<h){
+   if(p[j]<.13){j++;continue}
+   const l=j;while(j<h&&p[j]>=.13)j++;
+   if(j-l>=3)a.push([l,j]);
+  }
+  return a;
+ }
+ // A solid rim or divider can look like a row. Exclude it from the baseline model.
+ const g=groups(avg).filter(([a,b])=>{
+  let solid=0;
+  for(let y=a;y<b;y++)if(avg[y]>.82)solid++;
+  return solid<(b-a)*.4;
+ });
+ const median=a=>a.slice().sort((x,y)=>x-y)[Math.floor(a.length/2)];
+ const height=median(g.map(([a,b])=>b-a));
+ const rows=g.filter(([a,b])=>b-a>.58*height&&b-a<1.55*height);
+ if(rows.length<2||rows.length>40||height<6)return null;
+ // Flag extra short or off-center rows rather than silently omitting them.
+ let uncertain=false;
+ for(let y=0;y<h;y++){
+  if(rows.some(([a,b])=>y>=a-height*.42&&y<b+height*.42))continue;
+  let active=0;
+  for(const profile of profiles)if(profile[y]>.12)active++;
+  if(active>=3&&active<17){uncertain=true;break;}
+ }
+ const yref=rows.map(([a,b])=>(a+b)/2);
+ const centers=profiles.map(()=>[]);
+ for(const dir of [-1,1]){
+  for(let j=dir===-1?9:10;j>=0&&j<N;j+=dir){
+   const prev=centers[j-dir],prev2=centers[j-2*dir],p=profiles[j];
+   for(let k=0;k<rows.length;k++){
+    const y0=prev?.[k]??yref[k],y2=prev2?.[k]??y0,expect=y0+.55*(y0-y2);
+    let best=-1e6,pick=expect;
+    const radius=(rows[k][1]-rows[k][0])*.5;
+    for(let z=Math.round(expect-radius*.75);z<=expect+radius*.75;z++){
+     let score=-.035*Math.abs(z-expect);
+     for(let y=Math.floor(z-1.24*radius);y<=z+1.24*radius;y++){
+      const v=p[y]||0;score+=v*(Math.abs(y-z)<radius?1:-1.7);
+     }
+     if(score>best){best=score;pick=z}
+    }
+    centers[j][k]=best<.4?expect:pick;
+   }
+  }
+ }
+ const scale=Math.min(4,42/height,2350/(w*aspect*1.3),2300/(height*1.65*rows.length)),ww=Math.round(w*scale*aspect),hh=Math.round(height*1.65*scale),width=ww+40,H=hh*rows.length+20,data=new Uint8ClampedArray(width*H*4).fill(255);
+ for(let x=0;x<ww;x++){
+  const t=2*(x+.5)/ww-1,s=arc?Math.sin(t*arc)/Math.sin(arc):t,sx=Math.min(w-1,Math.max(0,(s+1)*w/2-.5));
+  const f=Math.max(0,Math.min(N-1,(sx+.5)*N/w-.5)),j=Math.min(N-2,Math.floor(f)),b=f-j;
+  for(let k=0;k<rows.length;k++){
+   const mid=centers[j][k]*(1-b)+centers[j+1][k]*b;
+   const half=(rows[k][1]-rows[k][0])*.60;
+   const above=k?centers[j][k-1]*(1-b)+centers[j+1][k-1]*b:-Infinity;
+   const below=k+1<rows.length?centers[j][k+1]*(1-b)+centers[j+1][k+1]*b:Infinity;
+   const top=Math.max(mid-half,(above+mid)/2),bottom=Math.min(mid+half,(below+mid)/2);
+   for(let y=0;y<hh;y++){
+    const sy=mid+(y-hh/2)/scale;
+    if(sy<0||sy>=h-1||sy<top||sy>=bottom)continue;
+    const u=Math.floor(sx),v=Math.floor(sy),i=v*w+u,dx=sx-u,dy=sy-v;
+    const a=(ink[i]*(1-dx)+ink[i+1]*dx)*(1-dy)+(ink[i+w]*(1-dx)+ink[i+w+1]*dx)*dy;
+    const ix=((10+hh*k+y)*width+x+20)*4;
+    data[ix]=data[ix+1]=data[ix+2]=255*(1-a);
+   }
+  }
+ }
+ // Screen for partial rows, including the short last line of a list.
+ return {data,width,height:H,lines:rows.length,uncertain};
+}
+// Use a narrow horizontal margin for a second reading when a guide crosses
+// the first/last letters. Never read above or below the selected lines.
+function vvLinePass(image,variant){
+ const w=image.width,h=image.height,scale=Math.min(1,1450/w,1150/h);
+ const sample=document.createElement('canvas');
+ sample.width=Math.max(1,Math.round(w*scale));sample.height=Math.max(1,Math.round(h*scale));
+ const ctx=sample.getContext('2d',{willReadFrequently:true});
+ ctx.drawImage(image,0,0,sample.width,sample.height);
+ const input=ctx.getImageData(0,0,sample.width,sample.height);
+ const result=vvBandImage(input.data,sample.width,sample.height,...variant);
+ sample.width=sample.height=1;
+ if(!result)return null;
+ const output=document.createElement('canvas');output.width=result.width;output.height=result.height;
+ const g=output.getContext('2d'),rgba=g.createImageData(result.width,result.height);
+ rgba.data.set(result.data);g.putImageData(rgba,0,0);
+ return {image:output,lines:result.lines,uncertain:result.uncertain};
+}
+function vvOcrDamaged(text){
+ const t=String(text||'').trim();
+ return !t||/\uFFFD|[©®|{}~<>@=_"“”]|\.{2,}|…|[,;:\-]\s*$|\b(?:ngredient[s5]?|gredient[s5]?|redient[s5]?|ingredient[s5]?)\s*[:\-]|\b(?:distributed|distributor|manufactured|nutrition facts|supplement facts|serving size|customer service)\b/i.test(t)||
+  (t.match(/\(/g)||[]).length!==(t.match(/\)/g)||[]).length||
+  (t.match(/\[/g)||[]).length!==(t.match(/\]/g)||[]).length;
+}
+function vvOcrCandidate(data,selected,pass){
+ const raw=String(data?.text||''),confidence=Number(data?.confidence)||0;
+ const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\b/i.test(raw);
+ const draft=repairLabelOCR(extractIngredientOCR(raw,selected));
+ if(!draft)return null;
+ const key=draft.toLowerCase().replace(/[.,;:]+$/,'').replace(/\s+/g,' ').trim();
+ const q=ocrQuality(draft,confidence);
+ const lines=raw.split(/\n/).filter(l=>/[a-z]{2,}/i.test(l)).length;
+ const badWords=(Array.isArray(data?.words)?data.words:[]).filter(w=>/[a-z]{3}/i.test(w.text||'')&&Number(w.confidence)<55&&key.includes(w.text.toLowerCase().replace(/[,.;]+$/,''))).length;
+ const damaged=vvOcrDamaged(draft)||!quality(draft)||draft.length>=3500;
+ const missing=pass.lines>0&&lines<pass.lines;
+ const safe=!damaged&&!missing&&!badWords&&q.reliable&&confidence>=84;
+ const score=q.score+(heading?15:0)-(damaged?35:0)-(missing?30:0)-Math.min(30,badWords*7);
+ return {draft,key,confidence,safe,score,heading,variant:pass.variant,uncertain:pass.uncertain,words:q.long,family:pass.family};
+}
+function vvOcrChoice(items){
+ if(!items.length)return null;
+ const longest=Math.max(...items.filter(x=>x.confidence>=68).map(x=>x.words),0);
+ const scored=items.map(x=>{
+  const support=items.filter(y=>y.safe&&y.key===x.key);
+  const distinct=new Set(support.map(y=>y.family));
+  const agrees=distinct.size>=2||new Set(support.filter(y=>y.family==='rows'&&y.heading&&!y.uncertain&&y.confidence>=90).map(y=>y.variant)).size>=2;
+  const repeats=items.filter(y=>y.key===x.key).length;
+  const complete=x.words>=longest*.9&&(!x.uncertain||support.some(y=>!y.uncertain));
+  const fill=x.safe&&complete&&agrees&&(!items.some(y=>y.heading&&y.confidence>=75)||x.heading);
+  return {...x,fill,score:x.score+(repeats>1?15:0)+(fill?55:0)+(x.safe?12:0)+Math.min(3,support.length)*4};
+ });
+ return scored.sort((a,b)=>b.score-a.score)[0];
+}
+let vvUncertainDraft='';
+function vvClearIngredientDraft(){
+ vvUncertainDraft='';$('ocrExtracted').value='';$('ocrReviewBox').style.display='none';
+ $('useOCRText').disabled=false;
+}
+$('ocrExtracted').addEventListener('input',()=>{
+ const draft=clean($('ocrExtracted').value);
+ $('useOCRText').disabled=!draft||vvOcrDamaged(draft)||draft===vvUncertainDraft;
+});
+function vvOcrReviewNote(text){
+ const box=$('ocrReviewBox');let note=$('vvOcrReviewStatus');
+ if(!note){note=document.createElement('p');note.id='vvOcrReviewStatus';note.setAttribute('role','status');note.style.fontWeight='700';box.prepend(note);}
+ note.textContent=text;
+}
+function readOCR(image,append=false,selected=true,margin=null){
+ const run=++ingredientOCRRequest,bar=barcode,initial=$('ingredients').value;
+ vvClearIngredientDraft();
+ const job=()=>run===ingredientOCRRequest&&bar===barcode?vvRunIngredientOCR(image,append,selected,run,bar,initial,margin):undefined;
  const pending=vvOCRQueue.then(job,job);vvOCRQueue=pending.catch(()=>{});return pending;
 }
-async function vvRunIngredientOCR(image,append,selected,run,bar){
+async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
+ const current=()=>run===ingredientOCRRequest&&bar===barcode;
  const message=$('ocrMessage');message.textContent='Reading the selected ingredient area…';
  try{
   await vvPrepareOCR();
-  if(run!==ingredientOCRRequest||bar!==barcode)return;
-  let best='',bestScore=-Infinity,bestConfidence=0,bestReliable=false;const accepted=new Map();
-  // Test different page segmentation and contrast modes, keeping the strongest candidate.
-  // Small label text often needs a different segmentation from a normal paragraph.
-  const geometry=vvLabelGeometry(image);
-   const straight=geometry?vvFlattenLabel(image,geometry):image;
-   const cylindrical=vvFlattenLabel(image,geometry,1.04);
-   const attempts=geometry?[[straight,'contrast','6'],[cylindrical,'gray','6'],[image,'original','6'],[straight,'original','6'],[cylindrical,'contrast','11'],[image,'contrast','11']]:[[image,'contrast','6'],[image,'original','6'],[cylindrical,'gray','6'],[image,'contrast','11'],[image,'otsu','6'],[cylindrical,'contrast','11']];
-  for(let i=0;i<attempts.length;i++){
-   if(run!==ingredientOCRRequest||bar!==barcode)return;
-   const [source,mode,psm]=attempts[i];message.textContent=`Reading selected ingredients (${i+1} of ${attempts.length})…`;
-   try{await ocrWorker.setParameters({tessedit_pageseg_mode:psm,preserve_interword_spaces:'1',user_defined_dpi:'300'});}catch{}
-   const prepared=enhancedImage(source,mode);
-   const result=await ocrWorker.recognize(prepared);
-   if(run!==ingredientOCRRequest||bar!==barcode)return;
-   const confidence=Number(result.data?.confidence)||0;
-   const candidate=repairLabelOCR(extractIngredientOCR(result.data?.text||'',selected));
-   const quality=ocrQuality(candidate,confidence);
-   const score=quality.score+(quality.reliable?100:0);
-   if(candidate&&score>bestScore){best=candidate;bestScore=score;bestConfidence=confidence;bestReliable=quality.reliable;}
-   // Always compare at least the flattened and unmodified candidates; a confident fragment can omit ingredients.
+  if(!current())return;
+  const items=[],wide=margin||image;
+  let geo,straight,cylindrical,failed=0;
+  const passes=[
+   ()=>selected&&vvLinePass(wide,[1.04,1.4,.36]),
+   ()=>selected&&vvLinePass(wide,[.90,1.55,.24]),
+   ()=>({image:enhancedImage(image,'original')}),
+   ()=>{geo=vvLabelGeometry(wide);straight=geo?vvFlattenLabel(wide,geo):wide;return {image:enhancedImage(straight,'contrast')};},
+   ()=>{cylindrical=vvFlattenLabel(wide,geo,1.04);return {image:enhancedImage(cylindrical,'gray')};},
+   ()=>({image:enhancedImage(wide,'contrast')})
+  ];
+  for(let i=0;i<passes.length;i++){
+   if(!current())return;
+   let pass;
+   try{
+    pass=passes[i]();if(!pass)continue;
+    pass.variant=i;pass.family=['rows','rows','original','straight','cylinder','block'][i];
+    message.textContent=i<2?'Straightening ingredient lines…':'Comparing readings from this photo…';
+    await ocrWorker.setParameters({tessedit_pageseg_mode:i===5?'11':'6',preserve_interword_spaces:'1',user_defined_dpi:'300'});
+    if(!current())return;
+    const result=await ocrWorker.recognize(pass.image);
+    if(!current())return;
+    const candidate=vvOcrCandidate(result.data,selected,pass);
+    if(candidate)items.push(candidate);
+    if(i>=2&&vvOcrChoice(items)?.fill)break;
+   }catch(e){if(++failed===passes.length)throw e;}
+   finally{if(pass?.image){pass.image.width=1;pass.image.height=1;}}
   }
-  if(run!==ingredientOCRRequest||bar!==barcode)return;
-  const words=best.match(/[A-Za-z]{2,}/g)||[];
-  const incomplete=!bestReliable||!quality(best)||words.length===0||bestConfidence<70||/\uFFFD/.test(best)||/\b(?:[A-Z]{1,3})$/.test(best)||((best.match(/\(/g)||[]).length!==(best.match(/\)/g)||[]).length);
-  $('ocrExtracted').value=best;
-  $('ocrReviewBox').style.display=best?'block':'none';
-  if(incomplete){
-   message.textContent='The reader cannot reliably recognize this photograph. No ingredients were changed. The text below is only a draft: correct every word against the label, or take a closer, sharper photo. Do not verify garbled text.';
-   if(best)$('ocrReviewBox').scrollIntoView({behavior:'smooth',block:'center'});
-   return;
-  }
+  if(!current())return;
+  const best=vvOcrChoice(items);
+  if(!best){message.textContent='No readable ingredient list found. Fit all the lines inside the box and try again with this photo.';return;}
   const existing=clean($('ingredients').value);
-  const proposed=append?mergeIngredientPhotos(existing,best):best;
+  const proposed=append?mergeIngredientPhotos(existing,best.draft):best.draft;
   $('ocrExtracted').value=proposed;
-  if(!existing || append){
-   $('ingredients').value=proposed;
-   $('ingredients').dispatchEvent(new Event('input',{bubbles:true}));
-   $('confirmed').checked=false;
-   message.textContent='Ingredients filled in automatically. Compare EVERY word with the package, correct mistakes, and check the confirmation box before verifying.';
+  $('ocrReviewBox').style.display='block';
+  if(!best.fill){
+   vvUncertainDraft=clean(proposed);$('useOCRText').disabled=true;
+   message.textContent='The readings disagree or some letters may be missing. Your ingredient list is unchanged.';
+   vvOcrReviewNote('Draft only. Correct the text below, or move the green sides clear of the letters and read this photo again.');
+  }else if(!existing&&$('ingredients').value===initial){
+   $('ingredients').value=proposed;$('ingredients').dispatchEvent(new Event('input',{bubbles:true}));$('confirmed').checked=false;
+   message.textContent='Ingredients filled in. Compare every line with the package before confirming.';
+   vvOcrReviewNote('Compare every line with the package before confirming.');
   }else{
-   message.textContent='New ingredient text found. Your existing list was preserved. Review the text below and tap Use This Text Instead only if you want to replace it.';
+   message.textContent='Existing ingredients preserved. Review the new text before applying it.';
+   vvOcrReviewNote(message.textContent);
   }
   $('ocrReviewBox').scrollIntoView({behavior:'smooth',block:'center'});
- }catch(e){if(run===ingredientOCRRequest)message.textContent='Ingredient photo reading failed: '+e.message+'. Try a sharper photograph or type the ingredients.';}
+ }catch(e){if(current())message.textContent='Ingredient photo reading failed: '+e.message+'. Try again or type the ingredients.';}
 }
 $('useOCRText').onclick=()=>{
- const next=clean($('ocrExtracted').value);if(!next)return;
+ const next=clean($('ocrExtracted').value);if(!next||next===vvUncertainDraft||vvOcrDamaged(next))return;
  $('ingredients').value=next;$('ingredients').dispatchEvent(new Event('input',{bubbles:true}));$('confirmed').checked=false;
  $('ocrReviewBox').style.display='none';$('ocrMessage').textContent='Photographed ingredients applied. Check the full list against the package before verifying.';
 };
@@ -2353,7 +2537,7 @@ function vvDismissIngredientKeyboard(){const el=document.activeElement;if(el&&el
 $('ingredientInput').onchange=async()=>{
  vvDismissIngredientKeyboard();
  const f=$('ingredientInput').files?.[0];if(!f)return;
- const request=++photoLoadRequest;++ingredientOCRRequest;
+ const request=++photoLoadRequest;++ingredientOCRRequest;vvClearIngredientDraft();
  try{
   const image=await createImageBitmap(f);
   if(request!==photoLoadRequest){image.close();return;}
@@ -2364,14 +2548,14 @@ $('ingredientInput').onchange=async()=>{
   redrawWorkingPhoto();
   const img=$('ingredientPreview');if(img.dataset.objectUrl)URL.revokeObjectURL(img.dataset.objectUrl);
   img.dataset.objectUrl=URL.createObjectURL(f);img.src=img.dataset.objectUrl;img.style.display='block';
-  $('showCrop').style.display='block';$('addIngredientPhoto').style.display='block';$('roundBottleHelp').style.display='block';
+  $('showCrop').style.display='block';$('addIngredientPhoto').style.display='none';$('roundBottleHelp').style.display='none';
   $('ocrReviewBox').style.display='none';
-  $('ocrMessage').textContent='Move the photo behind the fixed green box, zoom to fit the ingredient lines, then tap Read Selected Ingredients. Existing saved ingredients will be preserved; newly read ingredients require your review.';
+  $('ocrMessage').textContent='Keep a little space between the green sides and the first and last letters. Tap Read Selected Ingredients to straighten the lines from this photo.';
   $('cropBox').scrollIntoView({behavior:'smooth',block:'start'});
   void vvPrepareOCR().catch(()=>{});
  }catch(e){if(request===photoLoadRequest)$('ocrMessage').textContent='Could not open ingredient photo: '+e.message;}
 };
-function cropSelectionToImage(){
+function cropSelectionToImage(rescue=false){
  if(fixedCropMode&&sourceImage){
   const vr=$('fixedCropGuide').getBoundingClientRect(),cr=canvas.getBoundingClientRect();
   const x1=Math.max(0,(vr.left-cr.left)/cr.width*canvas.width),y1=Math.max(0,(vr.top-cr.top)/cr.height*canvas.height);
@@ -2381,8 +2565,9 @@ function cropSelectionToImage(){
  }
  if(!sourceImage||!crop||crop.w<15||crop.h<15)return null;
  const sx=sourceImage.width/canvas.width,sy=sourceImage.height/canvas.height;
- // Extend crop a little to avoid cutting off letters at the edges of curved labels.
- const padX=0,padY=0; // Respect the exact user-selected region; do not include adjacent label text.
+ // The first pass keeps the exact box. A separate pass samples enough original
+ // side pixels to recover characters crossed by the guide. Keep vertical bounds.
+ const padX=rescue?Math.min(crop.w*sx*.032,crop.h*sy*.12):0,padY=0;
  const x=Math.max(0,Math.floor(crop.x*sx-padX)),y=Math.max(0,Math.floor(crop.y*sy-padY));
  const right=Math.min(sourceImage.width,Math.ceil((crop.x+crop.w)*sx+padX));
  const bottom=Math.min(sourceImage.height,Math.ceil((crop.y+crop.h)*sy+padY));
@@ -2393,7 +2578,9 @@ function cropSelectionToImage(){
 $('readCrop').onclick=async()=>{
  vvDismissIngredientKeyboard();
  const cropped=cropSelectionToImage();if(!cropped||cropped.width<90||cropped.height<24){$('ocrMessage').textContent='Move the ingredients inside the green box first.';return;}
- await readOCR(cropped,ingredientPhotoCount>0,true);
+ const margin=cropSelectionToImage(true);
+ try{await readOCR(cropped,ingredientPhotoCount>0,true,margin);}
+ finally{cropped.width=cropped.height=1;if(margin)margin.width=margin.height=1;}
 };
 $('readFullIngredient').onclick=async()=>{
  vvDismissIngredientKeyboard();
