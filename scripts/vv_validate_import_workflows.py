@@ -110,14 +110,20 @@ def test_usda_cache_recovery(root, steps):
         candidates = directory / 'candidates.csv'
         output = temp / 'out'
         env = dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output))
-        def validate():
+        def validate(expect_warning=False):
             output.write_text('')
-            subprocess.run(['bash','-euo','pipefail','-c',ids['cache_validation']['run']],cwd=root,env=env,check=True)
+            # Keep the intentionally malformed fixture from annotating a healthy run.
+            run = subprocess.run(['bash','-euo','pipefail','-c',ids['cache_validation']['run']],
+                                 cwd=root, env=env, text=True, capture_output=True)
+            assert run.returncode == 0, (run.stdout, run.stderr)
+            warnings = [line for line in (run.stdout+'\n'+run.stderr).splitlines() if line.startswith('::warning::')]
+            expected = ['::warning::Invalid USDA candidate cache; rebuilding from official source.'] if expect_warning else []
+            assert warnings == expected, (run.stdout, run.stderr)
             return output.read_text()
         candidates.write_text('code,name,brand,category,ingredients,country,url,image,source_date\n04006381333931,Example food,Fixture,other,"water, salt",en:united-states,https://fdc.nal.usda.gov/food-details/1/nutrients,,2026-10-29\n')
         assert validate() == 'reuse=yes\n' and candidates.exists()
         candidates.write_text('invalid cache\n')
-        assert validate() == 'reuse=no\n' and not candidates.exists()
+        assert validate(expect_warning=True) == 'reuse=no\n' and not candidates.exists()
     print('PASS: USDA cache recovery uses a new immutable key, prefers exact-revision recovered candidates, and rebuilds invalid files')
 
 def main(root=ROOT):
