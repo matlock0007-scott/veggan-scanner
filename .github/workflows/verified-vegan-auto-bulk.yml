@@ -17,11 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
+          package-manager-cache: false
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Pro-plan capacity and catalog target
@@ -87,7 +88,7 @@ jobs:
       - name: Restore screened candidates for this source and classifier revision
         if: steps.gate.outputs.eligible == 'yes' && steps.revision.outputs.revision != ''
         id: restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv
@@ -115,7 +116,7 @@ jobs:
           python scripts/vv_off_checkpoint.py cacheable "$RUNNER_TEMP/vv-off-checkpoint/headers" "$RUNNER_TEMP/vv-off-checkpoint/after" "$RUNNER_TEMP/vv-full-international/output" "$RUNNER_TEMP/vv-off-archive/archive-revision.txt" >> "$GITHUB_OUTPUT"
       - name: Save screened source checkpoint for future hourly runs
         if: steps.savecheck.outputs.cacheable == 'yes'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             ${{ runner.temp }}/vv-full-international/output/english-screened-candidates.csv

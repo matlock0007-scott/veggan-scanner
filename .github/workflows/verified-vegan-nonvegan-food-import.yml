@@ -13,9 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
+          package-manager-cache: false
           node-version: '22'
       - name: Check capacity and retrieve existing barcode keys
         id: gate
@@ -55,7 +56,7 @@ jobs:
       - name: Restore zero-result proof for exactly the same source and full-record keys
         id: zero_restore
         if: steps.zero_key.outputs.eligible == 'yes'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/vv-more-food/proven-zero.txt
           key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}
@@ -222,7 +223,7 @@ jobs:
           fi
       - name: Cache verified complete zero-result scan
         if: steps.zero_save.outputs.cacheable == 'yes'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/vv-more-food/proven-zero.txt
           key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}

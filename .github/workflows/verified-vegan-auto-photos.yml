@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Check photo import capacity before downloading source archive
@@ -87,7 +87,7 @@ jobs:
       - name: Restore verified zero-match marker for identical source and targets
         id: empty_restore
         if: steps.empty_key.outputs.eligible == 'yes'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/vv-images/proven-empty.txt
           key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
@@ -110,7 +110,7 @@ jobs:
         id: photo_checkpoint
         continue-on-error: true
         if: steps.empty_key.outputs.eligible == 'yes' && steps.empty_reuse.outputs.reuse != 'yes'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/vv-images/photo-checkpoint/
           key: vv-photo-candidates-v1-${{ steps.empty_key.outputs.revision }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -452,7 +452,7 @@ jobs:
           fi
       - name: Cache a complete verified zero-match photo result
         if: steps.empty_save.outputs.cacheable == 'yes'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/vv-images/proven-empty.txt
           key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
@@ -469,7 +469,7 @@ jobs:
       - name: Save complete verified bounded photo checkpoint
         continue-on-error: true
         if: steps.photo_save.outputs.cacheable == 'yes'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/vv-images/photo-checkpoint/
           key: ${{ steps.photo_checkpoint.outputs.cache-primary-key }}
@@ -521,7 +521,7 @@ jobs:
           COMMIT;
           SQL
           cat output/import-result.txt >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && steps.gate.outputs.eligible == 'yes' && steps.targets.outputs.count != '0' && steps.targets.outputs.count != '' && steps.empty_reuse.outputs.reuse != 'yes'
         with:
           name: verified-vegan-automated-photo-results

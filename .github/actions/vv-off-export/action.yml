@@ -14,7 +14,7 @@ runs:
     - name: Restore exact source archive if available
       if: steps.revision.outputs.revision != ''
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v5
       with:
         path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
         key: vv-off-archive-v2-${{ steps.revision.outputs.revision }}
@@ -52,7 +52,7 @@ runs:
         fi
     - name: Cache exact archive for other hourly jobs
       if: steps.download.outputs.cacheable == 'yes'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v5
       with:
         path: ${{ runner.temp }}/vv-off-archive/export.jsonl.gz
         key: vv-off-archive-v2-${{ steps.revision.outputs.revision }}

@@ -11,11 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
+          package-manager-cache: false
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Extract original validated importer without changes
@@ -235,7 +236,7 @@ jobs:
           cp vv-bulk-setup/DATA-LICENSES.txt "$RUNNER_TEMP/vv-full-international/output/"
           cat "$RUNNER_TEMP/vv-full-international/output/summary.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Save screened English candidates and separate foreign review leads
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: verified-vegan-full-international-preview
           path: ${{ runner.temp }}/vv-full-international/output/

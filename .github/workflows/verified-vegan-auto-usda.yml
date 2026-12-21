@@ -14,11 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
+          package-manager-cache: false
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Check capacity and snapshot existing barcode keys
@@ -87,7 +88,7 @@ jobs:
         if: steps.gate.outputs.eligible == 'yes'
         id: cache
         continue-on-error: true
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv
           key: vv-usda-${{ steps.release.outputs.date }}-v1-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_prepare_usda.py','.github/workflows/verified-vegan-bulk.yml') }}-recovery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -119,7 +120,7 @@ jobs:
           rm "$RUNNER_TEMP/vv-usda/release.zip"
       - name: Save validated rebuilt USDA candidates under an unused recovery key
         if: steps.gate.outputs.eligible == 'yes' && steps.cache_validation.outputs.reuse != 'yes'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/vv-usda/candidates.csv

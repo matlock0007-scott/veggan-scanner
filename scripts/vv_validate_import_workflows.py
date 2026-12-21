@@ -88,7 +88,7 @@ def test_usda_cache_recovery(root, steps):
     """Verify immutable cache recovery keys and actual restored-file validation."""
     ids = {s.get('id'): s for s in steps if s.get('id')}
     restore = ids['cache']
-    assert restore['uses'] == 'actions/cache/restore@v4'
+    assert restore['uses'] == 'actions/cache/restore@v5'
     assert restore['continue-on-error'] is True
     recovery, legacy = restore['with']['restore-keys'].splitlines()
     assert recovery == legacy + '-recovery-'
@@ -96,7 +96,7 @@ def test_usda_cache_recovery(root, steps):
     assert "steps.release.outputs.date" in legacy and 'hashFiles(' in legacy
     assert "steps.cache.outputs.cache-matched-key != ''" in ids['cache_validation']['if']
     assert "steps.cache.outcome == 'success'" in ids['cache_validation']['if']
-    save = next(s for s in steps if s.get('uses') == 'actions/cache/save@v4')
+    save = next(s for s in steps if s.get('uses') == 'actions/cache/save@v5')
     build = next(s for s in steps if s.get('name') == 'Screen official USDA release once per revision')
     assert save['if'] == build['if'] and 'reuse !=' in save['if']
     assert save['with']['key'] == '${{ steps.cache.outputs.cache-primary-key }}'
