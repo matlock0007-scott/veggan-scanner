@@ -49,6 +49,11 @@ jobs:
             report('NIH '+code+' '+item?._vvDsldId);
             if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
            }
+           await lookup('X0037OITZZ',false);
+           eq(barcode,'716563911904');eq($('brand').value,'Bronson');
+           eq($('productStatus').textContent,'Needs Verification');
+           if(!$('vvUnknownWhy').textContent.includes('stearic acid'))throw Error('Unknown reason missing');
+           report('Bronson verified with disclosure'); 
            const testLabel='X00TEST1A2';
            await lookup(testLabel,false);
            const actions=[...document.querySelectorAll('dialog button')];
