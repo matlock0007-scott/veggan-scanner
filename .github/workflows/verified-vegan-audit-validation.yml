@@ -1,7 +1,7 @@
 name: Verified Vegan read-only audit validation
 'on':
   push:
-    branches: [main, verified-vegan-audit-repairs-2026-12-18]
+    branches: [main, verified-vegan-audit-repairs-2026-12-18, audit-105-nonfood-identity-review]
     paths:
       - '.github/workflows/verified-vegan-audit-validation.yml'
       - '.github/workflows/verified-vegan-auto-*.yml'
@@ -13,6 +13,7 @@ name: Verified Vegan read-only audit validation
       - 'sw.js'
       - 'scripts/vv_*.py'
       - 'scripts/vv_test_service_worker.cjs'
+      - 'scripts/vv_test_identity_source.cjs'
       - 'audit-repairs/*.sql'
   workflow_dispatch:
 permissions:
@@ -59,4 +60,5 @@ jobs:
           for f in scripts/vv_*.py; do python -m py_compile "$f"; done
           node --check sw.js
           node scripts/vv_test_service_worker.cjs
+          node scripts/vv_test_identity_source.cjs
           echo 'PASS: read-only audit syntax validation; no database credentials or production writes used'
