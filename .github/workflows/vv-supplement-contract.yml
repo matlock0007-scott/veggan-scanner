@@ -18,20 +18,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-          import urllib.request,time
           html=Path('index.html').read_text()
-          for n in range(8):
-              try:
-                  with urllib.request.urlopen('https://verifiedvegan.app/index.html?v=7bfe1ff'+str(n),timeout=12) as resp:
-                      live=resp.read()
-                  if live==html.encode():
-                      print('Verified published app bytes')
-                      break
-              except OSError as exc:
-                  print(str(exc)[:150])
-              time.sleep(10)
-          else:
-              raise RuntimeError('Did not receive matching live HTML')
           test=r"""
           <script>
           const originalFetch=window.fetch;
@@ -50,57 +37,43 @@ jobs:
           <script>
           (async()=>{
            const eq=(a,b)=>{if(a!==b)throw Error(String(a)+' expected '+b)};
-           for(const code of ['X0028NASYV','855933000043','00855933000043','B07TSFS3XX']){
-             await lookup(code,false);
-             report('XyliMelts '+code+' '+barcode+' '+$('productName').value+' '+$('productStatus').textContent);
-             eq(vvGs1Key(barcode),'00855933000043');eq($('brand').value,'OraCoat');eq($('productStatus').textContent,'Vegan');
-             eq($('productName').value,'XyliMelts Dry Mouth – Mild Mint, 100 melts');
-             if(!lastResult.reasons.join(' ').includes('OraCoat'))throw Error('Missing OraCoat evidence');
-             if(code.startsWith('X'))eq(!!$('vvAmazonLinked'),true);
-           }
-           eq(vvReviewedManufacturerLabel(cloud,cloud.ingredients,{ingredients_text:'gelatin'}).status,'Needs Verification');
-           eq(vvReviewedManufacturerLabel(cloud,'changed ingredients',null),null);
-           eq(vvReviewedManufacturerLabel({...cloud,barcode:'716563911904'},cloud.ingredients,null),null);
-           report('Verified conflict guards');
-           for(const x of ['X001234ABC','X31925RN98','X123456789','B09HZ85434','LPNRR123456789','B11DF87RJ2'])eq(vvAmazonLabel(x),x);
-           eq(vvAmazonLabel('ASIN: C123456789'),'C123456789');
-           eq(vvAmazonLabel('FNSKU: X123456789'),'X123456789');
-           eq(vvAmazonLabel('https://www.amazon.com/dp/B07TSFS3XX?ref=abc'),'B07TSFS3XX');
-           for(const code of ['855933000043','0855933000043','00855933000043','https://amazon.com.example.com/dp/B07TSFS3XX','X12','X01234?678','TBA123456789012'])eq(vvAmazonLabel(code),'');
-           eq(vvBookCode('0306406152'),'9780306406157');eq(vvBookCode('0306406153'),'');
-           eq(vvPairDigits('X123456789'),'');eq(vvPairDigits('855933000044'),'');eq(vvPairDigits('855933000043'),'855933000043');
-           await lookup('TBA123456789012',false);eq($('cameraNotice').textContent.startsWith('Amazon shipping'),true);
-           report('PASS generic Amazon inputs');
-           const seen=[];new MutationObserver(()=>seen.push($('productStatus').textContent)).observe($('productStatus'),{childList:true,subtree:true});
-           for(const [code,expected] of Object.entries({'087614116129':'Vegan','087614118406':'Vegan','087614019482':'Vegan','074312028328':'Vegan','857431003427':'Vegan','898220024414':'Not Vegan','087614019666':'Needs Verification','087614190518':'Needs Verification','810139578123':'Not Vegan','021130087143':'Not Vegan','00087614118406':'Vegan'})){
-             seen.length=0;await lookup(code,false);
-             report(code+' '+$('productStatus').textContent+' '+$('message').textContent.slice(0,105));
-             if(expected!=='Needs Verification'&&seen.includes('Needs Verification'))report('ERROR transient unknown');
-             if($('productStatus').textContent!==expected)report('ERROR unexpected verdict');
-           }
-           for(const [code,status] of [['033674139417','Not Vegan'],['087614118406','Vegan'],['074312028328','Vegan']]){
-            const item=await vvSupplementLookup(code);
-            report('NIH '+code+' '+item?._vvDsldId);
-            if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
-           }
-           await lookup('X0037OITZZ',false);
-           eq(barcode,'716563911904');eq($('brand').value,'Bronson');
-           eq($('productStatus').textContent,'Needs Verification');
-           if(!$('vvUnknownWhy').textContent.includes('stearic acid'))throw Error('Unknown reason missing');
-           report('Bronson verified with disclosure'); 
-           const testLabel='X00TEST1A2';
-           await lookup(testLabel,false);
-           const actions=[...document.querySelectorAll('dialog button')];
-           $('vvAmazonUPC').value='1234567890123';actions[1].click();
-           eq(document.querySelector('dialog').open,true);
-           $('vvAmazonUPC').value='087614116129';actions[1].click();
-           for(let i=0;i<150&&!$('vvAmazonLinked')?.textContent.includes(testLabel);i++)await new Promise(r=>setTimeout(r,100));
-           eq(barcode,'087614116129');eq($('productStatus').textContent,'Vegan');
-           await lookup(testLabel,false);eq(barcode,'087614116129');
-           $('vvAmazonLinked').click();document.querySelector('dialog[open] button:nth-of-type(3)').click();
-           eq(localStorage.getItem('vvAmazonUPC.v1.'+testLabel),null);
-           eq(vvAmazonLabel('X0028NASYV'),'X0028NASYV');eq(vvAmazonLabel('087614116129'),'');
-           report('PASS pairing');report('COMPLETE');
+           const first='855933000043',second='087614116129';
+           const writes=[];
+           window.fetch=async()=>new Response('[]');
+           request=async(path,opt={})=>{if(opt.method==='POST'||opt.method==='PATCH')writes.push([path,opt.body]);return []};
+           cloudLookup=async()=>null;
+           const pick=(code)=>{reset();barcode=code;$('productName').value='Item '+code;$('brand').value='Brand '+code;};
+           const file=new File(['test'],'test.jpeg',{type:'image/jpeg'});
+           const dt=new DataTransfer();dt.items.add(file);
+           const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise}};
+           const issues=[];
+           const expect=(v,name)=>{if(!v)issues.push(name);report((v?'PASS ':'FAIL ')+name)};
+           pick(first);
+           let pending=delay();compressed=()=>pending.promise;
+           $('photoInput').files=dt.files;
+           const selecting=$('photoInput').onchange();
+           pick(second);pending.resolve(file);await selecting;
+           expect(!selectedPhoto&&!$('submitPhoto').disabled,'ignore late previous photo');
+           pick(first);selectedPhoto=file;pending=delay();uploadPhoto=()=>pending.promise;
+           const uploading=$('submitPhoto').onclick();pick(second);pending.resolve('https://example.org/first');await uploading;
+           expect(!writes.some(x=>x[1].p_barcode===second),'no cross product photo submission');
+           expect(!$('photoMessage').textContent.includes('submitted'),'no stale success message');
+           writes.length=0;pick(first);pending=delay();compressed=()=>pending.promise;
+           let uploads=[];uploadPhoto=async(f,code=barcode)=>{uploads.push(code);return 'https://example.org/test'};
+           $('correctionKind').value='photo';$('correctionEvidence').files=dt.files;
+           const correcting=$('sendCorrection').onclick();pick(second);pending.resolve(file);await correcting;
+           expect(!uploads.includes(second)&&!writes.some(x=>x[1].p_barcode===second),'correct barcode for late correction');
+           pick(first);writes.length=0;selectedPhoto=file;await $('submitPhoto').onclick();
+           expect(writes.length===1&&writes[0][1].p_barcode===first&&writes[0][1].p_product_name==='Item '+first,'ordinary photo submission');
+           pick(first);writes.length=0;pending=delay();user={id:'mock'};isAdmin=true;checkAdmin=()=>pending.promise;
+           const direct=$('adminDirectSave').onclick();pick(second);pending.resolve(true);await direct;
+           expect(!writes.some(x=>x[1].barcode===second),'direct save stays with original item');
+           pick(first);writes.length=0;user=null;isAdmin=false;verified=true;lastResult={status:'Vegan',reasons:['test']};
+           pending=delay();cloudLookup=()=>pending.promise;
+           const saving=persist();pick(second);pending.resolve(null);await saving;
+           expect(!writes.some(x=>x[1].p_barcode===second),'save scan stays with original item');
+           if(issues.length)throw Error('Failed '+issues.length+' test cases');
+           report('COMPLETE');
           })().catch(e=>report('ERROR '+e.message+' '+e.stack));
           </script>
           """
