@@ -47,6 +47,8 @@ def prepare(folder,existing,output,cap=TEST_CAP):
     if type(cap) is not int or not 1<=cap<=TEST_CAP:
         raise ValueError("new non-food path limited to first controlled 1000 identities")
     report=json.loads((folder/"summary.json").read_text())
+    if report.get("complete_source_set") is not True or type(report.get("partial_candidates_held")) is not int or report["partial_candidates_held"]!=0:
+        raise ValueError("fresh complete-source preview required; incomplete or legacy artifacts held")
     sources=report["sources"]
     if set(sources)!=set(PROJECTS):
         raise ValueError("all three independent exports required to screen cross-project conflicts")
