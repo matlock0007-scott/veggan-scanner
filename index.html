@@ -2289,7 +2289,7 @@ function vvPrepareOCR(){if(ocrWorker)return Promise.resolve(ocrWorker);if(vvOCRI
 // Normalize uneven lighting, then follow each printed line independently across
 // the cylinder. Each strip searches only near the preceding strip's baseline.
 // Interpolate between strips, preserving the order and spacing of the words.
-function vvBandImage(pixels,w,h,arc=1.04,aspect=1.4,thresh=0.36){
+function vvBandImage(pixels,w,h,arc=1.04,aspect=1.4,thresh=0.36,refine=false){
  if(w<90||h<24||w*h>2000000)return null;
  const source=new Float32Array(w*h),ink=new Float32Array(w*h);
  for(let i=0;i<source.length;i++)source[i]=.299*pixels[4*i]+.587*pixels[4*i+1]+.114*pixels[4*i+2];
@@ -2355,6 +2355,51 @@ function vvBandImage(pixels,w,h,arc=1.04,aspect=1.4,thresh=0.36){
   for(const profile of profiles)if(profile[y]>.12)active++;
   if(active>=3&&active<17){uncertain=true;break;}
  }
+ // For the high-contrast retry, locate thin sloping panel borders that run
+ // through the spaces between letters and lines. Keep the untrimmed readings.
+ let left=0,right=w;
+ if(refine&&rows.length>=3){
+  const y1=rows[0][0],y2=rows[rows.length-1][1],span=y2-y1;
+  const steps=Math.min(100,span),tilt=Math.min(24,Math.ceil(span*.06));
+  for(const side of [0,1]){
+   let edge=-1,drift=0;
+   for(let d=0;d<w*.065;d++){
+    let best=0;
+    for(let s=-tilt;s<=tilt;s++){
+     let count=0;
+     for(let k=0;k<steps;k++){
+      const t=k/steps,y=y1+Math.floor(span*t),i=d+Math.round(s*(t-.5));
+      if(i>=0&&ink[y*w+(side?w-1-i:i)]>.25)count++;
+     }
+     if(count>steps*.71&&count>best){best=count;edge=d;drift=s;}
+    }
+   }
+   if(edge>=0){
+    for(let y=0;y<h;y++){
+     const limit=edge+Math.round(drift*(Math.min(1,Math.max(0,(y-y1)/span))-.5))+1;
+     for(let d=0;d<=limit;d++)ink[y*w+(side?w-1-d:d)]=0;
+    }
+    uncertain=true;
+   }
+  }
+  const bins=new Float32Array(w);
+  for(let x=0;x<w;x++)for(let y=y1;y<y2;y++)bins[x]+=ink[y*w+x];
+  let gap=0;
+  for(let x=w-1;x>=w*.88;x--){
+   if(bins[x]<height*.2)gap++;
+   else {if(gap>=height*.5){right=x+1;uncertain=true;}gap=0;}
+  }
+  while(left<w*.09&&bins[left]<height*.38)left++;
+  while(right>w*.91&&bins[right-1]<height*.38)right--;
+  const separate=right<w*.945;
+  left=Math.max(0,left-(separate?3:2));right=Math.min(w,right+(separate?6:2));
+  if(separate){
+   const cut=new Uint8ClampedArray((right-left)*h*4);
+   for(let y=0;y<h;y++)cut.set(pixels.subarray((w*y+left)*4,(w*y+right)*4),y*(right-left)*4);
+   const pass=vvBandImage(cut,right-left,h,arc,aspect,thresh);
+   if(pass){pass.uncertain=true;return pass;}
+  }
+ }
  const yref=rows.map(([a,b])=>(a+b)/2);
  const centers=profiles.map(()=>[]);
  for(const dir of [-1,1]){
@@ -2377,7 +2422,7 @@ function vvBandImage(pixels,w,h,arc=1.04,aspect=1.4,thresh=0.36){
  }
  const scale=Math.min(4,42/height,2350/(w*aspect*1.3),2300/(height*1.65*rows.length)),ww=Math.round(w*scale*aspect),hh=Math.round(height*1.65*scale),width=ww+40,H=hh*rows.length+20,data=new Uint8ClampedArray(width*H*4).fill(255);
  for(let x=0;x<ww;x++){
-  const t=2*(x+.5)/ww-1,s=arc?Math.sin(t*arc)/Math.sin(arc):t,sx=Math.min(w-1,Math.max(0,(s+1)*w/2-.5));
+  const t=2*(x+.5)/ww-1,s=arc?Math.sin(t*arc)/Math.sin(arc):t,sx=Math.min(w-1,Math.max(0,left+(s+1)*(right-left)/2-.5));
   const f=Math.max(0,Math.min(N-1,(sx+.5)*N/w-.5)),j=Math.min(N-2,Math.floor(f)),b=f-j;
   for(let k=0;k<rows.length;k++){
    const mid=centers[j][k]*(1-b)+centers[j+1][k]*b;
@@ -2424,16 +2469,21 @@ function vvOcrDamaged(text){
 function vvOcrCandidate(data,selected,pass){
  const raw=String(data?.text||''),confidence=Number(data?.confidence)||0;
  const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\b/i.test(raw);
- const draft=repairLabelOCR(extractIngredientOCR(raw,selected));
+ const original=repairLabelOCR(extractIngredientOCR(raw,selected));
+ // Strip isolated border glyphs only between label entries. The underlying
+ // damaged reading still cannot approve itself after cosmetic cleanup.
+ const draft=original.replace(/([,.])([:|_=—“”‘’°\s]+)(?=[a-z])/gi,
+  (full,mark,gap)=>/[|_=—‘’°]/.test(gap)?mark+' ':full);
  if(!draft)return null;
  const key=draft.toLowerCase().replace(/[.,;:]+$/,'').replace(/\s+/g,' ').trim();
  const q=ocrQuality(draft,confidence);
  const lines=raw.split(/\n/).filter(l=>/[a-z]{2,}/i.test(l)).length;
- const badWords=(Array.isArray(data?.words)?data.words:[]).filter(w=>/[a-z]{3}/i.test(w.text||'')&&Number(w.confidence)<55&&key.includes(w.text.toLowerCase().replace(/[,.;]+$/,''))).length;
- const damaged=vvOcrDamaged(draft)||!quality(draft)||draft.length>=3500;
+ const badWords=(Array.isArray(data?.words)?data.words:[]).filter(w=>/[a-z]{2}/i.test(w.text||'')&&Number(w.confidence)<55&&key.includes(w.text.toLowerCase().replace(/[,.;]+$/,''))).length;
+ const damaged=original!==draft||vvOcrDamaged(draft)||!quality(draft)||draft.length>=3500;
  const missing=pass.lines>0&&lines<pass.lines;
- const safe=!damaged&&!missing&&!badWords&&q.reliable&&confidence>=84;
- const score=q.score+(heading?15:0)-(damaged?35:0)-(missing?30:0)-Math.min(30,badWords*7);
+ const safe=pass.family!=='edges'&&!damaged&&!missing&&!badWords&&q.reliable&&confidence>=84;
+ const noise=(draft.match(/[|_=“”©®~@]/g)||[]).length;
+ const score=q.score+Math.min(q.known,40)*2+(heading?15:0)-Math.min(noise*5,30)-(damaged?12:0)-(missing?30:0)-Math.min(30,badWords*7);
  return {draft,key,confidence,safe,score,heading,variant:pass.variant,uncertain:pass.uncertain,words:q.long,family:pass.family};
 }
 function vvOcrChoice(items){
@@ -2460,6 +2510,7 @@ $('ocrExtracted').addEventListener('input',()=>{
  $('useOCRText').disabled=!draft||vvOcrDamaged(draft)||draft===vvUncertainDraft;
 });
 function vvOcrReviewNote(text){
+ $('ocrExtracted').style.boxSizing='border-box';
  const box=$('ocrReviewBox');let note=$('vvOcrReviewStatus');
  if(!note){note=document.createElement('p');note.id='vvOcrReviewStatus';note.setAttribute('role','status');note.style.fontWeight='700';box.prepend(note);}
  note.textContent=text;
@@ -2484,14 +2535,16 @@ async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
    ()=>({image:enhancedImage(image,'original')}),
    ()=>{geo=vvLabelGeometry(wide);straight=geo?vvFlattenLabel(wide,geo):wide;return {image:enhancedImage(straight,'contrast')};},
    ()=>{cylindrical=vvFlattenLabel(wide,geo,1.04);return {image:enhancedImage(cylindrical,'gray')};},
-   ()=>({image:enhancedImage(wide,'contrast')})
+   ()=>({image:enhancedImage(wide,'contrast')}),
+   ()=>selected&&vvLinePass(wide,[1.04,1.4,.45,true]),
+   ()=>selected&&margin&&vvLinePass(image,[1.04,1.4,.45,true])
   ];
   for(let i=0;i<passes.length;i++){
    if(!current())return;
    let pass;
    try{
     pass=passes[i]();if(!pass)continue;
-    pass.variant=i;pass.family=['rows','rows','original','straight','cylinder','block'][i];
+    pass.variant=i;pass.family=['rows','rows','original','straight','cylinder','block','edges','edges'][i];
     message.textContent=i<2?'Straightening ingredient lines…':'Comparing readings from this photo…';
     await ocrWorker.setParameters({tessedit_pageseg_mode:i===5?'11':'6',preserve_interword_spaces:'1',user_defined_dpi:'300'});
     if(!current())return;
