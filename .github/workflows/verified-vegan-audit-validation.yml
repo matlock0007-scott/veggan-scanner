@@ -37,6 +37,7 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check --only-binary=:all: PyYAML==6.0.3
           python scripts/vv_validate_import_workflows.py
+          python -m unittest discover -s scripts -p 'vv_test_export_open_catalog.py' -v
       - name: Validate app JavaScript and migration serialization without production access
         run: |
           set -euo pipefail
