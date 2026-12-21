@@ -2116,7 +2116,7 @@ function enhancedImage(source,mode){
 }
 function extractIngredientOCR(raw,selected){
  const original=String(raw||'').replace(/\r/g,'\n');
- const heading=/\b(?:inactive\s+|active\s+)?ingredients?\s*[:\-]?\s*/i.exec(original);
+ const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingredients?\s*[:\-]?\s*/i.exec(original);
  if(!heading&&!selected)return '';
  let text=heading?original.slice(heading.index+heading[0].length):original;
  // Reject nutrition panels, manufacturer addresses, website details and instructions.
@@ -2195,7 +2195,7 @@ async function readOCR(image,append=false,selected=true){
   }
   if(run!==ingredientOCRRequest||bar!==barcode)return;
   const words=best.match(/[A-Za-z]{2,}/g)||[];
-  const incomplete=!bestReliable||words.length===0||bestConfidence<58||/\b(?:[A-Z]{1,3})$/.test(best)||((best.match(/\(/g)||[]).length!==(best.match(/\)/g)||[]).length);
+  const incomplete=!bestReliable||words.length===0||bestConfidence<65||/\uFFFD/.test(best)||/\b(?:[A-Z]{1,3})$/.test(best)||((best.match(/\(/g)||[]).length!==(best.match(/\)/g)||[]).length);
   $('ocrExtracted').value=best;
   $('ocrReviewBox').style.display=best?'block':'none';
   if(incomplete){
