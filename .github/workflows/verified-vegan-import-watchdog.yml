@@ -23,6 +23,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   recover:
+    name: Wait for catalog access and recover overdue imports
+    # Wait without a runner while an importer holds the catalog lock. Only
+    # the recovery job takes this lock. Its dispatched run starts after release.
+    concurrency:
+      group: verified-vegan-bulk-catalog
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -41,6 +47,8 @@ jobs:
 
           LIVE = ('queued','in_progress','waiting','requested','pending')
           PERIOD = dt.timedelta(minutes=85)
+          PHOTO_PERIOD = dt.timedelta(hours=1)
+          RETRY_DELAY = dt.timedelta(minutes=15)
           LANES = ('verified-vegan-auto-bulk.yml','verified-vegan-auto-photos.yml','verified-vegan-auto-usda.yml')
           # Also respect every other known VV write-capable workflow. Preview and audit jobs are excluded.
           WRITERS = set(LANES) | {
@@ -56,15 +64,27 @@ jobs:
               if active:
                   return None
               overdue = []
+              epoch = dt.datetime(1970,1,1,tzinfo=dt.timezone.utc)
               for lane in LANES:
                   rows = histories[lane]
                   if any(r['status'] != 'completed' for r in rows):
                       return None
-                  last = max((dt.datetime.fromisoformat(r['created_at'].replace('Z','+00:00')) for r in rows),
-                             default=dt.datetime(1970,1,1,tzinfo=dt.timezone.utc))
-                  if now-last >= PERIOD:
-                      overdue.append((last,lane))
-              return min(overdue)[1] if overdue else None
+                  def stamp(row, field):
+                      return dt.datetime.fromisoformat(row[field].replace('Z','+00:00'))
+                  last = max((stamp(r,'created_at') for r in rows), default=epoch)
+                  if lane == 'verified-vegan-auto-photos.yml':
+                      # A cancellation is not a successful hourly run. Throttle
+                      # retries and keep disabled or repeatedly failing jobs safe.
+                      last_ok = max((stamp(r,'created_at') for r in rows
+                                     if r['conclusion']=='success'), default=epoch)
+                      last_end = max((stamp(r,'updated_at') for r in rows), default=epoch)
+                      failures = sum(r['conclusion']!='success' and stamp(r,'created_at')>=last_ok for r in rows)
+                      delay = PHOTO_PERIOD if failures>=2 else RETRY_DELAY
+                      if now-last_ok >= PHOTO_PERIOD and now-last_end >= delay:
+                          overdue.append((0,last_ok,lane))
+                  elif now-last >= PERIOD:
+                      overdue.append((1,last,lane))
+              return min(overdue)[2] if overdue else None
 
           def api(path, method='GET', body=None):
               url = os.environ['VV_API'].rstrip('/')+'/repos/'+os.environ['VV_REPO']+path
@@ -107,7 +127,14 @@ jobs:
               if active_writers():
                   print('Writer became active; no dispatch.')
                   return
-              api('/actions/workflows/'+urllib.parse.quote(lane,safe='')+'/dispatches','POST',{'ref':'main'})
+              path='/actions/workflows/'+urllib.parse.quote(lane,safe='')
+              current=api(path+'/runs?branch=main&per_page=10')['workflow_runs']
+              def fingerprint(rows):
+                  return [(r['id'],r['status'],r['updated_at']) for r in rows]
+              if fingerprint(current)!=fingerprint(histories[lane]):
+                  print('Selected workflow history changed during recovery; deferring.')
+                  return
+              api(path+'/dispatches','POST',{'ref':'main'})
               print('Requested recovery dispatch for '+lane+'; committed rows must be verified in its run.')
 
           if __name__=='__main__':
