@@ -2224,8 +2224,10 @@ $('useOCRText').onclick=()=>{
 };
 $('takeIngredient').onclick=()=>{if(!barcode)return alert('Scan a barcode first.');ingredientPhotoCount=0;$('ingredientInput').value='';$('ingredientInput').setAttribute('capture','environment');$('ingredientInput').click();};
 $('chooseIngredient').onclick=()=>{if(!barcode)return alert('Scan a barcode first.');ingredientPhotoCount=0;$('ingredientInput').value='';$('ingredientInput').removeAttribute('capture');$('ingredientInput').click();};
-$('addIngredientPhoto').onclick=()=>{if(!barcode)return;ingredientPhotoCount++;$('ingredientInput').value='';$('ingredientInput').setAttribute('capture','environment');$('ingredientInput').click();};
+$('addIngredientPhoto').onclick=()=>{vvDismissIngredientKeyboard();if(!barcode)return;ingredientPhotoCount++;$('ingredientInput').value='';$('ingredientInput').setAttribute('capture','environment');$('ingredientInput').click();};
+function vvDismissIngredientKeyboard(){const el=document.activeElement;if(el&&el.matches('input,textarea,[contenteditable=true]'))el.blur();}
 $('ingredientInput').onchange=async()=>{
+ vvDismissIngredientKeyboard();
  const f=$('ingredientInput').files?.[0];if(!f)return;
  const request=++photoLoadRequest;++ingredientOCRRequest;
  try{
@@ -2265,10 +2267,12 @@ function cropSelectionToImage(){
  return c;
 }
 $('readCrop').onclick=async()=>{
+ vvDismissIngredientKeyboard();
  const cropped=cropSelectionToImage();if(!cropped||cropped.width<90||cropped.height<24){$('ocrMessage').textContent='Move the ingredients inside the green box first.';return;}
  await readOCR(cropped,ingredientPhotoCount>0,true);
 };
 $('readFullIngredient').onclick=async()=>{
+ vvDismissIngredientKeyboard();
  if(!sourceImage)return;
  await readOCR(sourceImage,ingredientPhotoCount>0,false);
 };
