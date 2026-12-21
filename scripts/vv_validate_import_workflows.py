@@ -222,6 +222,8 @@ def main(root=ROOT):
     # An existing identity may be upgraded only if it is explicitly food and matches name/brand.
     # In particular, a matching beauty, general-product or petfood identity must not become food.
     strict_writer = next(s['run'] for s in strict_steps if s.get('name','').startswith('Import up to 20000 foods'))
+    strict_gate = next(s['run'] for s in strict_steps if s.get('id') == 'gate')
+    assert "UNION ALL SELECT code FROM public.vv_catalog_identity WHERE product_type IS DISTINCT FROM 'food'" in strict_gate
     assert "i.product_type IS DISTINCT FROM 'food'" in strict_writer
     assert "lower(btrim(i.name)) IS DISTINCT FROM lower(btrim(s.name))" in strict_writer
     assert "lower(btrim(i.brand)) IS DISTINCT FROM lower(btrim(s.brand))" in strict_writer

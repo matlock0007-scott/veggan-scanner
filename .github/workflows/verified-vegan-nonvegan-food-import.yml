@@ -34,7 +34,7 @@ jobs:
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           echo "Additional food import eligible: $eligible" >> "$GITHUB_STEP_SUMMARY"
           if [ "$eligible" = yes ]; then
-            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog) x WHERE code ~ '^[0-9]{8,14}$' ORDER BY 1" > "$RUNNER_TEMP/vv-more-food/existing.txt"
+            psql "$VV_DATABASE_URL" -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT lpad(code,14,'0') FROM (SELECT code FROM public.vv_bulk_off UNION ALL SELECT code FROM public.vv_bulk_usda UNION ALL SELECT barcode::text FROM public.products UNION ALL SELECT barcode::text FROM public.vv_product_catalog UNION ALL SELECT code::text FROM public.vv_alternative_catalog UNION ALL SELECT code FROM public.vv_catalog_identity WHERE product_type IS DISTINCT FROM 'food') x WHERE code ~ '^[0-9]{8,14}$' ORDER BY 1" > "$RUNNER_TEMP/vv-more-food/existing.txt"
           fi
       - name: Resolve exact source revision and full-record key snapshot
         id: zero_key
