@@ -60,7 +60,7 @@ jobs:
            expect(!$('photoMessage').textContent.includes('submitted'),'no stale success message');
            writes.length=0;pick(first);pending=delay();compressed=()=>pending.promise;
            let uploads=[];uploadPhoto=async(f,code=barcode)=>{uploads.push(code);return 'https://example.org/test'};
-           $('correctionKind').value='photo';$('correctionEvidence').files=dt.files;
+           $('correctionKind').value='other';$('correctionExplanation').value='Sample issue';$('correctionEvidence').files=dt.files;
            const correcting=$('sendCorrection').onclick();pick(second);pending.resolve(file);await correcting;
            expect(!uploads.includes(second)&&!writes.some(x=>x[1].p_barcode===second),'correct barcode for late correction');
            pick(first);writes.length=0;selectedPhoto=file;await $('submitPhoto').onclick();
