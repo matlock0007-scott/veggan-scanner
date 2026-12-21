@@ -20,10 +20,13 @@ jobs:
               with urllib.request.urlopen(req,timeout=15) as response:
                   print('CORS',response.headers.get('access-control-allow-origin'))
                   return json.load(response)
-          for q in ['%220%2033674%2013941%207%22','%22033674139417%22']:
-              r=get('search-filter?q='+q)
-              print(json.dumps(r,ensure_ascii=True)[:1800])
-          r=get('label/82118')
-          for k,v in r.items():
-              print(k,json.dumps(v,ensure_ascii=True)[:700])
+          for q in ['033674139417','087614116129','087614118406','074312028328','087614019482','087614190518','087614019666','857431003427','898220024414']:
+              r=get('search-filter?q=%22'+q+'%22')
+              print(q, {k:v for k,v in r.items() if k!='hits' and len(str(v))<160})
+              for hit in r['hits'][:6]:
+                  src=hit['_source']
+                  if q=='033674139417': print(sorted(src.keys()))
+                  print(hit['_id'], {k:src.get(k) for k in ['id','upcSku','fullName','brandName','entryDate','offMarket','targetGroups']})
+                  if src.get('offMarket')==0:
+                      print(str(src.get('otheringredients'))[:200],str([x['name'] for x in src.get('allIngredients',[])])[:550])
           PY
