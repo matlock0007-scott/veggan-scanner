@@ -13,11 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
+          package-manager-cache: false
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Recover existing tested screening scripts
@@ -148,7 +149,7 @@ jobs:
           PY
           python vv-bulk-setup/multilingual-preview.py "$RUNNER_TEMP/vv-ingredients.json" "$RUNNER_TEMP/vv-full-international/output"
           cat "$RUNNER_TEMP/vv-full-international/output/multilingual-summary.json" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: verified-vegan-multilingual-preview
           path: |
