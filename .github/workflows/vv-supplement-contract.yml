@@ -37,6 +37,57 @@ jobs:
           <script>
           (async()=>{
            const eq=(a,b)=>{if(a!==b)throw Error(String(a)+' expected '+b)};
+           for(const code of ['X0028NASYV','855933000043','00855933000043','B07TSFS3XX']){
+             await lookup(code,false);
+             report('XyliMelts '+code+' '+barcode+' '+$('productName').value+' '+$('productStatus').textContent);
+             eq(vvGs1Key(barcode),'00855933000043');eq($('brand').value,'OraCoat');eq($('productStatus').textContent,'Vegan');
+             eq($('productName').value,'XyliMelts Dry Mouth – Mild Mint, 100 melts');
+             if(!lastResult.reasons.join(' ').includes('OraCoat'))throw Error('Missing OraCoat evidence');
+             if(code.startsWith('X'))eq(!!$('vvAmazonLinked'),true);
+           }
+           eq(vvReviewedManufacturerLabel(cloud,cloud.ingredients,{ingredients_text:'gelatin'}).status,'Needs Verification');
+           eq(vvReviewedManufacturerLabel(cloud,'changed ingredients',null),null);
+           eq(vvReviewedManufacturerLabel({...cloud,barcode:'716563911904'},cloud.ingredients,null),null);
+           report('Verified conflict guards');
+           for(const x of ['X001234ABC','X31925RN98','X123456789','B09HZ85434','LPNRR123456789','B11DF87RJ2'])eq(vvAmazonLabel(x),x);
+           eq(vvAmazonLabel('ASIN: C123456789'),'C123456789');
+           eq(vvAmazonLabel('FNSKU: X123456789'),'X123456789');
+           eq(vvAmazonLabel('https://www.amazon.com/dp/B07TSFS3XX?ref=abc'),'B07TSFS3XX');
+           for(const code of ['855933000043','0855933000043','00855933000043','https://amazon.com.example.com/dp/B07TSFS3XX','X12','X01234?678','TBA123456789012'])eq(vvAmazonLabel(code),'');
+           eq(vvBookCode('0306406152'),'9780306406157');eq(vvBookCode('0306406153'),'');
+           eq(vvPairDigits('X123456789'),'');eq(vvPairDigits('855933000044'),'');eq(vvPairDigits('855933000043'),'855933000043');
+           await lookup('TBA123456789012',false);eq($('cameraNotice').textContent.startsWith('Amazon shipping'),true);
+           report('PASS generic Amazon inputs');
+           const seen=[];new MutationObserver(()=>seen.push($('productStatus').textContent)).observe($('productStatus'),{childList:true,subtree:true});
+           for(const [code,expected] of Object.entries({'087614116129':'Vegan','087614118406':'Vegan','087614019482':'Vegan','074312028328':'Vegan','857431003427':'Vegan','898220024414':'Not Vegan','087614019666':'Needs Verification','087614190518':'Needs Verification','810139578123':'Not Vegan','021130087143':'Not Vegan','00087614118406':'Vegan'})){
+             seen.length=0;await lookup(code,false);
+             report(code+' '+$('productStatus').textContent+' '+$('message').textContent.slice(0,105));
+             if(expected!=='Needs Verification'&&seen.includes('Needs Verification'))report('ERROR transient unknown');
+             if($('productStatus').textContent!==expected)report('ERROR unexpected verdict');
+           }
+           for(const [code,status] of [['033674139417','Not Vegan'],['087614118406','Vegan'],['074312028328','Vegan']]){
+            const item=await vvSupplementLookup(code);
+            report('NIH '+code+' '+item?._vvDsldId);
+            if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
+           }
+           await lookup('X0037OITZZ',false);
+           eq(barcode,'716563911904');eq($('brand').value,'Bronson');
+           eq($('productStatus').textContent,'Needs Verification');
+           if(!$('vvUnknownWhy').textContent.includes('stearic acid'))throw Error('Unknown reason missing');
+           report('Bronson verified with disclosure'); 
+           const testLabel='X00TEST1A2';
+           await lookup(testLabel,false);
+           const actions=[...document.querySelectorAll('dialog button')];
+           $('vvAmazonUPC').value='1234567890123';actions[1].click();
+           eq(document.querySelector('dialog').open,true);
+           $('vvAmazonUPC').value='087614116129';actions[1].click();
+           for(let i=0;i<150&&!$('vvAmazonLinked')?.textContent.includes(testLabel);i++)await new Promise(r=>setTimeout(r,100));
+           eq(barcode,'087614116129');eq($('productStatus').textContent,'Vegan');
+           await lookup(testLabel,false);eq(barcode,'087614116129');
+           $('vvAmazonLinked').click();document.querySelector('dialog[open] button:nth-of-type(3)').click();
+           eq(localStorage.getItem('vvAmazonUPC.v1.'+testLabel),null);
+           eq(vvAmazonLabel('X0028NASYV'),'X0028NASYV');eq(vvAmazonLabel('087614116129'),'');
+           report('PASS pairing');
            const first='855933000043',second='087614116129';
            const writes=[];
            window.fetch=async()=>new Response('[]');
@@ -82,6 +133,34 @@ jobs:
            pending=delay();cloudLookup=()=>pending.promise;
            const saving=persist();pick(second);pending.resolve(null);await saving;
            expect(!writes.some(x=>x[1].p_barcode===second),'save scan stays with original item');
+           user=null;isAdmin=false;pick(first);writes.length=0;
+           cloudLookup=async()=>null;compressed=async f=>f;
+           $('correctionKind').value='other';$('correctionExplanation').value='Sample issue';$('correctionEvidence').files=files();
+           await $('sendCorrection').onclick();
+           expect(writes.length===1&&writes[0][1].p_barcode===first&&!!writes[0][1].p_image_url,'ordinary correction includes evidence');
+           pick(first);writes.length=0;verified=true;lastResult={status:'Vegan',reasons:['example']};
+           $('ingredients').value='Water, almonds, sea salt, vanilla extract.';await persist();
+           expect(writes.length===1&&writes[0][1].p_ingredients===$('ingredients').value&&writes[0][1].p_barcode===first,'ordinary save scan');
+           pick(first);writes.length=0;user={id:'mock'};isAdmin=true;checkAdmin=async()=>true;
+           const catalog=new Map();
+           cloudLookup=async code=>catalog.get(code)||null;
+           request=async(path,opt={})=>{
+            if(opt.method==='POST'&&path==='/rest/v1/products'){writes.push([path,opt.body]);catalog.set(opt.body.barcode,{...opt.body,id:9});return [catalog.get(opt.body.barcode)]}
+            if(path.startsWith('/rest/v1/products?barcode=eq.'+first)&&catalog.has(first))return [catalog.get(first)];
+            if(opt.method==='PATCH'&&path.includes('?id=eq.9')){writes.push([path,opt.body]);Object.assign(catalog.get(first),opt.body);return [catalog.get(first)]}
+            return [];
+           };
+           await $('adminDirectSave').onclick();
+           expect(writes.length===1&&catalog.get(first)?.product_name==='Item '+first&&$('adminDirectMessage').textContent.includes('✅'),'ordinary admin save');
+           writes.length=0;selectedPhoto=file;await $('submitPhoto').onclick();
+           expect(writes.length===1&&catalog.get(first)?.image_url==='https://example.org/test'&&$('photoMessage').textContent.includes('✅'),'admin replacement photo');
+           pick(first);writes.length=0;pending=delay();uploadPhoto=()=>pending.promise;selectedPhoto=file;
+           const repeat=$('submitPhoto').onclick();await Promise.resolve();pick(second);pick(first);pending.resolve('https://example.org/old');await repeat;
+           expect(!writes.length&&catalog.get(first).image_url==='https://example.org/test','returning to same barcode rejects stale upload');
+           pick(first);writes.length=0;selectedPhoto=file;pending=delay();uploadPhoto=()=>pending.promise;
+           const oldAccount=$('submitPhoto').onclick();await Promise.resolve();vvAuthEpoch++;pending.resolve('https://example.org/old');await oldAccount;
+           expect(!writes.length&&!$('submitPhoto').disabled,'account switch cancels stale photo');
+           user=null;isAdmin=false;
            if(issues.length)throw Error('Failed '+issues.length+' test cases');
            report('COMPLETE');
           })().catch(e=>report('ERROR '+e.message+' '+e.stack));
@@ -96,6 +175,6 @@ jobs:
           from pathlib import Path
           import os
           out=(Path(os.environ['RUNNER_TEMP'])/'out').read_text().split('<pre id="testlog">',1)[1].split('</pre>',1)[0]
-          print(out[:2400])
+          print(out[:4800])
           assert 'COMPLETE' in out and 'ERROR' not in out
           PY
