@@ -10,10 +10,12 @@ const product={code:key,name:'Apple juice',brand:'Fixture',product_type:'food',c
 const photo={code:key,identity_name:product.name,identity_brand:product.brand,identity_source_url:source,photo_url:url,photo_source:source,photo_license:'CC BY-SA (Open Food Facts contributors)'};
 let pic=photo,failPhoto=false,requests=[];
 const context=vm.createContext({clean:s=>String(s??'').trim(),digits:s=>String(s??'').replace(/\D/g,''),request:async u=>{requests.push(u);if(u.includes('/vv_catalog_identity_photo?')){if(failPhoto)throw Error('photo service unavailable');return pic?[pic]:[];}return [product];},document:{createElement:()=>({})}});
-vm.runInContext(gs1+'\n'+identity,context);
+const names=s.slice(s.indexOf('const vvSourceNames='),s.indexOf('const vvExternalMemo='));
+assert(names.includes('const vvSourceNames='));
+vm.runInContext(gs1+'\n'+names+'\n'+identity,context);
 (async()=>{
  let result=await context.vvPublicImportedIdentity(code);
- assert.equal(result.image_front_url,url);assert.equal(result._vvSupplementalIdentity,true);
+ assert(result,'Expected an exact imported identity result');assert.equal(result.image_front_url,url);assert.equal(result._vvSupplementalIdentity,true);
  assert(!('ingredients_text' in result)&&!('vegan_status' in result));
  assert(requests.every(u=>u.includes('code=eq.'+key)));
  for(const bad of [{identity_name:'Orange juice'},{identity_brand:'Different'},{identity_source_url:'https://example.org/'},{photo_source:source.replace('3931','3932')},{photo_url:url.replace('3931','3932')},{photo_url:url.replace('front_en','ingredients_en')},{photo_url:url.replace('images.openfoodfacts.org','example.org')},{photo_license:'unknown'}]){
