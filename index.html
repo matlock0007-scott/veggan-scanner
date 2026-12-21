@@ -1820,26 +1820,94 @@ const vvAmazonVerified=Object.freeze({
 });
 function vvAmazonLabel(raw){
  const text=String(raw??'').trim().toUpperCase();
- return /^(?:X00|B0)[A-Z0-9]+$/.test(text)&&text.length===10?text:'';
+ if(/^[XB][A-Z0-9]{9}$/.test(text)||/^LPN[A-Z0-9]{6,22}$/.test(text))return text;
+ const printed=/^(?:ASIN|FNSKU)\s*[:# -]\s*([A-Z0-9]{10})$/.exec(text);
+ if(printed)return printed[1];
+ if(/^HTTPS:\/\//.test(text))try{
+  const link=new URL(text);
+  if(link.username||link.password||link.port||! /^(?:(?:www|m|smile)\.)?amazon\.(?:com|ca|co\.uk|de|fr|in|it|es|co\.jp|com\.au|com\.br|com\.mx|com\.be|nl|pl|se|sa|ae|sg|com\.tr|eg|ie|co\.za)$/.test(link.hostname))return '';
+  return /\/(?:DP|GP\/PRODUCT|GP\/AW\/D)\/([A-Z0-9]{10})(?:\/|$)/.exec(link.pathname)?.[1]||'';
+ }catch{}
+ return '';
 }
-function vvAmazonPair(label){
+function vvBookCode(raw){
+ const text=String(raw??'').trim().toUpperCase().replace(/^ISBN(?:-10)?\s*:?\s*/,'').replace(/[\s-]/g,'');
+ if(!/^\d{9}[\dX]$/.test(text)||/^0{10}$/.test(text))return '';
+ const sum=[...text].reduce((s,c,i)=>s+(10-i)*(c==='X'?10:Number(c)),0);
+ if(sum%11)return '';
+ const prefix='978'+text.slice(0,9);
+ return prefix+(10-[...prefix].reduce((s,c,i)=>s+Number(c)*(i%2?3:1),0)%10)%10;
+}
+// Keep a pending association only for the explicit second scan. Never submit it to the public catalog.
+let vvPairRequest=null;
+function vvPairDigits(code){
+ const raw=String(code??'').trim();
+ return /^[\d -]+$/.test(raw)&&vvGs1Key(digits(raw))?digits(raw):'';
+}
+function vvAcceptScan(code){
+ if(vvPairRequest)return !!vvPairDigits(code);
+ return valid(code)||!!vvAmazonLabel(code)||!!vvBookCode(code);
+}
+async function vvPairScan(label,dialog){
+ if(scanBusy)return;
+ dialog.close();
+ const request={label};
+ vvPairRequest=request;
+ const serial=++lookupSerial;
+ await stopCamera();
+ if(serial!==lookupSerial||vvPairRequest!==request)return;
+ reset();$('productView').style.display='none';$('ingredientSection').style.display='none';$('scannerView').style.display='block';
+ const tip=document.createElement('p');tip.id='vvPairTip';tip.setAttribute('role','status');
+ tip.textContent='Link '+label+' · Scan the manufacturer’s UPC or EAN on this same package. Stop to cancel.';
+ $('cameraBox').before(tip);
+ await $('startCamera').onclick();
+ if(vvPairRequest===request&&!scanner){vvClearPair();vvAmazonPair(label);}
+}
+function vvClearPair(){vvPairRequest=null;$('vvPairTip')?.remove();}
+async function vvFinishPair(raw){
+ const label=vvPairRequest.label,candidate=vvPairDigits(raw);
+ if(!candidate){$('cameraNotice').textContent='Use the manufacturer’s UPC or EAN from this exact item.';return;}
+ vvClearPair();const serial=++lookupSerial;
+ await stopCamera();if(serial!==lookupSerial)return;
+ $('cameraNotice').style.display='none';vvAmazonPair(label,candidate);
+}
+// A narrow preview may discard fine bars. Reuse the original-frame reader on a delay.
+// Never restart the camera or replace ordinary UPC and EAN decoding.
+function vvReadAmazonFrame(source,opts,onCode,isDone){
+ const current=()=>!!source&&scanner===source&&!isDone();
+ async function tick(){
+  if(!current())return;
+  const video=$('reader').querySelector('video');
+  if(!document.hidden&&video?.readyState>=2){
+   const code=await vvIOSReadOriginalFrame(video,opts,current);
+   if(code&&current()&&(vvAmazonLabel(code)||vvPairRequest&&vvPairDigits(code)))await onCode(code);
+  }
+  if(current())setTimeout(tick,1100);
+ }
+ setTimeout(tick,700);
+}
+function vvAmazonPair(label,candidate=''){
  ++lookupSerial;
  const dialog=document.createElement('dialog');
  dialog.setAttribute('aria-label','Link Amazon label');
  dialog.style.cssText='width:min(90vw,380px);max-height:88dvh;overflow:auto;padding:20px;box-sizing:border-box;border:1px solid #abcdb6;border-radius:16px;color:#173925;background:white';
  const add=(tag,txt)=>{const el=document.createElement(tag);el.textContent=txt;dialog.append(el);return el;};
  add('h2','Amazon label '+label);
+ if(label.startsWith('LPN'))add('p','This Amazon returns label refers to one item. Confirm the package before linking it.');
  add('p','Enter the UPC or EAN printed by the manufacturer on this exact package. Match the size, strength and variety before saving.');
- if(label.startsWith('B0')){
+ if(/^[A-Z0-9]{10}$/.test(label)&&!label.startsWith('X')&&!label.startsWith('LPN')){
   const a=add('a','View the item on Amazon');a.href='https://www.amazon.com/dp/'+label;a.target='_blank';a.rel='noopener noreferrer';
  }
  const key='vvAmazonUPC.v1.'+label;
  const title=add('label','Package barcode');const entry=add('input','');
  title.htmlFor=entry.id='vvAmazonUPC';entry.inputMode='numeric';entry.maxLength=22;entry.autocomplete='off';
  try{entry.value=localStorage.getItem(key)||vvAmazonVerified[label]||'';}catch{}
- const note=add('p','Saved links stay on this device.');note.setAttribute('role','status');
+ const existing=entry.value;
+ if(candidate)entry.value=candidate;
+ const note=add('p',candidate?'Scanned '+candidate+'. Confirm the exact item before saving on this device.':'Saved links stay on this device.');note.setAttribute('role','status');
  const use=add('button','Look up once'),save=add('button','Confirm match and save');
- const forget=add('button','Forget saved match');forget.className='secondary';forget.hidden=!entry.value||entry.value===vvAmazonVerified[label];
+ const forget=add('button','Forget saved match');forget.className='secondary';forget.hidden=!existing||existing===vvAmazonVerified[label];
+ const scan=add('button','Scan package barcode');scan.id='vvPairScan';scan.onclick=()=>vvPairScan(label,dialog);
  const cancel=add('button','Cancel');cancel.className='secondary';
  dialog.onclose=()=>dialog.remove();cancel.onclick=()=>dialog.close();
  forget.onclick=()=>{try{localStorage.removeItem(key);forget.hidden=true;entry.value=vvAmazonVerified[label]||'';note.textContent='Saved link removed.';}catch{note.textContent='Unable to remove this link.';}};
@@ -1867,7 +1935,11 @@ async function vvAmazonLookup(label,source){
  if(vvGs1Key(upc))return vvAmazonOpen(label,upc,source);
  vvAmazonPair(label);
 }
-async function lookup(b,trackScan=true,allowShelfFallback=true){const amazonLabel=vvAmazonLabel(b);if(amazonLabel)return vvAmazonLookup(amazonLabel,trackScan);if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}if(trackScan)vvUsageRecordScan(trackScan==='camera'?'camera':'manual');const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{const record=await cloudLookup(barcode);if(serial!==lookupSerial)return;cloud=record;}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=parseIngredients(ingredients);vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url,vvProductImageFallback(cloud,ext,barcode));$('source').textContent=cloud?.image_url?'Photo: Supabase saved product':url?'Photo: '+(ext?._vvPhotoSource||ext?._source||'Open Food Facts'):cloud?'Product: Supabase':ext?'Product: '+(ext._source||'Open Food Facts'):'';vvAppendIdentityPhotoCredit($('source'),ext,url,cloud?.image_url);
+async function lookup(b,trackScan=true,allowShelfFallback=true){if(vvPairRequest)return vvFinishPair(b);
+const amazonLabel=vvAmazonLabel(b);
+if(/^TBA[0-9]{8,20}$/i.test(String(b).trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent='Amazon shipping label. Scan the item inside the parcel.';return;}
+const book=vvBookCode(amazonLabel||b);if(book)return lookup(book,trackScan,false);
+if(amazonLabel)return vvAmazonLookup(amazonLabel,trackScan);if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}if(trackScan)vvUsageRecordScan(trackScan==='camera'?'camera':'manual');const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{const record=await cloudLookup(barcode);if(serial!==lookupSerial)return;cloud=record;}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=parseIngredients(ingredients);vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url,vvProductImageFallback(cloud,ext,barcode));$('source').textContent=cloud?.image_url?'Photo: Supabase saved product':url?'Photo: '+(ext?._vvPhotoSource||ext?._source||'Open Food Facts'):cloud?'Product: Supabase':ext?'Product: '+(ext._source||'Open Food Facts'):'';vvAppendIdentityPhotoCredit($('source'),ext,url,cloud?.image_url);
 if(ext?._vvDsldId){const sourceLink=document.createElement('a');sourceLink.href='https://dsld.od.nih.gov/label/'+ext._vvDsldId;sourceLink.textContent='View NIH supplement label';sourceLink.target='_blank';sourceLink.rel='noopener noreferrer';$('source').replaceChildren(sourceLink);}vvShowPublicCrossContact(ingredients,ext,cloud);const contact=vvCrossContactText([ingredients,ext?.ingredients_text_en||ext?.ingredients_text||''].filter(Boolean).join('\n'),ext,cloud);$('allergens').textContent=[vvAllergenText(ext,cloud),contact?'⚠️ Possible cross-contact (not an intentional ingredient): '+contact:''].filter(Boolean).join(' | ');nutritionShow(vvManufacturerNutrition(barcode)?.values||{...vvNutritionValues(ext,cloud),...Object.fromEntries(Object.entries(ext?.nutriments||{}).filter(([,v])=>nutritionAmount(v)!=null)),...Object.fromEntries([['proteins_100g','protein_100g'],['carbohydrates_100g','carb_100g'],['sugars_100g','sugar_100g'],['fat_100g','fat_100g'],['fiber_100g','fiber_100g'],['salt_100g','salt_100g']].filter(([k,v])=>cloud?.[v]!=null).map(([k,v])=>[k,cloud[v]]))},nutritionMetadata(ext,cloud,barcode));
 const corrected=packageIngredients(barcode);
 const animalEvidence=vvLookupAnimalEvidence(barcode,ingredients,cloud,saved,ext);
@@ -2069,7 +2141,7 @@ async function vvStartIOSCamera(){
   const opts={verbose:false,useBarCodeDetectorIfSupported:false,experimentalFeatures:{useBarCodeDetectorIfSupported:false}};
   instance=new Html5Qrcode('reader',opts);scanner=instance;vvIOSStarting=instance;
   const handleCode=async (source,code)=>{
-   if(!current()||source!==instance||scanner!==source||recognized||(!valid(code)&&!vvAmazonLabel(code)))return;
+   if(!current()||source!==instance||scanner!==source||recognized||!vvAcceptScan(code))return;
    if(!ready){if(pendingCode===null)pendingCode=code;return;}
    recognized=true;
    await lookup(code,'camera');
@@ -2167,19 +2239,22 @@ $('startCamera').onclick=async()=>{
   if(formats)opts.formatsToSupport=[formats.UPC_A,formats.UPC_E,formats.EAN_13,formats.EAN_8,formats.CODE_128,formats.CODE_39,formats.ITF].filter(v=>v!==undefined);
   scanner=new Html5Qrcode('reader',opts);
   let recognized=false;
-  const onCode=async code=>{if(recognized||!scanner||(!valid(code)&&!vvAmazonLabel(code)))return;recognized=true;await lookup(code,'camera');};
+  const owner=scanner;
+  const onCode=async code=>{if(recognized||scanner!==owner||!vvAcceptScan(code))return;recognized=true;await lookup(code,'camera');};
   const config={fps:15,qrbox:(w,h)=>({width:Math.max(180,Math.min(340,Math.floor(w*.88))),height:Math.max(100,Math.min(170,Math.floor(h*.52))) }),aspectRatio:1.777778,disableFlip:false};
   try{await scanner.start({facingMode:'environment'},config,onCode,()=>{});}
   catch(firstError){
    try{const cams=await Html5Qrcode.getCameras();const rear=cams.find(c=>/back|rear|environment/i.test(c.label))||cams[cams.length-1];if(!rear)throw firstError;await scanner.start(rear.id,config,onCode,()=>{});}
    catch(secondError){throw Error('Unable to start camera: '+secondError.message);}
   }
+  if(scanner!==owner||recognized)return;
+  vvReadAmazonFrame(owner,opts,onCode,()=>recognized);
   $('cameraNotice').textContent='Point the rear camera at the barcode. Hold steady and move slightly closer or farther until it reads.';
   // Recenter after the live camera preview has established its height.
   requestAnimationFrame(()=>{if(scanner && $('cameraBox').style.display!=='none')$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
  }catch(e){await stopCamera();$('cameraNotice').textContent='Camera scanner unavailable: '+e.message+' You can enter the barcode manually.';$('manualEntry').style.display='block';}
  finally{scanBusy=false;}
-};$('stopCamera').onclick=stopCamera;$('scanAnother').onclick=async()=>{
+};$('stopCamera').onclick=()=>{vvClearPair();return stopCamera();};$('scanAnother').onclick=async()=>{
  ++lookupSerial;
  // Clear the previous ingredient photograph, crop and OCR immediately, before camera work.
  reset();
@@ -2913,7 +2988,7 @@ async function loadLeaderboard(){$('vvCurrentPrizeLeader').textContent='Loading 
 window.addEventListener('unhandledrejection',event=>{console.error('Verified Vegan asynchronous error',event.reason);const notice=document.getElementById('message');if(notice&&document.getElementById('productView')?.style.display!=='none'){notice.textContent='A service or feature encountered a problem. You can still review ingredients manually or try again.';}event.preventDefault();});
 window.addEventListener('error',event=>{console.error('Verified Vegan error',event.message);});
 window.addEventListener('offline',()=>{const notice=document.getElementById('message');if(notice&&document.getElementById('productView')?.style.display!=='none')notice.textContent='Offline: manual ingredient screening still works. Cloud saves and product lookups require internet.';});
-window.addEventListener('pagehide',()=>{stopCamera();if(ocrBitmap)ocrBitmap.close();if(ocrWorker)ocrWorker.terminate().catch(()=>{});});
+window.addEventListener('pagehide',()=>{vvClearPair();stopCamera();if(ocrBitmap)ocrBitmap.close();if(ocrWorker)ocrWorker.terminate().catch(()=>{});});
 // Privacy-preserving, best-effort analytics. No account ID, location, or ingredient text.
 const vvAltSeen=new Set();let vvMainObserver=null,vvMainTimer=null,vvMainSerial=-1,vvMainCounted=false;
 const vvAnalyticsQueueKey='vv-event-queue-v1';let vvEventQueue=[];try{vvEventQueue=JSON.parse(localStorage.getItem(vvAnalyticsQueueKey)||'[]');if(!Array.isArray(vvEventQueue))vvEventQueue=[];}catch{}let vvSending=false;
