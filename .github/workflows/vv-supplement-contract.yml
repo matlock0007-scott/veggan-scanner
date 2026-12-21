@@ -18,7 +18,20 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
+          import urllib.request,time
           html=Path('index.html').read_text()
+          for n in range(8):
+              try:
+                  with urllib.request.urlopen('https://verifiedvegan.app/index.html?v=0051ffb'+str(n),timeout=12) as resp:
+                      live=resp.read()
+                  if live==html.encode():
+                      print('Verified published app bytes')
+                      break
+              except OSError as exc:
+                  print(str(exc)[:150])
+              time.sleep(10)
+          else:
+              raise RuntimeError('Did not receive matching live HTML')
           test=r"""
           <script>
           const originalFetch=window.fetch;
@@ -49,6 +62,12 @@ jobs:
             report('NIH '+code+' '+item?._vvDsldId);
             if(!item||vvSupplementScreen(item,item.ingredients_text).status!==status)report('ERROR NIH '+code);
            }
+           await lookup('033674139417',false);
+           report('Full outside supplement result '+$('productStatus').textContent);
+           eq($('productStatus').textContent,'Not Vegan');
+           eq(classify('milk thistle, rice bran, hypromellose').status,'Vegan');
+           eq(classify('vitamin C, colostrum, rice flour').status,'Not Vegan');
+           eq(classify('magnesium stearate, cellulose').status,'Needs Verification');
            await lookup('X0037OITZZ',false);
            eq(barcode,'716563911904');eq($('brand').value,'Bronson');
            eq($('productStatus').textContent,'Needs Verification');
