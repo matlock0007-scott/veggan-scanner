@@ -20,7 +20,7 @@ def fixture(folder,records):
         sources[kind]={"download":f"https://static.{domain}.org/data/{domain}-products.jsonl.gz","counts":{"source_rows":max(1,len(selected))},"new_unique_barcodes":len(selected)}
         with (folder/(kind+"-identity-preview.csv")).open("w",newline="") as f:
             w=csv.DictWriter(f,fieldnames=FIELDS);w.writeheader();w.writerows(selected)
-    (folder/"summary.json").write_text(json.dumps(dict(sources=sources,new_unique_barcodes=sum(len(v) for v in records.values()))))
+    (folder/"summary.json").write_text(json.dumps(dict(sources=sources,complete_source_set=True,partial_candidates_held=0,new_unique_barcodes=sum(len(v) for v in records.values()))))
     (folder/"existing.txt").write_text("")
 
 class Tests(unittest.TestCase):
@@ -47,6 +47,12 @@ class Tests(unittest.TestCase):
         file=self.folder/"summary.json";r=json.loads(file.read_text());r["sources"]["petfood"]["download"]=None;file.write_text(json.dumps(r))
         with self.assertRaises(ValueError):self.run_prepare()
         self.assertFalse(self.output.exists())
+    def test_old_incomplete_or_held_preview_flags_rejected(self):
+        for flags in ({},{"complete_source_set":False,"partial_candidates_held":0},{"complete_source_set":True,"partial_candidates_held":1},{"complete_source_set":True,"partial_candidates_held":False}):
+            fixture(self.folder,{"beauty":[row(1,"beauty")]})
+            file=self.folder/"summary.json";r=json.loads(file.read_text());r.pop("complete_source_set");r.pop("partial_candidates_held");r.update(flags);file.write_text(json.dumps(r))
+            with self.assertRaises(ValueError):self.run_prepare()
+            self.assertFalse(self.output.exists())
     def test_duplicate_cross_source_rejected(self):
         fixture(self.folder,{"beauty":[row(1,"beauty")],"product":[row(1,"product")]})
         with self.assertRaises(ValueError):self.run_prepare()
