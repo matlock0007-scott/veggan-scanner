@@ -14,7 +14,7 @@ TARGET = ('source','code','country','name','brand','url')
 FIELDS = TARGET + ('photo_url','photo_source','photo_license')
 MAX_BYTES = 200 * 1024 * 1024
 RESERVE = 200_000
-BATCH = 80_000
+BATCH = 100_000
 LICENSE = 'CC BY-SA (Open Food Facts contributors)'
 csv.field_size_limit(10_000_000)
 

@@ -47,6 +47,24 @@ def main():
         assert ck.cacheable(before,after,out,proof)
         header(after,'changed')
         assert not ck.cacheable(before,after,out,proof)
+    # Test the exact new full-batch boundary without any download or database.
+    from unittest.mock import patch
+    assert ck.BATCH==100_000
+    with TemporaryDirectory() as tmp:
+        known=Path(tmp)/'existing.csv'
+        known.write_text('code\n')
+        def codes(n):
+            for i in range(1,n+1):
+                body=str(i).zfill(13)
+                yield body+str((-sum(int(v)*(3 if j%2==0 else 1) for j,v in enumerate(reversed(body))))%10)
+        for count,expected in ((ck.BATCH-1,False),(ck.BATCH,True)):
+            with patch.object(ck,'candidate_codes',return_value=codes(count)):
+                assert ck.remaining(known,tmp)==expected
+        known.write_text('code\n'+next(codes(1))+'\n')
+        with patch.object(ck,'candidate_codes',return_value=codes(ck.BATCH)):
+            assert not ck.remaining(known,tmp)
+        with patch.object(ck,'candidate_codes',return_value=codes(ck.BATCH+1)):
+            assert ck.remaining(known,tmp)
     print('PASS: actual GET/HEAD revision proof, redirects, missing or mismatched response, and safe derived checkpoint caching')
 
 if __name__=='__main__':

@@ -130,14 +130,14 @@ jobs:
           python - <<'PY'
           import csv,re,os,sys
           sys.path.insert(0,os.path.join(os.environ['GITHUB_WORKSPACE'],'scripts'))
-          from vv_off_checkpoint import candidate_codes
+          from vv_off_checkpoint import candidate_codes, BATCH
           FIELDS=['code','name','brand','category','ingredients','country','url','image','source_date']
           def valid_key(code):
               return bool(re.fullmatch(r'[0-9]{14}',code) and code.strip('0') and (sum(int(n)*(3 if i%2==0 else 1) for i,n in enumerate(code[:-1][::-1]))+int(code[-1]))%10==0)
           def source_key(url):
               m=re.fullmatch(r'https://world\.openfoodfacts\.org/product/([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})',url)
               return m.group(1).zfill(14) if m and valid_key(m.group(1).zfill(14)) else ''
-          def choose(rows, old, limit=80000):
+          def choose(rows, old, limit=BATCH):
               chosen={}; conflicts=set(); skipped=0
               for r in rows:
                   if not valid_key(r['code']) or source_key(r['url'])!=r['code'] or not r['ingredients'].strip() or len(r['ingredients'].strip())>3500:
@@ -160,6 +160,7 @@ jobs:
               rows,skipped,conflicts=choose([b,{**b,'country':'en:united-states'},a,c,{**c,'ingredients':'milk'}],{a['code']})
               assert len(rows)==1 and rows[0]['country']=='en:united-states' and skipped==1 and conflicts==1
               assert len(choose([b,a],set(),1)[0])==1
+              assert BATCH==100_000 and choose.__defaults__==(BATCH,)
               assert not choose([b],{b['code']})[0]
               for invalid in ({**b,'code':'00000000000000'},{**b,'code':'04006381333932'},{**b,'url':a['url']},{**b,'url':b['url']+'?spoof=true'}):
                   try: choose([invalid],set())
@@ -181,14 +182,14 @@ jobs:
               chosen_codes=existing|{r['code'] for r in rows}
               with open('identity-only-candidates.csv',newline='',encoding='utf-8') as f,open('bounded-identity.csv','w',newline='',encoding='utf-8') as o:
                   reader=csv.DictReader(f);assert reader.fieldnames==identity_fields
-                  writer=csv.DictWriter(o,fieldnames=identity_fields);writer.writeheader();remaining=80000-len(rows)
+                  writer=csv.DictWriter(o,fieldnames=identity_fields);writer.writeheader();remaining=BATCH-len(rows)
                   for r in reader:
                       if remaining<=0:break
                       if r['code'] in chosen_codes:continue
                       if not valid_key(r['code']) or not r['name'].strip() or not r['brand'].strip() or r['product_type']!='food' or not re.fullmatch(r'https://world\.openfoodfacts\.org/product/[0-9]{8,14}',r['source_url']):raise ValueError('Unsafe identity candidate')
                       if source_key(r['source_url'])!=r['code']:raise ValueError('Identity source mismatch')
                       writer.writerow(r);chosen_codes.add(r['code']);remaining-=1
-              identity_count=80000-len(rows)-remaining
+              identity_count=BATCH-len(rows)-remaining
               selected=len(rows)+identity_count
               print(f'Selected {len(rows)} distinct screened codes and {identity_count} identity-only codes; skipped {duplicates} existing-code rows and held {conflicts} conflicting identities')
               with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f: f.write(f'selected={selected}\n')
@@ -216,7 +217,7 @@ jobs:
           CREATE UNIQUE INDEX ON known_codes(code);
           CREATE TEMP TABLE stage_identity AS SELECT code,name,brand,product_type,label_language,source_url,source_date,country FROM public.vv_catalog_identity WITH NO DATA;
           \copy stage_identity(code,name,brand,product_type,label_language,source_url,source_date,country) FROM 'bounded-identity.csv' WITH (FORMAT csv, HEADER true)
-          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(80000,5000000-count(*))) FROM known_codes);
+          CREATE TEMP TABLE selected_codes AS SELECT DISTINCT s.code FROM stage_off s WHERE NOT EXISTS (SELECT 1 FROM known_codes e WHERE e.code=s.code) ORDER BY s.code LIMIT (SELECT greatest(0,least(100000,5000000-count(*))) FROM known_codes);
           CREATE TEMP TABLE inserted AS SELECT code,country FROM stage_off WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_bulk_off(code,name,brand,category,ingredients,country,url,image,source_date)
@@ -225,14 +226,14 @@ jobs:
             WHERE NOT EXISTS (SELECT 1 FROM public.vv_bulk_off e WHERE lpad(e.code,14,'0')=s.code AND e.country=s.country)
             AND EXISTS (SELECT 1 FROM selected_codes k WHERE k.code=s.code)
             ORDER BY s.code,s.country
-            LIMIT 80000 ON CONFLICT DO NOTHING RETURNING code,country
+            LIMIT 100000 ON CONFLICT DO NOTHING RETURNING code,country
           ) INSERT INTO inserted SELECT * FROM added;
           CREATE TEMP TABLE inserted_identity AS SELECT code FROM stage_identity WITH NO DATA;
           WITH added AS (
             INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date,country)
             SELECT DISTINCT ON (s.code) s.code,s.name,s.brand,s.product_type,s.label_language,s.source_url,s.source_date,s.country FROM stage_identity s
             WHERE NOT EXISTS (SELECT 1 FROM known_codes k WHERE k.code=s.code) AND NOT EXISTS (SELECT 1 FROM inserted i WHERE lpad(i.code,14,'0')=s.code)
-            ORDER BY s.code LIMIT (SELECT greatest(0,least(80000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
+            ORDER BY s.code LIMIT (SELECT greatest(0,least(100000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted))))
             ON CONFLICT DO NOTHING RETURNING code
           ) INSERT INTO inserted_identity SELECT code FROM added;
           SELECT count(*) AS new_identity_only_codes FROM inserted_identity;

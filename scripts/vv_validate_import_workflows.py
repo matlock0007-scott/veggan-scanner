@@ -150,10 +150,10 @@ def main(root=ROOT):
             gate = next(s['run'] for s in steps if s.get('id') == 'gate')
             assert re.search(r'<\s*5000000\b', gate), f'{filename}: catalogue preflight cap missing'
             assert '3000000' not in gate and '3000000' not in source
-            cap = 80000 if filename == 'verified-vegan-auto-bulk.yml' else 20000
+            cap = 100000 if filename == 'verified-vegan-auto-bulk.yml' else 20000
             assert f'greatest(0,least({cap},5000000-count(*)))' in source
             if filename == 'verified-vegan-auto-bulk.yml':
-                assert 'greatest(0,least(80000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted)))' in source
+                assert 'greatest(0,least(100000-(SELECT count(*) FROM inserted),5000000-(SELECT count(*) FROM known_codes)-(SELECT count(*) FROM inserted)))' in source
             # Boundary cases: full batch, partial batch at target, and no
             # write at or beyond target, including combined identity rows.
             for known, first, expected in [(0,0,cap),(4999999,0,1),(5000000,0,0),(5000001,0,0),(4999999,1,0)]:
@@ -194,6 +194,8 @@ def main(root=ROOT):
     assert 't.name=s.name' in photo_writer and 't.brand=s.brand' in photo_writer and 't.source_url=s.url' in photo_writer
     assert 'FORCE_NOT_NULL(country)' in photo_writer
     assert 'new_identity_photos' in photo_writer
+    assert 'count(*) FROM stage_photos)>100000' in photo_writer
+    assert '$vv_photo_evidence$' in photo_writer and photo_writer.index('$vv_photo_evidence$')<photo_writer.index('WITH changed AS')
     subprocess.run(['node', str(root/'scripts'/'vv_test_identity_photos.cjs')],cwd=root,check=True)
     # Non-food preview tests run against its actual embedded parser without downloading.
     universal_path = root / '.github' / 'workflows' / 'verified-vegan-universal-catalog-preview.yml'

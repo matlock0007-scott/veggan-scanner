@@ -2,6 +2,7 @@
 """Reuse only complete screened candidates from an unchanged source revision."""
 import csv, hashlib, pathlib, re, sys
 FILES=('english-screened-candidates.csv','identity-only-candidates.csv')
+BATCH=100_000
 HEADERS=(('code','name','brand','category','ingredients','country','url','image','source_date'),('code','name','brand','product_type','label_language','source_url','source_date','country'))
 def revision(path):
     text=pathlib.Path(path).read_text(errors='replace')
@@ -53,8 +54,8 @@ def remaining(existing,folder):
         with open(existing,newline='',encoding='utf-8') as f:old={r['code'].zfill(14) for r in csv.DictReader(f)}
         fresh=set()
         for code in candidate_codes(folder):
-            if code not in old and len(fresh)<80000:fresh.add(code)
-        return len(fresh)>=80000
+            if code not in old and len(fresh)<BATCH:fresh.add(code)
+        return len(fresh)>=BATCH
     except (OSError,ValueError,TypeError,KeyError,csv.Error):
         return False
 def cacheable(before,after,folder,proof):

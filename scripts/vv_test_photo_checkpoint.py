@@ -70,13 +70,13 @@ def main():
         print('PASS: verified source/rules photo reserve, exact missing-target filtering, exhaustion, changed revision/rules, corruption, wrong barcode and proof requirements')
 
 def test_real_batch():
-    """Exercise exactly 80,000 rows on both actual fresh and restored paths."""
+    """Exercise exactly 100,000 rows on both actual fresh and restored paths."""
     import os
     import re
     import subprocess
     import sys
     import textwrap
-    assert c.BATCH == 80_000 and c.RESERVE >= c.BATCH+1
+    assert c.BATCH == 100_000 and c.RESERVE >= c.BATCH+1
     root=Path(__file__).resolve().parents[1]
     workflow=(root/'.github/workflows/verified-vegan-auto-photos.yml').read_text()
     matcher=re.search(r"(?ms)^          cat > match\.py <<'PYTHON'\n(.*?)^          PYTHON$",workflow)
@@ -118,7 +118,7 @@ def test_real_batch():
         remaining=records(); next(remaining); next(remaining)
         write(d/'missing.csv',c.TARGET,({k:r[k] for k in c.TARGET} for r in remaining))
         assert not c.select(d,rev,rules) and not (d/'bounded.csv').exists()
-    print('PASS: actual fresh and checkpoint paths enforce 80,000 rows and exact current missing-target filtering')
+    print('PASS: actual fresh and checkpoint paths enforce 100,000 rows and exact current missing-target filtering')
 
 if __name__=='__main__':
     test_real_batch()

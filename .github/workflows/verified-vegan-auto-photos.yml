@@ -391,8 +391,8 @@ jobs:
           PYTHON
           if [[ "$PHOTO_REUSE" == yes ]]; then
             mkdir -p output
-            echo 'Verified unchanged source and rules; exact current missing-target checkpoint selected 80,000 rows. No source download.' | tee output/checkpoint-result.txt >> "$GITHUB_STEP_SUMMARY"
-            echo 'selected=80000' >> "$GITHUB_OUTPUT"
+            echo 'Verified unchanged source and rules; exact current missing-target checkpoint selected 100,000 rows. No source download.' | tee output/checkpoint-result.txt >> "$GITHUB_STEP_SUMMARY"
+            echo 'selected=100000' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           python match.py missing.csv "$RUNNER_TEMP/vv-off-archive/export.jsonl.gz" output
@@ -427,10 +427,10 @@ jobs:
                       assert r['photo_license']=='CC BY-SA (Open Food Facts contributors)'
                       if r['source']=='IDENTITY':
                           assert canonical(r['code'])==r['code'] and r['url'].startswith('https://world.openfoodfacts.org/product/') and canonical(r['url'].split('/')[-1])==r['code']
-                      if len(seen)<=80000:w.writerow(r)
-              print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),80000))
+                      if len(seen)<=100000:w.writerow(r)
+              print('Validated candidates:',len(seen),'bounded rows:',min(len(seen),100000))
           with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
-              f.write(f'selected={min(len(seen),80000)}\n')
+              f.write(f'selected={min(len(seen),100000)}\n')
           if not seen:
               print('Zero eligible photo candidates; no database writes needed. See summary.json for rejection counts.')
           PY
@@ -458,7 +458,7 @@ jobs:
           key: vv-photo-empty-v1-${{ steps.empty_key.outputs.revision }}-${{ steps.empty_key.outputs.targets }}-${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
       - name: Prove source and build bounded photo checkpoint
         id: photo_save
-        if: steps.empty_key.outputs.eligible == 'yes' && steps.photo_reuse.outputs.reuse != 'yes' && steps.screen.outputs.selected == '80000'
+        if: steps.empty_key.outputs.eligible == 'yes' && steps.photo_reuse.outputs.reuse != 'yes' && steps.screen.outputs.selected == '100000'
         env:
           PHOTO_RULES: ${{ hashFiles('.github/workflows/verified-vegan-auto-photos.yml','scripts/vv_photo_checkpoint.py','scripts/vv_off_checkpoint.py','.github/actions/vv-off-export/action.yml') }}
         run: |
@@ -491,7 +491,7 @@ jobs:
           CREATE TEMP TABLE stage_photos(source text NOT NULL CHECK(source IN ('OFF','USDA','IDENTITY')),code text NOT NULL,country text NOT NULL,name text NOT NULL,brand text NOT NULL,url text,photo_url text NOT NULL,photo_source text NOT NULL,photo_license text NOT NULL,PRIMARY KEY(source,code,country)) ON COMMIT DROP;
           \copy stage_photos FROM 'bounded.csv' WITH (FORMAT csv, HEADER true, FORCE_NOT_NULL(country))
           CREATE UNIQUE INDEX ON stage_photos(code) WHERE source='IDENTITY';
-          DO $vv_photo_cap$ BEGIN IF (SELECT count(*) FROM stage_photos)>80000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $vv_photo_cap$;
+          DO $vv_photo_cap$ BEGIN IF (SELECT count(*) FROM stage_photos)>100000 THEN RAISE EXCEPTION 'Batch exceeds limit'; END IF; END $vv_photo_cap$;
           DO $vv_photo_evidence$ BEGIN IF EXISTS (SELECT 1 FROM stage_photos WHERE public.vv_barcode_key(code) IS NULL OR photo_license IS DISTINCT FROM 'CC BY-SA (Open Food Facts contributors)' OR photo_url !~ '^https://images[.]openfoodfacts[.]org/images/products/([0-9]{8}|[0-9]{3}/[0-9]{3}/[0-9]{3}/[0-9]{1,5})/front(_[a-z]{2,3})?[.][0-9]{1,12}[.](100|200|400)[.]jpg$' OR photo_url ~ '[.]0+[.](100|200|400)[.]jpg$' OR ltrim(replace(regexp_replace(split_part(photo_url,'/images/products/',2),'/front.*$',''),'/',''),'0') IS DISTINCT FROM ltrim(code,'0') OR photo_source !~ '^https://world[.]openfoodfacts[.]org/product/[0-9]{8,14}$' OR public.vv_barcode_key(regexp_replace(photo_source,'^.*/','')) IS DISTINCT FROM public.vv_barcode_key(code)) THEN RAISE EXCEPTION 'Photo source evidence missing or invalid; no batch applied'; END IF; END $vv_photo_evidence$;
           CREATE TEMP TABLE updated_photos (LIKE stage_photos INCLUDING ALL) ON COMMIT DROP;
           WITH changed AS (
