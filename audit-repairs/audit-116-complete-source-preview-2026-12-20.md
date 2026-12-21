@@ -1,0 +1,7 @@
+# Audit 116 — complete non-food source publication gate
+
+The universal non-food preview previously generated candidate CSVs when at least one official source was available, even though conflicts with an unavailable source could not be screened. The guarded preparation already checked counts for all three projects, but the preview artifact was misleading and could be reused incorrectly.
+
+Main commit 02103e11e66ff73db7a34ab47390f9ea5dcc1b17 now explicitly fails closed: only all three complete exports can publish candidate CSVs; incomplete runs hold every screened candidate, report zero publishable candidates and upload only diagnostic summary.json. No production data writes, scanner changes, or app index changes. Actual offline fixtures tested complete and partial cases, including stale candidate removal, separation of artifacts, Python and Bash syntax. GitHub CI run 50712147687 launched.
+
+Review branch audit-105-nonfood-identity-review commits 0743dfaad7e0cbdc3bc8bf385f74a5c53eaa160d and c4c13755ffcdc135b771888e1fec2b15ecc5525b require an explicit complete-source-set marker and zero held partial candidates. Older artifacts cannot be staged. Eight offline fixtures passed, including absent, false and inconsistent completeness flags. This is staged only, not a non-food database import. Fresh corrected main preview needed; do not merge stale branch wholesale. Preserve shared writer exclusion, 5 GiB cap and locked features. Photo run 50709643451 remains active; USDA run 50711898259 queued behind writer exclusion. Do not launch a duplicate writer.
