@@ -1,0 +1,29 @@
+name: Supplement label source contract
+'on':
+  push:
+    branches: [supplement-label-contract]
+    paths: ['.github/workflows/vv-supplement-contract.yml']
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate NIH DSLD public API examples and browser availability
+        run: |
+          python - <<'PY'
+          import urllib.request, json
+          api='https://api.ods.od.nih.gov/dsld/v9/'
+          def get(path):
+              req=urllib.request.Request(api+path, headers={'Origin':'https://matlock0007-scott.github.io','Accept':'application/json'})
+              with urllib.request.urlopen(req,timeout=15) as response:
+                  print('CORS',response.headers.get('access-control-allow-origin'))
+                  return json.load(response)
+          for q in ['%220%2033674%2013941%207%22','%22033674139417%22']:
+              r=get('search-filter?q='+q)
+              print(json.dumps(r,ensure_ascii=True)[:1800])
+          r=get('label/82118')
+          for k,v in r.items():
+              print(k,json.dumps(v,ensure_ascii=True)[:700])
+          PY
