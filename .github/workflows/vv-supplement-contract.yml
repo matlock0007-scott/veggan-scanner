@@ -41,11 +41,13 @@ jobs:
            const camera=document.createElement('canvas');camera.width=1280;camera.height=720;
            const ctx=camera.getContext('2d');
            const bits='1101001000011100010110101110111101101100110011100110100101111011101011100011010100011000110111010001110110100011101011000111010110001100011101011';
-           const draw=()=>{ctx.fillStyle='white';ctx.fillRect(0,0,1280,720);ctx.fillStyle='black';for(let i=0;i<bits.length;i++)if(bits[i]==='1')ctx.fillRect(640-290+i*4,270,4,180)};
+           const draw=()=>{ctx.fillStyle='white';ctx.fillRect(0,0,1280,720);ctx.fillStyle='black';for(let i=0;i<bits.length;i++)if(bits[i]==='1')ctx.fillRect(640-435+i*6,270,6,180)};
            draw();setInterval(draw,50);
            navigator.mediaDevices.getUserMedia=async()=>camera.captureStream(20);
+           document.getElementById('reader').style.width='320px';
            await $('startCamera').onclick();
            report('Camera '+$('cameraNotice').textContent);
+           document.getElementById('reader').style.maxWidth='320px';
            report('Preview '+$('reader').offsetWidth+' '+$('reader').offsetHeight);
            for(let n=0;n<90;n++){if($('vvAmazonUPC')||$('vvAmazonLinked'))break;await wait(100)}
            report('Decoded '+(document.querySelector('dialog h2')?.textContent||$('vvAmazonLinked')?.textContent||'none'));
@@ -58,7 +60,7 @@ jobs:
           PY
           python -m http.server 8080 --bind 127.0.0.1 > /dev/null 2>&1 &
           trap 'kill $!' EXIT
-          google-chrome --headless --disable-gpu --no-sandbox --window-size=800,1100 --virtual-time-budget=28000 --dump-dom http://127.0.0.1:8080/test.html > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
+          google-chrome --headless --disable-gpu --no-sandbox --window-size=390,844 --virtual-time-budget=28000 --dump-dom http://127.0.0.1:8080/test.html > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
           python - <<'PY'
           from pathlib import Path
           import os
