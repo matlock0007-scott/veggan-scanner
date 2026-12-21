@@ -18,7 +18,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-import urllib.request,time
+          import urllib.request,time
           html=Path('index.html').read_text()
           for n in range(8):
               try:
