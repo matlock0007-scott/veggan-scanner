@@ -133,6 +133,10 @@ def main(root=ROOT):
         count += syntax(steps, filename)
         if filename == 'verified-vegan-auto-usda.yml':
             test_usda_cache_recovery(root, steps)
+            download = next(s['run'] for s in steps if s.get('name') == 'Screen official USDA release once per revision')
+            assert "--proto '=https' --proto-redir '=https'" in download
+            assert '--connect-timeout 30' in download and '--speed-limit 32768 --speed-time 120' in download
+            assert '--retry 3 --max-time 1800' in download
         writers = [s for s in steps if 'BEGIN;' in s.get('run', '') and 'LOCK TABLE' in s['run']]
         assert len(writers) == 1, f'{filename}: expected one guarded writer'
         writer = writers[0]

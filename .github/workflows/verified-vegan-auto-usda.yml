@@ -111,7 +111,7 @@ jobs:
           USDA_ARCHIVE: ${{ steps.release.outputs.url }}
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 1800 "$USDA_ARCHIVE" -o "$RUNNER_TEMP/vv-usda/release.zip"
+          curl --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 30 --speed-limit 32768 --speed-time 120 --retry 3 --max-time 1800 "$USDA_ARCHIVE" -o "$RUNNER_TEMP/vv-usda/release.zip"
           python scripts/vv_prepare_usda.py build "$RUNNER_TEMP/vv-usda/release.zip" "$RUNNER_TEMP/vv-usda/candidates.csv"
           python scripts/vv_prepare_usda.py validate "$RUNNER_TEMP/vv-usda/candidates.csv"
           rm "$RUNNER_TEMP/vv-usda/release.zip"
