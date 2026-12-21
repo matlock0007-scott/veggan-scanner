@@ -99,13 +99,48 @@ jobs:
               name=p.get('product_name_en') or p.get('product_name')
               brand=p.get('brands')
               if not isinstance(name,str) or not isinstance(brand,str): return None
+              if re.search(r'[\x00-\x1f\x7f-\x9f]',name+brand): return None
               name=name.strip(); brand=brand.strip()
-              absent={'unknown','unbranded','none','n/a','not available','unnamed'}
+              absent={'unknown','unknown product','unknown brand','unbranded','none','n a','na','not available','not specified','unnamed','null','undefined','tbd'}
+              def informative(value):
+                  normalized=re.sub(r'[^\w]+',' ',value.casefold()).strip()
+                  return any(ch.isalnum() for ch in value) and normalized not in absent
               if not code or not 1<=len(name)<=300 or not 1<=len(brand)<=200: return None
-              if re.search(r'[\x00-\x1f\x7f]',name+brand) or name.casefold() in absent or brand.casefold() in absent: return None
+              if not informative(name) or not informative(brand): return None
               if str(p.get('obsolete') or '').strip().lower() in {'1','true','yes'}: return None
               if p.get('product_type') and p['product_type']!=kind: return None
               return dict(code=code,source_code=raw,product_type=kind,name=name,brand=brand,category=txt(p.get('categories'),600),ingredients=txt(p.get('ingredients_text_en') or p.get('ingredients_text'),8000),materials=txt(p.get('materials') or p.get('materials_text'),4000),language='en' if p.get('ingredients_text_en') else txt(p.get('lang') or p.get('lc'),20),image_url=photo(raw,domain,p),source_url='https://world.'+domain+'.org/product/'+raw,source_name=domain,source_data_license='ODbL-1.0 / DbCL-1.0 (confirm before publication)',image_license='CC BY-SA (verify version and attribution before publication)',status='Needs Verification')
+          def screen_records(source_records,kind,domain,existing):
+              trial={}; bad=set(); counts=Counter()
+              for p in source_records:
+                  counts['source_rows']+=1
+                  code=gtin(p.get('code'))
+                  if code and code in existing:
+                      counts['already_in_known_catalog']+=1; continue
+                  row=candidate(p,kind,domain)
+                  if not row:
+                      counts['invalid_or_missing_identity']+=1
+                      # Any valid barcode with contradictory, obsolete or incomplete
+                      # identity evidence is held regardless of occurrence order.
+                      if code:
+                          if code not in bad: counts['held_invalid_identity_codes']+=1
+                          bad.add(code); trial.pop(code,None)
+                      continue
+                  if code in bad: continue
+                  if code in trial:
+                      if (trial[code]['name'].casefold(),trial[code]['brand'].casefold())!=(row['name'].casefold(),row['brand'].casefold()):
+                          bad.add(code); del trial[code]; counts['conflicting_identity']+=1
+                      continue
+                  trial[code]=row
+              return trial,bad,counts
+          def merge_screened(trial,bad,all_rows,conflicts):
+              for code in bad:
+                  conflicts.add(code); all_rows.pop(code,None)
+              for code,row in trial.items():
+                  if code in conflicts: continue
+                  if code in all_rows:
+                      conflicts.add(code); del all_rows[code]
+                  else: all_rows[code]=row
           assert gtin('3560070791460')=='03560070791460'
           assert not gtin('3560070791461')
           assert not gtin('00000000')
@@ -129,6 +164,28 @@ jobs:
           fixture={'code':'3560070791460','product_name':'Milk lotion','brands':'Fixture','product_type':'beauty'}
           for bad in ({'brands':''},{'brands':'Unknown'},{'product_name':'x'*301},{'brands':'x'*201},{'product_name':'Bad\x00name'},{'obsolete':'1'},{'code':'000000000000'}):
               assert candidate({**fixture,**bad},'beauty','openbeautyfacts') is None,bad
+          # Reject an apparently valid earlier/later occurrence when the same code
+          # also has a stale, malformed, conflicting or wrong-project identity.
+          for change in ({'obsolete':True},{'product_type':'food'},{'brands':'Unknown brand'},{'product_name':'N.A.'},{'product_name':'Bad\u0085name'},{'brands':'---'},{'product_name':'Different item'}):
+              other={**fixture,**change}
+              for seq in ([fixture,other],[other,fixture]):
+                  trial,bad,counts=screen_records(seq,'beauty','openbeautyfacts',set())
+                  assert not trial and gtin(fixture['code']) in bad,(change,seq)
+          trial,bad,counts=screen_records([fixture,fixture],'beauty','openbeautyfacts',set())
+          assert len(trial)==1 and not bad
+          trial,bad,counts=screen_records([fixture],'beauty','openbeautyfacts',{gtin(fixture['code'])})
+          assert not trial and not bad and counts['already_in_known_catalog']==1
+          valid_trial,valid_bad,_=screen_records([fixture],'beauty','openbeautyfacts',set())
+          invalid_trial,invalid_bad,_=screen_records([{**fixture,'obsolete':True,'product_type':'product'}],'product','openproductsfacts',set())
+          for pair in (((valid_trial,valid_bad),(invalid_trial,invalid_bad)),((invalid_trial,invalid_bad),(valid_trial,valid_bad))):
+              merged={};held=set()
+              for trial,bad in pair: merge_screened(trial,bad,merged,held)
+              assert not merged and gtin(fixture['code']) in held
+          cross_trial,cross_bad,_=screen_records([{**fixture,'product_type':'product'}],'product','openproductsfacts',set())
+          for pair in (((valid_trial,valid_bad),(cross_trial,cross_bad)),((cross_trial,cross_bad),(valid_trial,valid_bad))):
+              merged={};held=set()
+              for trial,bad in pair: merge_screened(trial,bad,merged,held)
+              assert not merged and gtin(fixture['code']) in held
           fields=['code','source_code','product_type','name','brand','category','ingredients','materials','language','image_url','source_url','source_name','source_data_license','image_license','status']
           def options(domain):
               return [
@@ -161,28 +218,10 @@ jobs:
                   path=OUT/(kind+'.download')
                   try:
                       subprocess.run(['curl','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--connect-timeout','20','--max-time','240','--max-filesize','1000000000','--user-agent','VerifiedVeganCatalogPreview/1.0 (bulk open data preview)','-o',str(path),url],check=True)
-                      trial={}; bad=set(); counts=Counter()
-                      for p in records(path,fmt):
-                          counts['source_rows']+=1
-                          row=candidate(p,kind,domain)
-                          if not row: counts['invalid_or_missing_identity']+=1; continue
-                          code=row['code']
-                          if code in EXIST: counts['already_in_known_catalog']+=1; continue
-                          if code in bad: continue
-                          if code in trial:
-                              if (trial[code]['name'].casefold(),trial[code]['brand'].casefold())!=(row['name'].casefold(),row['brand'].casefold()):
-                                  bad.add(code); del trial[code]; counts['conflicting_identity']+=1
-                              continue
-                          trial[code]=row
+                      trial,bad,counts=screen_records(records(path,fmt),kind,domain,EXIST)
                       if counts['source_rows']==0: raise ValueError('empty export')
                       stats=counts; selected=url
-                      for code in bad:
-                          conflicts.add(code); all_rows.pop(code,None)
-                      for code,row in trial.items():
-                          if code in conflicts: continue
-                          if code in all_rows:
-                              conflicts.add(code); del all_rows[code]
-                          else: all_rows[code]=row
+                      merge_screened(trial,bad,all_rows,conflicts)
                       break
                   except (OSError,ValueError,subprocess.SubprocessError,csv.Error) as e:
                       errors.append({'url':url,'error':str(e)[:250]})
