@@ -2116,7 +2116,7 @@ function enhancedImage(source,mode){
 }
 function extractIngredientOCR(raw,selected){
  const original=String(raw||'').replace(/\r/g,'\n');
- const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingredients?\s*[:\-]?\s*/i.exec(original);
+ const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\s*[:\-]?\s*/i.exec(original);
  if(!heading&&!selected)return '';
  let text=heading?original.slice(heading.index+heading[0].length):original;
  // Reject nutrition panels, manufacturer addresses, website details and instructions.
@@ -2258,7 +2258,7 @@ function cropSelectionToImage(){
  if(!sourceImage||!crop||crop.w<15||crop.h<15)return null;
  const sx=sourceImage.width/canvas.width,sy=sourceImage.height/canvas.height;
  // Extend crop a little to avoid cutting off letters at the edges of curved labels.
- const padX=Math.max(3,crop.w*sx*.018),padY=Math.max(3,crop.h*sy*.035);
+ const padX=0,padY=0; // Respect the exact user-selected region; do not include adjacent label text.
  const x=Math.max(0,Math.floor(crop.x*sx-padX)),y=Math.max(0,Math.floor(crop.y*sy-padY));
  const right=Math.min(sourceImage.width,Math.ceil((crop.x+crop.w)*sx+padX));
  const bottom=Math.min(sourceImage.height,Math.ceil((crop.y+crop.h)*sy+padY));
