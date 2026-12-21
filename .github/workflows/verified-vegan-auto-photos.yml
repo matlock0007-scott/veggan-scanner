@@ -173,7 +173,10 @@ jobs:
               return all(identity_match_parts(t,r))
           
           def photo_url(code, raw):
-              try: u=urlsplit(raw or '')
+              # urlsplit silently strips some controls and leading whitespace.
+              # Require the exact original HTTPS URL and a positive bounded revision.
+              if not isinstance(raw,str) or len(raw)>1000 or raw!=raw.strip() or re.search(r'[\x00-\x20\x7f-\x9f]',raw): return ''
+              try: u=urlsplit(raw)
               except ValueError: return ''
               if not canonical(code) or u.scheme!='https' or u.netloc!='images.openfoodfacts.org' or u.query or u.fragment: return ''
               path=u.path
@@ -182,11 +185,13 @@ jobs:
               folder,_,file=path[len(prefix):].rpartition('/')
               if not re.fullmatch(r'(?:[0-9]{3}/[0-9]{3}/[0-9]{3}/[0-9]{1,5}|[0-9]{8})',folder): return ''
               if folder.replace('/','').lstrip('0')!=code.lstrip('0'): return ''
-              if not re.fullmatch(r'front(?:_[a-z]{2,3})?\.[0-9]+\.(?:100|200|400)\.jpg',file): return ''
+              m=re.fullmatch(r'front(?:_[a-z]{2,3})?\.([0-9]{1,12})\.(?:100|200|400)\.jpg',file)
+              if not m or int(m.group(1))<=0: return ''
               return raw
           
           def source_matches(url,code):
-              try: u=urlsplit(url or '')
+              if not isinstance(url,str) or len(url)>1000 or url!=url.strip() or re.search(r'[\x00-\x20\x7f-\x9f]',url): return False
+              try: u=urlsplit(url)
               except ValueError: return False
               m=re.fullmatch(r'/product/([0-9]+)(?:/[^/?#]+)?/?',u.path)
               return bool(canonical(code) and m and u.scheme=='https' and re.fullmatch(r'(?:[a-z]{2,3}|world)\.openfoodfacts\.org',u.netloc) and not u.query and not u.fragment and canonical(m.group(1))==canonical(code))
@@ -297,6 +302,11 @@ jobs:
               url='https://images.openfoodfacts.org/images/products/400/638/133/3931/front_en.2.400.jpg'
               b={'code':code,'product_name':'Apple juice','brands':'Test','lang':'en','product_type':'food'}
               assert candidate_photo(code,{**b,'image_front_url':url})==url
+              for bad in (' '+url, url+' ', url.replace('images.','images.\n'),url.replace('.2.','.0.'),url.replace('.2.','.0000.'),url.replace('.2.','.1234567890123.'),url+'\x85',url+'?fake=1'):
+                  assert not photo_url(code,bad),bad
+                  assert not candidate_photo(code,{**b,'image_front_url':bad}),bad
+              assert not source_matches(' https://world.openfoodfacts.org/product/'+code,code)
+              assert not source_matches('https://world.openfoodfacts.org/product/\n'+code,code)
               assert candidate_photo(code,{**b,'selected_images':{'front':{'display':{'en':url}}}})==url
               assert candidate_photo(code,{**b,'images':{'front_en':{'rev':'2','sizes':{'400':{'w':400,'h':300}}}}})==url
               thumb=url.replace('.400.jpg','.100.jpg')
