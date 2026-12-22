@@ -1429,6 +1429,8 @@ function vvReviewedManufacturerLabel(row,raw,ext){
  return {status:'Vegan',reasons:[reason],explanation:'The manufacturer identifies this formulation as vegan.',caution:'Compare the formulation and package size with your bottle.'};
 }
 function vvSupplementScreen(ext,raw){
+ // Precautionary cross-contact text must not influence active ingredient or capsule screening.
+ raw=vvBeforeAdvisory(raw);
  const animal=classify(raw);
  if(animal.status==='Not Vegan')return animal;
  const uncertain=msg=>({status:'Needs Verification',reasons:[msg],explanation:'Supplement label review',caution:'Confirm the current formula with the manufacturer.'});
