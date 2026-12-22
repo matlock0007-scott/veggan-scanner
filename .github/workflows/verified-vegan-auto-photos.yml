@@ -57,10 +57,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vv-images"
           cd "$RUNNER_TEMP/vv-images"
           psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL'
-          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'IDENTITY' AS source,i.code,COALESCE(i.country,''),i.name,i.brand,i.source_url FROM public.vv_catalog_identity i LEFT JOIN public.vv_catalog_identity_photo p ON p.code=i.code WHERE i.product_type='food' AND p.code IS NULL ORDER BY 1,2,3,4,5,6) TO 'missing.csv' WITH (FORMAT csv, HEADER true)
+          SET enable_hashjoin=off;
+          SET enable_mergejoin=off;
+          SET max_parallel_workers_per_gather=0;
+          \copy (SELECT 'OFF' AS source,code,country,name,brand,url FROM public.vv_bulk_off WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'USDA' AS source,code,country,name,brand,url FROM public.vv_bulk_usda WHERE COALESCE(btrim(image),'')='' UNION ALL SELECT 'IDENTITY' AS source,i.code,COALESCE(i.country,''),i.name,i.brand,i.source_url FROM public.vv_catalog_identity i WHERE i.product_type='food' AND NOT EXISTS (SELECT 1 FROM public.vv_catalog_identity_photo p WHERE p.code=i.code)) TO 'missing.csv' WITH (FORMAT csv, HEADER true)
           SQL
           python - <<'PY'
           import csv,os
+          # Sort on the runner, not the database, for a stable snapshot hash.
+          with open('missing.csv',newline='',encoding='utf-8') as f:
+              reader=csv.reader(f); header=next(reader); rows=sorted(reader)
+          with open('missing.csv', 'w', newline='', encoding='utf-8') as f:
+              writer=csv.writer(f); writer.writerow(header); writer.writerows(rows)
           with open('missing.csv',newline='',encoding='utf-8') as f:
               rd=csv.DictReader(f)
               assert rd.fieldnames==['source','code','country','name','brand','url']
