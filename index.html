@@ -1533,6 +1533,8 @@ async function vvExistingSourceLookup(b){
 // Non-food labels require a separate conservative screen: food terms such as cream or milk
 // can be product descriptions, and many cosmetic ingredient origins are unspecified.
 function vvNonFoodResult(raw,ext){
+ // Screen actual ingredients, not precautionary cross-contact statements.
+ raw=vvBeforeAdvisory(raw);
  if(vvDefiniteCarmine(raw))return vvAnimalResult(['Carmine or cochineal']);
  const t=parseIngredients(raw),unknown={status:'Needs Verification',reasons:[],explanation:'No reliable ingredient origin determination from this product source.',caution:'Check the full package ingredients and manufacturer when ingredient origins are unclear.'};
  if(!quality(t))return unknown;
