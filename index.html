@@ -1433,7 +1433,7 @@ function vvSupplementScreen(ext,raw){
  raw=vvBeforeAdvisory(raw);
  const animal=classify(raw);
  if(animal.status==='Not Vegan')return animal;
- const uncertain=msg=>({status:'Needs Verification',reasons:[msg],explanation:'Supplement label review',caution:'Confirm the current formula with the manufacturer.'});
+ const uncertain=msg=>({status:'Needs Verification',reasons:[msg],explanation:'Supplement label review',caution:'Check the complete current ingredient panel on your package.'});
  if(ext._vvDsldConflict||vvCertConflict(raw,ext.product_name,ext))return uncertain('The supplement label contains conflicting ingredient or allergen information.');
  if(/\b(?:bovine|porcine|animal[- ]derived|fish|liver extract|shark|deer antler|bone marrow|shellfish)\b/i.test(raw))return uncertain('The label has potential animal-source evidence. Confirm the full formula.');
  if(ext._vvDsldVegan)return {status:'Vegan',reasons:['This exact label lists Vegan in the NIH supplement database.'],explanation:'Based on the recorded label claim.',caution:'Confirm the label on your bottle. NIH does not certify products.'};
