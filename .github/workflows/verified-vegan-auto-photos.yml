@@ -107,7 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/vv-images"
-          if [[ "$EMPTY_HIT" == true ]] && cmp -s "$dir/empty-expected.txt" "$dir/proven-empty.txt"; then
+          if [[ "$(date -u +%H)" != "23" && "$EMPTY_HIT" == true ]] && cmp -s "$dir/empty-expected.txt" "$dir/proven-empty.txt"; then
             echo 'reuse=yes' >> "$GITHUB_OUTPUT"
             echo 'Verified zero eligible photo matches for identical source revision and target snapshot; no source download or database writes needed.' >> "$GITHUB_STEP_SUMMARY"
           else
