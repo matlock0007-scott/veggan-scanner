@@ -298,7 +298,7 @@ print('PASS: USDA cached identity and bounded ingredient fixtures')
     # the source download loop or requiring database credentials.
     universal_path = root / '.github' / 'workflows' / 'verified-vegan-universal-catalog-preview.yml'
     universal = yaml.safe_load(universal_path.read_text())
-    assert universal['on'] == {'workflow_dispatch': None, 'schedule': [{'cron': '43 16 * * 0'}]}
+    assert universal['on'] == {'workflow_dispatch': None, 'push': {'branches':['main'],'paths':['.github/workflows/verified-vegan-universal-catalog-preview.yml']}, 'schedule': [{'cron': '43 16 * * 0'}]}
     assert universal['permissions']['contents'] == 'read'
     assert universal['concurrency'] == {'group': 'verified-vegan-bulk-catalog', 'queue': 'max'}
     universal_steps = [s for job in universal['jobs'].values() for s in job['steps']]
