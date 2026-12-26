@@ -216,7 +216,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/vv-more-food/proven-zero.txt
-          key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}
+          key: vv-additional-food-empty-v1-${{ steps.zero_key.outputs.revision }}-${{ steps.zero_key.outputs.targets }}-${{ hashFiles('index.html','scripts/vv_build_shared_screen.py','scripts/vv_off_checkpoint.py','.github/workflows/verified-vegan-nonvegan-food-import.yml','.github/actions/vv-off-export/action.yml') }}
       - name: Import up to 20000 foods across vegan statuses with reliable label evidence
         if: steps.gate.outputs.eligible == 'yes' && steps.screen.outputs.selected != '0' && steps.screen.outputs.selected != ''
         env:
