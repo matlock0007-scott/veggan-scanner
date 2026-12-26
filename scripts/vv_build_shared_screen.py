@@ -14,7 +14,7 @@ def build(app,output):
         unique_span(s,'function vvDrugIngredientSections(','// Exact-package ingredient correction:'),
         unique_span(s,'const vvLabelMissing=','function vvAltAnimalIdentity('),
         "function vvAltAnalysisBlocked(tags){return (Array.isArray(tags)?tags:[]).some(t=>/^(?:en:)?(?:non-vegan|maybe-vegan|vegan-status-unknown)$/.test(String(t)));}\n",
-        "module.exports={vvLabelScreen,vvAltAnalysisBlocked,classify};\n"
+        "module.exports={vvLabelScreen,vvAltAnalysisBlocked,classify,parseIngredients,quality,vvOriginWarning};\n"
     ]
     out=Path(output);out.write_text('\n'.join(core),encoding='utf-8')
     subprocess.run(['node','--check',str(out)],check=True)
