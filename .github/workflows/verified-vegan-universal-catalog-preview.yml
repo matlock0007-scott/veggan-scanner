@@ -1,6 +1,9 @@
 name: Verified Vegan universal non-food catalog preview
 'on':
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verified-vegan-universal-catalog-preview.yml']
   schedule:
     - cron: '43 16 * * 0'
 permissions:
