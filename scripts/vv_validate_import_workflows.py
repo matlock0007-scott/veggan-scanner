@@ -213,7 +213,10 @@ def main(root=ROOT):
     # Non-food preview tests run against its actual embedded parser without downloading.
     universal_path = root / '.github' / 'workflows' / 'verified-vegan-universal-catalog-preview.yml'
     universal = yaml.safe_load(universal_path.read_text())
-    assert set(universal['on']) == {'workflow_dispatch','schedule'}
+    assert set(universal['on']) == {'workflow_dispatch','schedule','push'}
+    assert universal['on']['push'] == {'branches':['main'],'paths':['.github/workflows/verified-vegan-universal-catalog-preview.yml']}
+    assert universal['concurrency']['group'] == 'verified-vegan-bulk-catalog'
+    assert universal['permissions'] == {'contents':'read'}
     universal_steps = [s for job in universal['jobs'].values() for s in job['steps']]
     count += syntax(universal_steps, universal_path.name)
     preview_source = next(s['run'] for s in universal_steps if 'prepare identity-only candidates' in s.get('name',''))
