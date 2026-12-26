@@ -1,11 +1,13 @@
 // Read-only integration probe: public Product Opener endpoints, no database credentials,
-// no uploads or cached data writes. Positive controls are provider-documented samples.
+// no uploads or cached data writes. Positive controls use the fresh official non-food preview artifact (run 51971483056) and documented beauty example.
 import assert from 'node:assert/strict';
 let handler;
 globalThis.Deno={env:{get:()=>undefined},serve:f=>handler=f};
+const realFetch=globalThis.fetch;
+globalThis.fetch=async (input,options)=>{const u=new URL(input);const res=await realFetch(input,options);console.log(JSON.stringify({upstream:u.hostname,barcode:u.pathname.split('/').at(-1),http:res.status,redirect_host:res.headers.get('location')?new URL(res.headers.get('location'),u).hostname:null}));return res;};
 await import('../supabase/functions/vv-live-product-lookup-v1/index.ts');
 let failures=0;
-for(const [code,type] of [['3760044183738','product'],['3560070791460','beauty'],['3017620422003','food']]){
+for(const [code,type] of [['4026700381504','product'],['3560070791460','beauty'],['8020245091276','petfood'],['3017620422003','food']]){
  try{
   const r=await handler(new Request('https://test.invalid/?barcode='+code));
   const body=await r.json();
