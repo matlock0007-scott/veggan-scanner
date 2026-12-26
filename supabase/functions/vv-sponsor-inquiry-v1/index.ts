@@ -44,7 +44,12 @@ Deno.serve(async (req) => {
     id=str("id",36,true);
     if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) throw new Error("id");
   } catch {return respond(400,{error:"Please check all required fields, email and website."});}
-  const key=["resend","RESEND","Resend","RESEND_API_KEY","resend_api_key"].map(k=>Deno.env.get(k)?.trim()).find(v=>v);
+  const aliases=["resend","RESEND","Resend","RESEND_API_KEY","resend_api_key"];
+  const normalizeName=(name)=>name.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const env=Deno.env.toObject();
+  const matches=Object.entries(env).filter(([name])=>["resend","resendapikey"].includes(normalizeName(name)));
+  const key=aliases.map(k=>Deno.env.get(k)?.trim()||env[k]?.trim()).find(v=>v)||matches.map(([,v])=>v?.trim()).find(v=>v);
+  
   let service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if(!service){try{service=JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}").default;}catch{}}
   const url=Deno.env.get("SUPABASE_URL");
