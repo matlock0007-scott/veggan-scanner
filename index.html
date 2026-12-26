@@ -826,20 +826,43 @@ async function vvAltContributePhoto(a,button){
 function vvAltPhotoUrls(p){const front=p?.selected_images?.front||{};const images=[p?.image_front_small_url,p?.image_front_url,...Object.values(front.small||{}),...Object.values(front.display||{}),p?.image_front_thumb_url,p?.image_url];return [...new Set(images.map(url=>vvAltImage(url,p?.code)).filter(Boolean))];}
 const vvPhotoMemo=new Map(),vvPhotoQueue=[];let vvPhotoRunning=0;
 function vvPhotoPump(){while(vvPhotoRunning<3&&vvPhotoQueue.length){const task=vvPhotoQueue.shift();vvPhotoRunning++;Promise.resolve().then(task.work).then(task.resolve,()=>task.resolve([])).finally(()=>{vvPhotoRunning--;vvPhotoPump();});}}
-function vvFindAltPhoto(code,remote=false){const canonical=vvCanonical(code),key=canonical+(remote?'|remote':'|catalog'),old=vvPhotoMemo.get(key);if(old&&Date.now()-old.time<60000)return old.job;
- const work=async()=>{const codes=variants(code),urls=[];
+// An approved photo never by itself proves ingredient status, and a barcode alone does not establish variant identity.
+function vvCatalogIdentity(row){return {brands:row.brand,product_name:row.product_name,product_name_en:row.product_name};}
+function vvApprovedCatalogImage(row){
+ const url=vvAltImage(row?.image_url,row?.barcode);if(!url||!vvGs1Key(row.barcode))return '';
+ try{const u=new URL(url),m=/^\/storage\/v1\/object\/public\/product-images\/([0-9]{8,14})-[^/]+\.jpg$/i.exec(u.pathname);return u.hostname==='bluaqqfcsjudoiaxkbjn.supabase.co'&&!u.port&&!u.search&&!u.hash&&m&&vvGs1Key(m[1])===vvGs1Key(row.barcode)?u.href:'';}catch{return '';}
+}
+function vvPhotoOnlyRecord(row){
+ return clean(row?.vegan_status).toLowerCase()==='needs verification'&&!clean(row?.ingredients)&&!!vvApprovedCatalogImage(row)&&/^(?:Ingredients not independently verified|Ingredients not yet verified(?:; photo-only product record)?|Ingredients have not been verified|Ingredients require verification)\.?$/i.test(clean(row.vegan_reason));
+}
+function vvPhotoPrimaryMatches(candidate,rows){
+ const code=vvGs1Key(candidate.barcode);
+ return rows.filter(r=>code&&vvGs1Key(r.barcode)===code&&vvImportedIdentityRelation(vvCatalogIdentity(candidate),vvCatalogIdentity(r))==='match');
+}
+function vvPhotoFromPrimary(candidate,rows){
+ const matches=vvPhotoPrimaryMatches(candidate,rows),photos=[...new Set(matches.map(vvApprovedCatalogImage).filter(Boolean))];
+ return photos.length===1?photos[0]:'';
+}
+function vvPrimaryBlocksCandidate(candidate,rows,category=''){
+ const code=vvGs1Key(candidate.barcode);
+ return rows.some(r=>code&&vvGs1Key(r.barcode)===code&&(normalizedStatus(r.vegan_status)==='Not Vegan'||(category?vvNonFoodResult(r.ingredients,{_vvType:category}):classify(r.ingredients||'')).status==='Not Vegan'||(clean(r.vegan_status).toLowerCase()==='needs verification'&&!(vvPhotoOnlyRecord(r)&&vvImportedIdentityRelation(vvCatalogIdentity(candidate),vvCatalogIdentity(r))==='match'))));
+}
+function vvFindAltPhoto(a,remote=false){
+ const code=a.code,canonical=vvCanonical(code),identity=vvCatalogIdentity({brand:a.brand,product_name:a.name}),key=JSON.stringify([canonical,identity.brands,identity.product_name,remote]),old=vvPhotoMemo.get(key);if(old&&Date.now()-old.time<60000)return old.job;
+ const work=async()=>{const codes=variants(code),urls=[];if(!canonical||!clean(a.brand)||vvGenericIdentity(a.name))return [];
  if(!remote){
- const catalogCodes=[...new Set([...codes,canonical])];
- const tasks=[request('/rest/v1/products?select=barcode,image_url&barcode=in.('+catalogCodes.join(',')+')&limit=20').then(rows=>{for(const p of Array.isArray(rows)?rows:[])if(vvCanonical(p.barcode)===canonical)urls.push(vvAltImage(p.image_url,code));})];
- for(const table of ['vv_bulk_off','vv_bulk_usda'])tasks.push(request('/rest/v1/'+table+'?select=code,image&code=in.('+catalogCodes.join(',')+')&image=like.https%3A%2F%2F*&limit=100').then(rows=>{for(const p of Array.isArray(rows)?rows:[])if(vvCanonical(p.code)===canonical)urls.push(vvAltImage(p.image,code));}));
- await Promise.allSettled(tasks);
+ const catalogCodes=[...new Set([...codes,canonical])],tasks=[request('/rest/v1/products?select=barcode,brand,product_name,image_url&barcode=in.('+catalogCodes.join(',')+')&limit=100').then(rows=>{if(!Array.isArray(rows)||rows.length>=100)throw Error('Photo review incomplete');return rows.map(r=>({barcode:r.barcode,brand:r.brand,product_name:r.product_name,image_url:r.image_url}));})];
+ for(const table of ['vv_bulk_off','vv_bulk_usda'])tasks.push(request('/rest/v1/'+table+'?select=code,brand,name,image&code=in.('+catalogCodes.join(',')+')&limit=100').then(rows=>{if(!Array.isArray(rows)||rows.length>=100)throw Error('Photo review incomplete');return rows.map(r=>({barcode:r.code,brand:r.brand,product_name:r.name,image_url:r.image}));}));
+ const found=(await Promise.all(tasks)).flat().filter(r=>vvGs1Key(r.barcode)===canonical);
+ if(found.some(r=>['brand-conflict','name-conflict'].includes(vvImportedIdentityRelation(identity,vvCatalogIdentity(r)))))return [];
+ for(const p of found)if(vvImportedIdentityRelation(identity,vvCatalogIdentity(p))==='match')urls.push(vvAltImage(p.image_url,code));
  }else{
- for(const candidate of codes){try{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);let data;try{const r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(candidate)+'.json?fields=code,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images',{signal:controller.signal});if(r.ok)data=await r.json();}finally{clearTimeout(timer);}const p=data?.product;if(p&&sameBarcode(p.code,code)){urls.push(...vvAltPhotoUrls(p));if(vvAltPhotoUrls(p).length)break;}}catch{}}
+ for(const candidate of codes){try{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);let data;try{const r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(candidate)+'.json?fields=code,brands,product_name,product_name_en,image_front_small_url,image_front_url,image_front_thumb_url,image_url,selected_images',{signal:controller.signal});if(r.ok)data=await r.json();}finally{clearTimeout(timer);}const p=data?.product;if(p&&sameBarcode(p.code,code)&&vvImportedIdentityRelation(identity,p)==='match'){urls.push(...vvAltPhotoUrls(p));if(vvAltPhotoUrls(p).length)break;}}catch{}}
  }
  return [...new Set(urls.filter(Boolean))];};
  const job=new Promise(resolve=>{vvPhotoQueue.push({work,resolve});vvPhotoPump();});vvPhotoMemo.set(key,{time:Date.now(),job});if(vvPhotoMemo.size>100)vvPhotoMemo.delete(vvPhotoMemo.keys().next().value);return job;}
 function vvAttachAltPhoto(card,a,photoAdd,prompt){const missing=document.createElement('span');missing.className='small muted vvPhotoMissing';missing.textContent='Loading product photo…';card.prepend(missing);const seen=new Set();let pending=[a.image,...(a.imageOptions||[])],searched=0;
- const next=()=>{let url;while(pending.length&&!url){const candidate=vvAltImage(pending.shift(),a.code);if(candidate&&!seen.has(candidate)){seen.add(candidate);url=candidate;}}if(url){const img=document.createElement('img');img.alt=a.name;img.decoding='async';img.onload=()=>{missing.hidden=true;prompt.missing(false);vvPhotoCredit(card,url,a.code);};img.onerror=()=>{img.remove();missing.hidden=false;next();};card.prepend(img);img.src=url;return;}if(searched<2&&valid(a.code)){const remote=searched++===1;vvFindAltPhoto(a.code,remote).then(found=>{pending.push(...found);next();},()=>next());return;}missing.hidden=true;prompt.missing(true);};next();}
+ const next=()=>{let url;while(pending.length&&!url){const candidate=vvAltImage(pending.shift(),a.code);if(candidate&&!seen.has(candidate)){seen.add(candidate);url=candidate;}}if(url){const img=document.createElement('img');img.alt=a.name;img.decoding='async';img.onload=()=>{missing.hidden=true;prompt.missing(false);vvPhotoCredit(card,url,a.code);};img.onerror=()=>{img.remove();missing.hidden=false;next();};card.prepend(img);img.src=url;return;}if(searched<2&&valid(a.code)){const remote=searched++===1;vvFindAltPhoto(a,remote).then(found=>{pending.push(...found);next();},()=>next());return;}missing.hidden=true;prompt.missing(true);};next();}
 function vvRenderAlt(a,track=true){const card=document.createElement('article');card.className='vvAlternativeCard';const body=document.createElement('div'),title=document.createElement('strong');title.textContent=a.name;body.append(title);const add=t=>{const p=document.createElement('p');p.textContent=t;body.append(p);};if(a.brand)add(a.brand);add(a.source+(a.ingredients==='Ingredients not listed — check product packaging'?' • Needs Verification — ingredient list unavailable':' • Vegan ingredient screening'));const originWarnings=classify(a.labelText??a.ingredients).ambiguityWarnings||[];if(originWarnings.length)add('Ingredient-source notice: '+originWarnings.join(', ')+'. Source is unspecified.');if(a.countries?.length)add('Market listing: '+(a.countries.includes('en:united-states')?'United States':'Outside US / other listed markets')+' (stock not confirmed)');else add('Market listing: Not specified (stock not confirmed)');const num=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;
 const carb=num(a.carbs),fiber=num(a.fiber),explicitTotal=num(a.carbTotal);
 const total=explicitTotal!==null?explicitTotal:(a.carbKind==='excluding-fiber'&&carb!==null&&fiber!==null?carb+fiber:null);
@@ -916,15 +939,14 @@ function vvAltGroups(rows,term){const meal=vvAlternativeCategory(term)!=='angel 
 function vvAltVariety(items,max=10000,type=''){const result=[],deferred=[],brands=new Set();for(const a of items){const b=clean(a.brand).toLowerCase();if(b&&brands.has(b))deferred.push(a);else{if(b)brands.add(b);result.push(a);}}const ordered=result.concat(deferred);if(type!=='milk')return ordered.slice(0,max);const buckets=new Map();for(const a of ordered){const base=vvAltNormalized(a.name).match(/\b(?:almond|oat|soy|soya|coconut|cashew|pea|rice|hemp|hazelnut|macadamia|flax)\b/)?.[0]||'other';const key=base==='soya'?'soy':base;if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(a);}const mixed=[];while(mixed.length<ordered.length)for(const bucket of buckets.values())if(bucket.length)mixed.push(bucket.shift());return mixed.slice(0,max);}
 let vvOtherSerial=0;
 async function vvExcludeCloudConflicts(rows){
- const rejected=new Set(),codes=[...new Set(rows.flatMap(a=>variants(a.code)))],sourceRows=rows.map(a=>({barcode:a.code,brand:a.brand,product_name:a.name})),primaryRows=[];
+ const codes=[...new Set(rows.flatMap(a=>variants(a.code)))],sourceRows=rows.map(a=>({barcode:a.code,brand:a.brand,product_name:a.name})),primaryRows=[];
  for(let i=0;i<codes.length;i+=75){const subset=codes.slice(i,i+75);
-  const found=await request('/rest/v1/products?select=barcode,brand,product_name,vegan_status,ingredients&barcode=in.('+subset.join(',')+')&limit=1000',{extra:{'Cache-Control':'no-cache'}});
+  const found=await request('/rest/v1/products?select=barcode,brand,product_name,vegan_status,ingredients,image_url,vegan_reason&barcode=in.('+subset.join(',')+')&limit=1000',{extra:{'Cache-Control':'no-cache'}});
   if(!Array.isArray(found)||found.length>=1000)throw Error('Exact barcode evidence unavailable');
   primaryRows.push(...found);
-  for(const row of found)if(normalizedStatus(row.vegan_status)==='Not Vegan'||clean(row.vegan_status).toLowerCase()==='needs verification'||classify(row.ingredients||'').status==='Not Vegan')rejected.add(vvGs1Key(row.barcode));
  }
  const conflicts=vvPSIdentityConflicts([...sourceRows,...primaryRows]);
- return rows.filter(a=>!rejected.has(vvGs1Key(a.code))&&!conflicts.has(vvGs1Key(a.code)));
+ return rows.filter((a,i)=>!vvPrimaryBlocksCandidate(sourceRows[i],primaryRows)&&!conflicts.has(vvGs1Key(a.code))).map(a=>{const image=vvPhotoFromPrimary({barcode:a.code,brand:a.brand,product_name:a.name},primaryRows);return image?{...a,image,imageOptions:[...new Set([a.image,...(a.imageOptions||[])].filter(Boolean))]}:a;});
 }
 function vvCombineAltBatches(batches){
  const all=batches.flat().filter(vvAltEligible),conflicts=vvPSIdentityConflicts(all.map(a=>({barcode:a.code,brand:a.brand,product_name:a.name}))),map=new Map();
@@ -989,7 +1011,7 @@ async function vvFindAlternatives(mode="scanned"){
  if(general&&!isOther&&!info.rule&&!info.known&&!info.meal&&/^(?:(?:original|classic|traditional|special|signature|natural) )?(?:sauce|dressing|spread|condiment)$/.test(term)){const full=vvTypeInfo($('brand').value+' '+$('productName').value);if(full.rule)Object.assign(info,full);}
  const meal=general?info.meal:!pastaShapeSearch&&vvAltMeal(term);let unavailable=false,rows=[];
  const region=regionEl.value;
- const cacheKey=(region==='world'?'vv-alt-world-v15-exact:':'vv-alt-stable-v13-exact:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
+ const cacheKey=(region==='world'?'vv-alt-world-v16-photo:':'vv-alt-stable-v14-photo:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
  let cached=[],saved=null;
  try{saved=JSON.parse(localStorage.getItem(cacheKey)||'null');if(saved&&Array.isArray(saved.rows)&&Date.now()-(saved.originTime||saved.time)<86400000){cached=saved.rows.filter(vvAltEligible);if(general){dynamicTags=vvSpecificTags(saved.tags);const savedRule=vvTypeRules.find(r=>r[1]===saved.rule);if(savedRule&&!info.rule&&!info.known&&!info.meal)info.rule=savedRule;}}}catch{}
  if(cached.length){rows=cached.slice();note.textContent='Showing saved matches while checking for more…';}
@@ -4085,20 +4107,18 @@ async function vvPSSearch(){
   }
   const candidates=combined.filter(r=>vvPSNameMatch(r,q)&&vvPSEvidence(r));
   const codes=[...new Set(candidates.flatMap(r=>variantsForProduct(r.barcode)))];
-  const conflicts=new Set();
   if(codes.length){
    const batches=[];for(let i=0;i<codes.length;i+=80)batches.push(codes.slice(i,i+80));
    const reviews=[];
    for(let i=0;i<batches.length;i+=4){
     if(run!==vvPSRun)return;
-    reviews.push(...await Promise.allSettled(batches.slice(i,i+4).map(batch=>request("/rest/v1/products?"+new URLSearchParams({select:"barcode,brand,product_name,vegan_status,ingredients",barcode:"in.("+batch.join(",")+")",limit:"1000"}).toString()))));
+    reviews.push(...await Promise.allSettled(batches.slice(i,i+4).map(batch=>request("/rest/v1/products?"+new URLSearchParams({select:"barcode,brand,product_name,vegan_status,ingredients,image_url,vegan_reason",barcode:"in.("+batch.join(",")+")",limit:"1000"}).toString()))));
    }
    if(run!==vvPSRun)return;
    if(reviews.some(r=>r.status!=="fulfilled"||!Array.isArray(r.value)||r.value.length>=1000)){errors++;combined=[];}
    else{
-    for(const review of reviews)for(const r of review.value)if(normalizedStatus(r.vegan_status)==="Not Vegan"||(category?vvNonFoodResult(r.ingredients,{_vvType:category}):classify(r.ingredients||"")).status==="Not Vegan")conflicts.add(vvGs1Key(r.barcode));
-    const exactIdentityConflicts=vvPSIdentityConflicts([...combined,...reviews.flatMap(r=>r.value)]);
-    combined=combined.filter(r=>!conflicts.has(vvGs1Key(r.barcode))&&!exactIdentityConflicts.has(vvGs1Key(r.barcode)));
+    const primaryRows=reviews.flatMap(r=>r.value),exactIdentityConflicts=vvPSIdentityConflicts([...combined,...primaryRows]);
+    combined=combined.filter(r=>!vvPrimaryBlocksCandidate(r,primaryRows,category)&&!exactIdentityConflicts.has(vvGs1Key(r.barcode))).map(r=>{const image=vvPhotoFromPrimary(r,primaryRows);return image?{...r,image_url:image}:r;});
    }
   }
   vvPSRender(combined,q,filters);
