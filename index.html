@@ -2897,7 +2897,7 @@ function readOCR(image,append=false,selected=true,margin=null){
 }
 async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
  const current=()=>run===ingredientOCRRequest&&bar===barcode;
- const message=$('ocrMessage');message.textContent='Reading the selected ingredient area…';
+ const message=$('ocrMessage');message.textContent='Reading ingredients automatically…';
  try{
   await vvPrepareOCR();
   if(!current())return;
@@ -2932,7 +2932,7 @@ async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
   }
   if(!current())return;
   const best=vvOcrChoice(items);
-  if(!best){message.textContent='No readable ingredient list found. Fit all the lines inside the box and try again with this photo.';return;}
+  if(!best){message.textContent='Could not read the ingredients clearly. Retake the photo in good light with the full ingredient list visible.';return;}
   const existing=clean($('ingredients').value);
   const proposed=append?mergeIngredientPhotos(existing,best.draft):best.draft;
   $('ocrExtracted').value=proposed;
@@ -2940,7 +2940,7 @@ async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
   if(!best.fill){
    vvUncertainDraft=clean(proposed);$('useOCRText').disabled=true;
    message.textContent='The readings disagree or some letters may be missing. Your ingredient list is unchanged.';
-   vvOcrReviewNote('Draft only. Correct the text below, or move the green sides clear of the letters and read this photo again.');
+   vvOcrReviewNote('Draft only. Retake a clearer photo or correct the text below.');
   }else if(!existing&&$('ingredients').value===initial){
    $('ingredients').value=proposed;$('ingredients').dispatchEvent(new Event('input',{bubbles:true}));$('confirmed').checked=false;
    message.textContent='Ingredients filled in. Compare every line with the package before confirming.';
@@ -2971,15 +2971,14 @@ $('ingredientInput').onchange=async()=>{
   if(ocrBitmap)try{ocrBitmap.close();}catch{}
   ocrBitmap=image;resetGuide();ocrRotation=0;cropZoom=1;panIngredientImage=false;fixedCropMode=true;photoOffsetX=0;photoOffsetY=0;canvas.classList.remove('pan');$('panIngredient').textContent='✂️ Draw Box Manually';$('cropHelp').textContent='Resize the green box using its four corner dots. Drag the photo behind the box and zoom as needed.';
   // Reveal the crop viewer BEFORE measuring it so Fit Whole Photo uses its real width.
-  $('cropBox').style.display='block';
+  $('cropBox').style.display='none';
   redrawWorkingPhoto();
   const img=$('ingredientPreview');if(img.dataset.objectUrl)URL.revokeObjectURL(img.dataset.objectUrl);
   img.dataset.objectUrl=URL.createObjectURL(f);img.src=img.dataset.objectUrl;img.style.display='block';
-  $('showCrop').style.display='block';$('addIngredientPhoto').style.display='none';$('roundBottleHelp').style.display='none';
+  $('showCrop').style.display='none';$('addIngredientPhoto').style.display='none';$('roundBottleHelp').style.display='none';
   $('ocrReviewBox').style.display='none';
-  $('ocrMessage').textContent='Keep a little space between the green sides and the first and last letters. Tap Read Selected Ingredients to straighten the lines from this photo.';
-  $('cropBox').scrollIntoView({behavior:'smooth',block:'start'});
-  void vvPrepareOCR().catch(()=>{});
+  $('ocrMessage').textContent='Reading ingredients automatically…';
+  await readOCR(sourceImage,ingredientPhotoCount>0,false);
  }catch(e){if(request===photoLoadRequest)$('ocrMessage').textContent='Could not open ingredient photo: '+e.message;}
 };
 function cropSelectionToImage(rescue=false){
