@@ -36,10 +36,52 @@ function candidateIdentityMatch(text:string,id:Identity):boolean{
  return tokens.length>0&&tokens.every(x=>t.includes(" "+x+" "));
 }
 
+// Product Opener v3: one universal barcode query; follow at most one exact,
+// allowlisted sister-project redirect, never an arbitrary upstream Location.
+const factsProjects:Record<string,{host:string,name:string}>={
+ food:{host:"world.openfoodfacts.org",name:"Open Food Facts"},
+ beauty:{host:"world.openbeautyfacts.org",name:"Open Beauty Facts"},
+ product:{host:"world.openproductsfacts.org",name:"Open Products Facts"},
+ petfood:{host:"world.openpetfoodfacts.org",name:"Open Pet Food Facts"}
+};
+function validGtin(v:unknown):string{
+ const s=String(v??"").trim();
+ if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(s)||/^0+$/.test(s))return "";
+ let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2?1:3);
+ return (10-sum%10)%10===Number(s.at(-1))?canonical(s):"";
+}
+async function universalFacts(code:string):Promise<{product:any,status:string}>{
+ const key=canonical(code),normalized=code.length<13?code.padStart(13,"0"):code;
+ const headers={"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"};
+ const signal=AbortSignal.timeout(4500);
+ const request=(host:string,raw:string,type:string)=>fetch("https://"+host+"/api/v3/product/"+raw+".json?product_type="+type+"&fields="+encodeURIComponent(fields),{headers,signal,redirect:"manual"});
+ let type="food",res=await request(factsProjects.food.host,normalized,"all");
+ if(res.status===302){
+  let u:URL;try{u=new URL(res.headers.get("Location")||"");}catch{return {product:null,status:"invalid_redirect"};}
+  const entry=Object.entries(factsProjects).find(([,p])=>p.host===u.hostname);
+  const m=/^\/api\/v3\/product\/(\d{8,14})(?:\.json)?$/.exec(u.pathname);
+  if(u.protocol!=="https:"||u.username||u.password||u.port||!entry||entry[0]==="food"||!m||validGtin(m[1])!==key||!validGtin(code))return {product:null,status:"invalid_redirect"};
+  type=entry[0];res=await request(entry[1].host,m[1],type);
+ }
+ if(res.status===404)return {product:null,status:"no_match"};
+ if(!res.ok)return {product:null,status:"unavailable"};
+ const data=await res.json(),p=data?.product;
+ if(!p||canonical(p.code)!==key||(!p.product_name&&!p.product_name_en))return {product:null,status:"no_match"};
+ if(p.product_type&&p.product_type!==type)return {product:null,status:"type_conflict"};
+ if(type==="food")return {product:{...p,code,_source:"Open Food Facts (server lookup)",_vvType:"food"},status:"match"};
+ // For new non-food adapters accept identity only. No ingredient claims,
+ // photos, nutrition, certification or externally asserted verification.
+ if(!validGtin(code)||validGtin(p.code)!==key)return {product:null,status:"invalid_gtin"};
+ if(typeof p.code!=="string"||typeof p.brands!=="string"||typeof (p.product_name_en||p.product_name)!=="string")return {product:null,status:"incomplete_identity"};
+ const id=identity(p.brands,p.product_name_en||p.product_name,factsProjects[type].name);
+ if(!id||/^(?:unknown|unbranded|not available|n\/?a)$/i.test(id.brand)||/^(?:unknown|product|not available|n\/?a)$/i.test(id.name))return {product:null,status:"incomplete_identity"};
+ return {product:{code,product_name:id.name,brands:id.brand,_source:id.source+" (server identity only)",_vvType:type,_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:"https://"+factsProjects[type].host+"/product/"+String(p.code)},status:"identity_match"};
+}
+
 async function lookup(code:string){
  const started=Date.now();
  const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];
- const off=async()=>{try{const normalized=code.length<13?code.padStart(13,"0"):code;const data=await get("https://world.openfoodfacts.org/api/v3/product/"+normalized+".json?product_type=food&fields="+encodeURIComponent(fields),{headers:{"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"}});const p=data?.product;if(p&&canonical(p.code)===k&&p.product_name){products.push({...p,code,_source:"Open Food Facts (server lookup)",_vvType:"food"});status.open_food_facts="match";}else status.open_food_facts="no_match";}catch{status.open_food_facts="unavailable";}};
+ const off=async()=>{try{const result=await universalFacts(code);status.open_food_facts=result.status;if(result.product)products.push(result.product);}catch{status.open_food_facts="unavailable";}};
  const usda=async()=>{if(!usdaKey){status.usda="api_key_required";return;}try{const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];const results=await Promise.allSettled(variants.map(query=>get("https://api.nal.usda.gov/fdc/v1/foods/search?api_key="+encodeURIComponent(usdaKey),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,dataType:["Branded"],pageSize:50})})));if(results.every(r=>r.status==="rejected")){status.usda="unavailable";return;}const matches=Array.from(new Map<number,any>(results.flatMap(r=>r.status==="fulfilled"?(r.value?.foods??[]):[]).filter((f:any)=>canonical(f.gtinUpc)===k&&f.description&&(f.brandOwner||f.brandName)).map((f:any)=>[f.fdcId,f])).values());if(!matches.length&&results.some(r=>r.status==="rejected")){status.usda="partial_lookup";return;}if(!matches.length){status.usda="no_match";return;}const normalize=(x:unknown)=>String(x??"").trim().toLowerCase().replace(/\s+/g," ");const identities=new Set(matches.map((f:any)=>normalize(f.description)+"|"+normalize(f.brandName||f.brandOwner)));const labels=new Set(matches.map((f:any)=>normalize(f.ingredients)).filter(Boolean));if(identities.size>1||labels.size>1){status.usda="conflicting_records";return;}const f=matches.find((x:any)=>x.ingredients)||matches[0];const nutrients:Record<string,number>={};const ids:Record<number,string>={1003:"proteins_100g",1004:"fat_100g",1005:"carbohydrates_100g",1008:"energy-kcal_100g",2000:"sugars_100g",1079:"fiber_100g",1093:"sodium_100g"};for(const n of f.foodNutrients??[]){const name=ids[n.nutrientId];if(name&&typeof n.value==="number"&&Number.isFinite(n.value))nutrients[name]=name==="sodium_100g"?n.value/1000:n.value;}products.push({code,product_name:f.description,brands:f.brandName||f.brandOwner,ingredients_text:f.ingredients||"",lang:"en",nutriments:nutrients,serving_size:f.servingSize&&f.servingSizeUnit?f.servingSize+" "+f.servingSizeUnit:"",nutrition_data_per:"100g",_source:"USDA FoodData Central (live API)",_vvType:"food",_vvSourceUrl:"https://fdc.nal.usda.gov/food-details/"+f.fdcId+"/nutrients"});status.usda="match";}catch{status.usda="unavailable";}};
  const local=localIdentity(code);
  await Promise.all([off(),usda()]);
