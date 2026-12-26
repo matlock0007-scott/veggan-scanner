@@ -243,7 +243,7 @@ button,summary{touch-action:manipulation}
 #vvLeaderboardSection>.steps,#vvLeaderboardSection #vvSponsorApply{margin-bottom:14px}
 #vvPSFallback{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}#vvPSFallback[hidden]{display:none!important}#vvPSFallback a,#vvPSFallback button{flex:1;min-width:145px;text-align:center}
 </style><meta name="vv-build" content="2026-12-25-tara-integrated-v1"></head><body><header><div class="vvHeaderLayout"><a class="vvHeaderAction" id="vvRewardsJump" href="#vvLeaderboardSection">🏆 Prizes</a><button class="vvHeaderAction" id="vvFavoritesToggle" type="button" aria-expanded="false" aria-controls="vvFavoritesPanel">❤️ My Favorites</button><div class="vvHeaderBrand"><h1 class="vvLogo"><span aria-hidden="true">🌱</span><span>Verified Vegan</span></h1><p data-i="tagline">Vegans, Know What's in Your Products!</p><p data-i="mission">Free scanning • Independent results</p><div class="vvAnimalLine"><span aria-hidden="true">❤️</span><span>FOR THE ANIMALS</span><span aria-hidden="true" style="filter:brightness(0) saturate(100%) invert(68%) sepia(99%) saturate(1635%) hue-rotate(350deg) brightness(103%) contrast(101%)">🐾</span></div></div><div class="vvAlwaysLeft"><svg class="vvArc" viewBox="0 0 112 34" role="img" aria-label="“ALWAYS"><defs><path id="vvAlwaysArc" d="M 4,29 Q 56,-2 108,29"/></defs><text text-anchor="middle" fill="currentColor" font-size="19" font-weight="900" letter-spacing=".1"><textPath href="#vvAlwaysArc" startOffset="50%">“ALWAYS</textPath></text></svg></div><div class="language"><label data-i="language" for="language">Language</label><select aria-label="Language" id="language"><option value="en">English</option><option value="es">Español</option><option value="hy">Հայերեն</option><option value="zh">中文</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="ar">العربية</option><option value="pt">Português</option><option value="it">Italiano</option><option value="de">Deutsch</option><option value="fr">Français</option></select></div><div class="vvAlwaysRight"><svg class="vvArc" viewBox="0 0 112 34" role="img" aria-label="FREE”"><defs><path id="vvFreeArc" d="M 4,29 Q 56,-2 108,29"/></defs><text text-anchor="middle" fill="currentColor" font-size="19" font-weight="900" letter-spacing=".1"><textPath href="#vvFreeArc" startOffset="50%">FREE”</textPath></text></svg></div></div></header><main><div class="banner"><span class="vvOrangePaw" aria-hidden="true">🐾</span> EVERY SCAN COUNTS. EVERY ANIMAL MATTERS. 💚<p class="small" data-i="bannerSub">Together, we're building a kinder world for animals.</p></div>
-<section id="vvFavoritesSection" hidden><div id="vvFavoritesPanel" hidden><h2>My Favorites</h2><p class="small muted">Saved on this device. No account required. Check the current package before buying.</p><div id="vvFavoritesList"></div><button class="secondary" id="vvFavoritesClose" type="button">Close Favorites</button></div></section><section><div id="scannerView"><h2 data-i="scanTitle">📷 Scan Any Product Barcode</h2><button data-i="scan" id="startCamera">📷 Scan Barcode</button><p id="cameraNotice" role="status" aria-live="polite" style="display:none;color:#126c42;font-weight:600;padding:10px;background:#e4f5e9;border-radius:10px"></p><div id="cameraBox"><div id="reader"></div><button class="secondary" data-i="stop" id="stopCamera">Stop Camera</button></div><div id="vvPSFilterTabs"><details><summary>Add Dietary &amp; Allergen Filters to Your Scan</summary><div class="vvPSChoices"><label><input type="checkbox" name="diet" value="gluten-free"> <span>Gluten-free</span></label><label><input type="checkbox" name="allergen" value="wheat"> <span>Wheat-free</span></label><label><input type="checkbox" name="allergen" value="peanut"> <span>Peanut-free</span></label><label><input type="checkbox" name="allergen" value="tree-nut"> <span>Tree nut-free</span></label><label><input type="checkbox" name="allergen" value="soy"> <span>Soy-free</span></label><label><input type="checkbox" name="allergen" value="sesame"> <span>Sesame-free</span></label><label><input type="checkbox" name="diet" value="no-added-sugar"> <span>No added sugar</span></label><label><input type="checkbox" name="diet" value="organic"> <span>Organic</span></label><label><input type="checkbox" name="diet" value="non-gmo"> <span>Non-GMO</span></label><p id="vvPSFilterHelp">Optional for barcode scans and product search. Unknown evidence is not a match. Always check the current label for allergies.</p></div></details><button type="button" data-i="vvManualShort" id="manualToggle" aria-expanded="false" aria-controls="manualEntry">Can't Scan? Enter Barcode Manually</button><div id="manualEntry" style="display:none"><label data-i="barcodeLabel" for="barcode">UPC / EAN barcode</label><input data-p="barcodePlaceholder" id="barcode" inputmode="numeric" placeholder="Enter barcode number"/><button data-i="lookup" id="lookup">Look Up Product</button></div></div><div id="vvCompactScanTabs"><button type="button" data-i="vvMoreScanOptions" id="vvMoreScanToggle" aria-expanded="false" aria-controls="vvMoreScanPanel">More Scan Options</button></div><div id="vvMoreScanPanel" hidden>
+<section id="vvFavoritesSection" hidden><div id="vvFavoritesPanel" hidden><h2>My Favorites</h2><p class="small muted">Saved on this device. No account required. Check the current package before buying.</p><div id="vvFavoritesList"></div><button class="secondary" id="vvFavoritesClose" type="button">Close Favorites</button></div></section><section><div id="scannerView"><h2 data-i="scanTitle">📷 Scan Any Product Barcode</h2><button data-i="scan" id="startCamera">📷 Scan Barcode</button><p id="cameraNotice" role="status" aria-live="polite" style="display:none;color:#126c42;font-weight:600;padding:10px;background:#e4f5e9;border-radius:10px"></p><div id="cameraBox"><div id="reader"></div><button class="secondary" data-i="stop" id="stopCamera">Stop Camera</button></div><div id="vvPSFilterTabs"><details><summary>Add Dietary &amp; Allergen Filters to Your Scan</summary><div class="vvPSChoices"><label><input type="checkbox" name="diet" value="gluten-free"> <span>Gluten-free</span></label><label><input type="checkbox" name="allergen" value="wheat"> <span>Wheat-free</span></label><label><input type="checkbox" name="allergen" value="peanut"> <span>Peanut-free</span></label><label><input type="checkbox" name="allergen" value="tree-nut"> <span>Tree nut-free</span></label><label><input type="checkbox" name="allergen" value="soy"> <span>Soy-free</span></label><label><input type="checkbox" name="allergen" value="sesame"> <span>Sesame-free</span></label><label><input type="checkbox" name="allergen" value="lupin"> <span>Lupin-free</span></label><p id="vvPSFilterHelp">Optional for barcode scans and product search. Scan results distinguish ingredient evidence from verified free-from claims. Always check the current label for allergies.</p></div></details><button type="button" data-i="vvManualShort" id="manualToggle" aria-expanded="false" aria-controls="manualEntry">Can't Scan? Enter Barcode Manually</button><div id="manualEntry" style="display:none"><label data-i="barcodeLabel" for="barcode">UPC / EAN barcode</label><input data-p="barcodePlaceholder" id="barcode" inputmode="numeric" placeholder="Enter barcode number"/><button data-i="lookup" id="lookup">Look Up Product</button></div></div><div id="vvCompactScanTabs"><button type="button" data-i="vvMoreScanOptions" id="vvMoreScanToggle" aria-expanded="false" aria-controls="vvMoreScanPanel">More Scan Options</button></div><div id="vvMoreScanPanel" hidden>
  <details id="vvStandaloneIng"><summary><strong data-i="vvStandaloneScanLabel">📸 Scan Ingredients</strong></summary>
   <p>Photograph the full ingredient list. Reading starts automatically. For curved packaging, add up to four overlapping photos.</p>
   <p class="small"><strong style="color:#a11c22">Free. No account required.</strong> Photos are read on your device, not uploaded.</p>
@@ -3843,28 +3843,58 @@ function vvPSFilterMatches(row,filters){
 }
 
 
+vvPSAllergenRules.lupin={claim:/\blupin(?:e)?[ -]free\b/i,ingredient:/\b(?:lupin(?:e|i)?s?)\b/i};
+vvPSAllergenRules["gluten-free"]={claim:/\bgluten[ -]free\b/i,ingredient:/\b(?:wheat|barley|rye|triticale|malt|spelt|durum|semolina|farro|bulgur|einkorn|emmer|kamut|gluten)\b/i};
+const vvPSAllergenLabels={milk:"Milk",egg:"Eggs",peanut:"Peanuts","tree-nut":"Tree nuts",wheat:"Wheat",soy:"Soy",sesame:"Sesame",fish:"Fish",shellfish:"Shellfish",lupin:"Lupin","gluten-free":"Gluten"};
+function vvPSAssessAllergens(raw,extra=""){
+ const label=String(raw||""), advisory=vvPublicAdvisory(label,extra);
+ const before=vvBeforeAdvisory(label);
+ const heading=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\s*[:.]?\s*|contains\s*:)/i.exec(before);
+ const ingredients=parseIngredients(heading?before.slice(0,heading.index):before);
+ const declaration=heading?before.slice(heading.index):"";
+ const reliable=quality(ingredients)&&!/[\u0080-\uFFFF]/.test(ingredients)&&vvPSSearchEnglish.test(ingredients);
+ const cross=/\blupin(?:e|i)?s?\b/i.test(ingredients+" "+declaration)&&!/\blupin(?:e|i)?[ -]free\b/i.test(ingredients);
+ const results={};
+ for(const [key,rule] of Object.entries(vvPSAllergenRules)){
+  const cleanClaim=t=>String(t).replace(new RegExp(rule.claim.source,"gi")," ");
+  let actual=cleanClaim(ingredients+" "+declaration.replace(/\b(?:a legume|belonging|related|same plant family|people with|individuals with|allergic to|allergy to)\b[\s\S]*/i,""));
+  if(key==="milk"||key==="egg"||key==="shellfish")actual=stripPlant(actual);
+  const present=rule.ingredient.test(actual);
+  const possible=rule.ingredient.test(cleanClaim(advisory));
+  results[key]={present,possible,reliable,claim:rule.claim.test(label)};
+ }
+ return {results,advisory,cross};
+}
+function vvPSAppendAllergenWarnings(target,assessment){
+ const warnings=[];
+ for(const [key,v] of Object.entries(assessment.results)){if(v.present)warnings.push("Contains "+vvPSAllergenLabels[key]+".");}
+ if(assessment.cross)warnings.push("Contains lupin. People with peanut allergies may also react to lupin.");
+ if(assessment.advisory)warnings.push("Cross-contact / label notice: "+assessment.advisory);
+ if(!warnings.length)return false;
+ const heading=document.createElement("strong");heading.textContent="⚠️ ALLERGEN WARNINGS";heading.style.color="#b91c1c";target.append(heading);
+ for(const warning of warnings){const p=document.createElement("p");p.textContent="⚠️ "+warning;p.style.cssText="color:#b91c1c;font-weight:700;background:#fff1f2;padding:6px;border-radius:6px";target.append(p);}
+ return true;
+}
 function vvPSRenderScanFilters(){
  const target=$("vvPSScanFilterResults");if(!target)return;
- const filters=vvPSSelectedFilters();target.replaceChildren();
- const selected=[...filters.allergen.map(key=>({key,kind:"allergen"})),...filters.diet.map(key=>({key,kind:"diet"}))];
- target.hidden=!valid(barcode)||!selected.length;if(target.hidden)return;
- const heading=document.createElement("strong");heading.textContent="Selected dietary and allergen filters";target.append(heading);
- const labels={"milk":"Milk","egg":"Eggs","peanut":"Peanuts","tree-nut":"Tree nuts","wheat":"Wheat","soy":"Soy","sesame":"Sesame","fish":"Fish","shellfish":"Shellfish","gluten-free":"Gluten-free","soy-free":"Soy-free","dairy-free":"Dairy-free","egg-free":"Egg-free","no-added-sugar":"No added sugar","organic":"Organic","non-gmo":"Non-GMO"};
+ target.replaceChildren();target.hidden=!valid(barcode);if(target.hidden)return;
+ const filters=vvPSSelectedFilters(),selected=[...filters.allergen,...filters.diet];
  const row=cloud&&sameBarcode(cloud.barcode,barcode)?cloud:null;
- const raw=[row?.ingredients||"",String($("ingredients").value||""),String($("allergens").textContent||"")].filter(Boolean).join("\n");
- const record={...row,product_name:$("productName").value,ingredients:raw};
- for(const {key,kind} of selected){
-  const p=document.createElement("p");const filter={allergen:kind==="allergen"?[key]:[],diet:kind==="diet"?[key]:[]};
-  let match=false;try{match=!!row&&vvPSFilterMatches(record,filter);}catch{}
-  const equiv={ "soy-free":"soy","dairy-free":"milk","egg-free":"egg" };
-  const rule=vvPSAllergenRules[kind==="allergen"?key:equiv[key]];
-  const concern=rule&&rule.ingredient.test(raw.replace(new RegExp(rule.claim.source,"gi")," "));
-  p.textContent=labels[key]+": "+(concern?"Potential ingredient or cross-contact concern — check label.":match?"Recorded label claim matches — check current package.":"Unknown — matching label evidence not verified.");
-  p.style.color=concern?"#8a2921":match?"#11612c":"#694b0b";target.append(p);
+ const raw=String($("ingredients").value||row?.ingredients||"");
+ const extra=[row?.ingredients||"",String($("allergens").textContent||"")].join("\n");
+ const assessment=vvPSAssessAllergens(raw,extra);
+ const warned=vvPSAppendAllergenWarnings(target,assessment);
+ if(selected.length){const heading=document.createElement("strong");heading.textContent="Selected allergen filters";target.append(heading);}
+ for(const key of selected){
+  const v=assessment.results[key];if(!v)continue;
+  const concern=v.present||v.possible||(key==="peanut"&&assessment.cross);
+  const p=document.createElement("p");
+  p.textContent=vvPSAllergenLabels[key]+": "+(v.present?"Contains":v.possible?"Possible cross-contact":key==="peanut"&&assessment.cross?"Lupin cross-reactivity warning":v.reliable?"Not identified in listed ingredients"+(key==="gluten-free"?" — gluten-free claim not confirmed":""):"Unknown — reliable ingredient evidence unavailable");
+  p.style.color=concern?"#b91c1c":"inherit";if(concern)p.style.fontWeight="700";target.append(p);
  }
- const note=document.createElement("p");note.textContent="These checks are separate from vegan status, and do not guarantee allergy safety.";target.append(note);
+ if(warned||selected.length){const note=document.createElement("p");note.textContent="Ingredient screening does not guarantee allergy safety. Check the current package.";target.append(note);}
+ target.hidden=!warned&&!selected.length;
 }
-
 let vvPSRun=0,vvPSRecognition=null;
 function vvPSStatus(msg){const e=$("vvPSNote");e.hidden=!msg;e.textContent=msg;$("vvPSFallback").hidden=true;$("vvPSFallback").replaceChildren();}
 function vvPSShowFallback(q){
@@ -3889,7 +3919,7 @@ function vvPSRender(rows,q,filters){
   const shopping=document.createElement("a");shopping.textContent="🛒 Shop Online";shopping.href="https://www.google.com/search?tbm=shop&q="+encodeURIComponent(vvExactWebQuery(row.brand,row.product_name,row.barcode));
   const local=document.createElement("a");local.textContent="📍 Find Near Me";local.href=vvLocalGoogleUrl(row.brand,row.product_name,row.barcode,vvLocalPostal());local.addEventListener("click",()=>vvLocalGoogleClick(local,row.brand,row.product_name,row.barcode));
   for(const link of [shopping,local]){link.target="_blank";link.rel="noopener noreferrer";links.append(link);}
-  card.append(title,brand,status);if(row._vvCategory){const note=document.createElement("p");note.textContent="Ingredient screening only — not a cruelty-free certification or nutritional recommendation.";card.append(note);if(row._vvSourceUrl){const link=document.createElement("a");link.href=row._vvSourceUrl;link.textContent="Label source: "+row._vvSource+" (open data)";link.target="_blank";link.rel="noopener noreferrer";card.append(link);}}const sourceWarnings=row._vvCategory?(vvNonFoodResult(row.ingredients,{_vvType:row._vvCategory}).ambiguityWarnings||[]):vvOriginWarning(parseIngredients(row.ingredients));if(sourceWarnings.length){const note=document.createElement("p");note.textContent="Ingredient-source notice: "+sourceWarnings.join(", ")+". Source is unspecified.";note.style.color="#694b0b";card.append(note);}const photo=vvAltImage(row.image_url,row.barcode);if(photo){const image=document.createElement("img");image.src=photo;image.alt="Product packaging";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";image.style.cssText="max-width:100%;max-height:120px;object-fit:contain;display:block;margin:4px 0";card.append(image);const credit=vvPhotoCredit(card,photo,row.barcode);image.onerror=()=>{image.remove();credit?.remove();};}const warnings=vvPublicAdvisory(row.ingredients);if(warnings){const warning=document.createElement("p");warning.textContent="Cross-contact / label notice: "+warnings;card.append(warning);}card.append(links);target.append(card);
+  card.append(title,brand,status);if(row._vvCategory){const note=document.createElement("p");note.textContent="Ingredient screening only — not a cruelty-free certification or nutritional recommendation.";card.append(note);if(row._vvSourceUrl){const link=document.createElement("a");link.href=row._vvSourceUrl;link.textContent="Label source: "+row._vvSource+" (open data)";link.target="_blank";link.rel="noopener noreferrer";card.append(link);}}const sourceWarnings=row._vvCategory?(vvNonFoodResult(row.ingredients,{_vvType:row._vvCategory}).ambiguityWarnings||[]):vvOriginWarning(parseIngredients(row.ingredients));if(sourceWarnings.length){const note=document.createElement("p");note.textContent="Ingredient-source notice: "+sourceWarnings.join(", ")+". Source is unspecified.";note.style.color="#694b0b";card.append(note);}const photo=vvAltImage(row.image_url,row.barcode);if(photo){const image=document.createElement("img");image.src=photo;image.alt="Product packaging";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";image.style.cssText="max-width:100%;max-height:120px;object-fit:contain;display:block;margin:4px 0";card.append(image);const credit=vvPhotoCredit(card,photo,row.barcode);image.onerror=()=>{image.remove();credit?.remove();};}const warnings=vvPublicAdvisory(row.ingredients);if(warnings){const warning=document.createElement("p");warning.textContent="Cross-contact / label notice: "+warnings;card.append(warning);}vvPSAppendAllergenWarnings(card,vvPSAssessAllergens(row.ingredients));card.append(links);target.append(card);
  }
  vvPSStatus(seen.size?seen.size+" matching vegan product"+(seen.size===1?"":"s")+". Shopping links do not confirm current stock.":"No confirmed vegan match with the required evidence in the reviewed database. Try a different name, remove optional filters, or scan the barcode.");if(!seen.size)vvPSShowFallback(q);
 }
