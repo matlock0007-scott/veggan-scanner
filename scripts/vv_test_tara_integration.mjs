@@ -344,3 +344,10 @@ run("barcode='4006381333931';vvQuickPhotoOpen(true);barcode='036000291452';$('vv
 assert(submitted.length===2&&uploadCount===1,"Stale picker cannot submit to another barcode");
 run("barcode='4006381333931';vvQuickPhotoPending={task:vvProductTask(),account:vvAuthEpoch,original:mockOriginal,file:null,url:null,busy:false};vvAuthEpoch++");
 await run("vvQuickPhotoSend(vvQuickPhotoPending)");assert(uploadCount===1,"Account switch invalidates pending photo");
+run("vvPSShowFallback('coconut shampoo')");
+assert(!getEl("vvPSFallback").hidden&&getEl("vvPSFallback").children[1].textContent.includes("not verified"),"No-result fallback is clearly separated from verified search cards");
+run("vvPSStatus('Searching…')");
+assert(getEl("vvPSFallback").hidden,"New search clears prior fallback");
+run("lang='ja'");assert(run("vvPhotoOCRLanguage('auto')")==="jpn","Automatic OCR language follows selected app language");
+assert(run("vvPhotoOCRLanguage('fra')")==="fra","Explicit label language overrides app locale");
+run("lang='en'");
