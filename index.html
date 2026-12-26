@@ -3608,6 +3608,50 @@ const vvPSText={
 for(const [code,labels] of Object.entries(vvPSText)){if(translations[code])Object.assign(translations[code],Object.fromEntries(["vvPSTitle","vvPSPlaceholder","vvPSButton"].map((key,i)=>[key,labels[i]])));}
 function vvPSNormalize(s){return String(s||"").normalize("NFKD").toLowerCase().replace(/\p{M}/gu,"").replace(/[’']/g,"").replace(/\b(?:vegan-friendly|plant-based|vegan)\b/g," ").replace(/\b(?:orange|grape|lemon|lime|root beer)\s+pop\b/g,(_m)=>_m.replace(/pop$/,"soda")).replace(/\bpop\b/g,"soda").replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ");}
 function vvPSCanonical(s){return vvPSNormalize(s).replace(/\bbeyond meats\b/g,"beyond meat").replace(/\b(?:soft drinks?|pop)\b/g,"soda").replace(/\bcrisps\b/g,"chip").replace(/\b(?:hamburgers?|burgers?)\b/g,"burger").replace(/\b(chips|cookies|crackers|sausages|noodles|patties|drinks|bars|beans|nuts|apples|oranges|juices|sodas)\b/g,w=>w==="patties"?"patty":w.slice(0,-1));}
+function vvPSSearchCategory(query){
+ const q=vvPSCanonical(query);
+ if(/\b(?:dog|cat|pet)\s+(?:food|treat|treats|kibble)\b/.test(q))return 'petfood';
+ if(/\b(?:shampoo|conditioner|lipstick|lip balm|body lotion|body wash|body butter|face cream|mascara|makeup|cosmetics?|sunscreen|deodorant|toothpaste|moisturizer|moisturiser|face wash)\b/.test(q))return 'beauty';
+ if(/\b(?:detergent|dish soap|laundry soap|cleaning spray|household cleaner|dishwasher tablets?|fabric softener)\b/.test(q))return 'product';
+ if(/\bsoap\b/.test(q))return 'beauty';
+ return '';
+}
+const vvPSCategorySources={beauty:['world.openbeautyfacts.org','Open Beauty Facts'],product:['world.openproductsfacts.org','Open Products Facts'],petfood:['world.openpetfoodfacts.org','Open Pet Food Facts']};
+function vvPSCategoryRow(p,type){
+ const source=vvPSCategorySources[type],code=String(p?.code||''),name=clean(p?.product_name_en||p?.product_name),brand=clean(p?.brands);
+ const raw=clean(p?.ingredients_text_en||((p?.lang||p?.lc)==='en'?p?.ingredients_text:''));
+ if(!source||!vvGs1Key(code)||!name||!brand||vvGenericIdentity(name)||!raw||p?.product_type&&p.product_type!==type||['1','true','yes'].includes(String(p?.obsolete||'').toLowerCase()))return null;
+ if(Array.isArray(p.ingredients_analysis_tags)&&p.ingredients_analysis_tags.some(t=>/(?:^|:)(?:non-vegan|not-vegan)$/.test(String(t))))return null;
+ if(type==='petfood'&&Array.isArray(p.allergens_tags)&&p.allergens_tags.some(t=>/^(?:en:)?(?:milk|eggs|fish|crustaceans|molluscs)$/.test(String(t))))return null;
+ const result=vvNonFoodResult(raw,{_vvType:type});
+ if(result.status!=='Vegan')return null;
+ const images=vvAltPhotoUrls(p);
+ return {barcode:code,brand,product_name:name,ingredients:raw,image_url:images[0]||'',vegan_status:'Needs Verification',vegan_reason:'',_vvBulk:true,_vvCategory:type,_vvSource:source[1],_vvSourceUrl:'https://'+source[0]+'/product/'+code};
+}
+async function vvPSCategorySearch(type,query){
+ const source=vvPSCategorySources[type];if(!source)return [];
+ const key='ps-nonfood|'+type+'|'+vvPSCanonical(query),saved=vvGeneralRecent.get(key);
+ if(saved&&Date.now()-saved.time<300000)return saved.data;
+ if(vvGeneralInFlight.has(key))return vvGeneralInFlight.get(key);
+ const task=(async()=>{
+  const fields='code,product_type,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,lang,lc,ingredients_analysis_tags,allergens_tags,obsolete,image_front_url,image_front_small_url,image_url,selected_images';
+  const params=new URLSearchParams({search_terms:vvPSCanonical(query),search_simple:'1',action:'process',json:'1',page_size:'40',page:'1',fields});
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),9000);
+  try{const res=await vvSearchFetch('https://'+source[0]+'/cgi/search.pl?'+params,{signal:ctl.signal,headers:{Accept:'application/json'}});
+   if(!res.ok)throw Error('Category source unavailable');
+   const data=await res.json();if(!Array.isArray(data.products))throw Error('Invalid category response');
+   const candidates=new Map(),held=new Set();
+   for(const p of data.products.slice(0,40)){
+    const code=vvGs1Key(p?.code);if(!code||held.has(code))continue;
+    const row=vvPSCategoryRow(p,type),prior=candidates.get(code);
+    if(!row||prior&&(prior.brand!==row.brand||prior.product_name!==row.product_name||prior.ingredients!==row.ingredients)){held.add(code);candidates.delete(code);continue;}
+    if(!prior)candidates.set(code,row);
+   }
+   const rows=[...candidates.values()];
+   vvGeneralRecent.set(key,{time:Date.now(),data:rows});if(vvGeneralRecent.size>100)vvGeneralRecent.delete(vvGeneralRecent.keys().next().value);return rows;
+  }finally{clearTimeout(timer);}
+ })();vvGeneralInFlight.set(key,task);try{return await task;}finally{vvGeneralInFlight.delete(key);}
+}
 // Shared final relevance gate: never pad a specific request with a different product.
 function vvExactProductType(name,query,type=""){
  const n=vvPSCanonical(name),q=vvPSCanonical(query),t=vvPSCanonical(type);
@@ -3615,6 +3659,13 @@ function vvExactProductType(name,query,type=""){
  const matches=(...xs)=>xs.some(x=>has(q,x)||has(t,x));
  const reject=re=>re.test(n);
  if(!n||!q)return false;
+ const category=vvPSSearchCategory(q);
+ if(category){
+  if(category==='beauty'&&/\b(?:bottle|dispenser|holder|empty container|applicator|brush only)\b/.test(n))return false;
+  if(category==='product'&&/\b(?:dispenser|bottle only|empty container|measuring cup)\b/.test(n))return false;
+  if(category==='petfood'&&/\b(?:bowl|toy|holder|dispenser|storage container)\b/.test(n))return false;
+  return vvPSSearchCategory(n)===category;
+ }
  if(matches("cream cheese"))return has(n,"cream cheese")&&!reject(/\b(?:cake|soup|chip|cracker|dip|frosting|flavou?r(?:ed|ing)?)\b/);
  if(matches("peanut butter cup"))return has(n,"peanut butter")&&has(n,"cup");
  if(matches("peanut butter","almond butter","cashew butter","hazelnut butter","sunflower butter","nut butter","seed butter"))return q.split(" ").every(w=>has(n,w))&&!reject(/\b(?:cookie|candy|bar|cup|ice cream|flavou?r(?:ed|ing)?)\b/);
@@ -3691,7 +3742,12 @@ function vvPSIngredientEvidence(row){
 function vvPSEvidence(row){
  if(!row||row.verification_state==="identity_only"||row._vvIdentityOnly||(!row._vvBulk&&normalizedStatus(row.vegan_status)!=="Vegan"))return "";
  const code=String(row.barcode||"").trim(),raw=String(row.ingredients||""),name=clean(row.product_name),brand=clean(row.brand);
- if(!vvGs1Key(code)||!brand||vvGenericIdentity(name)||vvLookupAnimalEvidence(code,raw,row,null,null)||readVerified(code)?.status==="Not Vegan")return "";
+ if(!vvGs1Key(code)||!brand||vvGenericIdentity(name)||readVerified(code)?.status==="Not Vegan")return "";
+ if(row._vvCategory){
+  if(normalizedStatus(row.vegan_status)==="Not Vegan"||vvNonFoodResult(raw,{_vvType:row._vvCategory}).status!=="Vegan")return "";
+  return "Category ingredient evidence";
+ }
+ if(vvLookupAnimalEvidence(code,raw,row,null,null))return "";
  if(!row._vvBulk&&vvCertSaved(row,code,name,raw)?.status==="Vegan")return "Exact-product certification";
  const knownPlantBrand=/^(?:beyond meat|tofurky|field roast|gardein|daring|lightlife|impossible foods?|violife|daiya|miyoko['’]?s|kite hill|follow your heart|oatly|alpro|earth balance|so delicious)$/i.test(brand);
  if(vvAltAnimalIdentity(name)||vvIdentityEvidence(name)?.status==="Not Vegan"||(!knownPlantBrand&&vvAltAnimalNamedFood(name)))return "";
@@ -3757,7 +3813,7 @@ let vvPSRun=0,vvPSRecognition=null;
 function vvPSStatus(msg){const e=$("vvPSNote");e.hidden=!msg;e.textContent=msg;}
 function vvPSRender(rows,q,filters){
  const target=$("vvPSResults");target.replaceChildren();const seen=new Set();
- const conflicts=new Set(rows.filter(r=>normalizedStatus(r.vegan_status)==="Not Vegan"||classify(r.ingredients||"").status==="Not Vegan").map(r=>vvGs1Key(r.barcode)).filter(Boolean));
+ const conflicts=new Set(rows.filter(r=>normalizedStatus(r.vegan_status)==="Not Vegan"||(r._vvCategory?vvNonFoodResult(r.ingredients,{_vvType:r._vvCategory}):classify(r.ingredients||"")).status==="Not Vegan").map(r=>vvGs1Key(r.barcode)).filter(Boolean));
  for(const row of rows){
   if(conflicts.has(vvGs1Key(row.barcode)))continue;
   if(!vvPSNameMatch(row,q)||!vvPSFilterMatches(row,filters))continue;let evidence="";try{evidence=vvPSEvidence(row);}catch{continue;}if(!evidence)continue;
@@ -3770,7 +3826,7 @@ function vvPSRender(rows,q,filters){
   const shopping=document.createElement("a");shopping.textContent="🛒 Shop Online";shopping.href="https://www.google.com/search?tbm=shop&q="+encodeURIComponent(vvExactWebQuery(row.brand,row.product_name,row.barcode));
   const local=document.createElement("a");local.textContent="📍 Find Near Me";local.href=vvLocalGoogleUrl(row.brand,row.product_name,row.barcode,vvLocalPostal());local.addEventListener("click",()=>vvLocalGoogleClick(local,row.brand,row.product_name,row.barcode));
   for(const link of [shopping,local]){link.target="_blank";link.rel="noopener noreferrer";links.append(link);}
-  card.append(title,brand,status);const sourceWarnings=vvOriginWarning(parseIngredients(row.ingredients));if(sourceWarnings.length){const note=document.createElement("p");note.textContent="Ingredient-source notice: "+sourceWarnings.join(", ")+". Source is unspecified.";note.style.color="#694b0b";card.append(note);}const photo=vvAltImage(row.image_url,row.barcode);if(photo){const image=document.createElement("img");image.src=photo;image.alt="Product packaging";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";image.style.cssText="max-width:100%;max-height:120px;object-fit:contain;display:block;margin:4px 0";card.append(image);const credit=vvPhotoCredit(card,photo,row.barcode);image.onerror=()=>{image.remove();credit?.remove();};}const warnings=vvPublicAdvisory(row.ingredients);if(warnings){const warning=document.createElement("p");warning.textContent="Cross-contact / label notice: "+warnings;card.append(warning);}card.append(links);target.append(card);
+  card.append(title,brand,status);if(row._vvCategory){const note=document.createElement("p");note.textContent="Ingredient screening only — not a cruelty-free certification or nutritional recommendation.";card.append(note);if(row._vvSourceUrl){const link=document.createElement("a");link.href=row._vvSourceUrl;link.textContent="Label source: "+row._vvSource+" (open data)";link.target="_blank";link.rel="noopener noreferrer";card.append(link);}}const sourceWarnings=row._vvCategory?(vvNonFoodResult(row.ingredients,{_vvType:row._vvCategory}).ambiguityWarnings||[]):vvOriginWarning(parseIngredients(row.ingredients));if(sourceWarnings.length){const note=document.createElement("p");note.textContent="Ingredient-source notice: "+sourceWarnings.join(", ")+". Source is unspecified.";note.style.color="#694b0b";card.append(note);}const photo=vvAltImage(row.image_url,row.barcode);if(photo){const image=document.createElement("img");image.src=photo;image.alt="Product packaging";image.loading="lazy";image.decoding="async";image.referrerPolicy="no-referrer";image.style.cssText="max-width:100%;max-height:120px;object-fit:contain;display:block;margin:4px 0";card.append(image);const credit=vvPhotoCredit(card,photo,row.barcode);image.onerror=()=>{image.remove();credit?.remove();};}const warnings=vvPublicAdvisory(row.ingredients);if(warnings){const warning=document.createElement("p");warning.textContent="Cross-contact / label notice: "+warnings;card.append(warning);}card.append(links);target.append(card);
  }
  vvPSStatus(seen.size?seen.size+" matching vegan product"+(seen.size===1?"":"s")+". Shopping links do not confirm current stock.":"No confirmed vegan match with the required evidence in the reviewed database. Try a different name, remove optional filters, or scan the barcode.");
 }
@@ -3789,23 +3845,26 @@ async function vvPSSearch(){
    if(!Array.isArray(data))throw Error("Invalid catalog response");
    return data;
   };
+  const category=vvPSSearchCategory(q);
   const results=await Promise.allSettled([
    requestSource("products","product_name","barcode,brand,product_name,ingredients,vegan_status,vegan_reason,image_url",200),
-   requestSource("vv_bulk_usda","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250),
-   requestSource("vv_bulk_off","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250)
+   category?Promise.resolve([]):requestSource("vv_bulk_usda","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250),
+   category?Promise.resolve([]):requestSource("vv_bulk_off","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250),
+   category?vvPSCategorySearch(category,q):Promise.resolve([])
   ]);
   if(run!==vvPSRun)return;
   let combined=[],errors=0,limited=false;
   for(let i=0;i<results.length;i++){
    const res=results[i];if(res.status!=="fulfilled"){errors++;continue;}
-   limited||=res.value.length===(i===0?200:250);
-   if(i===0){combined.push(...res.value);continue;}
+   limited||=res.value.length===(i===0?200:i===3?40:250);
+   if(i===0){combined.push(...res.value.map(r=>category?{...r,_vvCategory:category}:r));continue;}
+   if(i===3){combined.push(...res.value);continue;}
    for(const r of res.value){
     if(r.product_type!=="food"||r.label_language!=="en")continue;
     combined.push({barcode:r.code,brand:r.brand,product_name:r.name,ingredients:r.ingredients,image_url:r.image,vegan_status:"Needs Verification",vegan_reason:"",_vvBulk:true,_vvSource:i===1?"USDA FoodData Central":"Open Food Facts"});
    }
   }
-  if(errors===3)throw Error("All catalog sources unavailable");
+  if(errors>=(category?2:3))throw Error("All relevant catalog sources unavailable");
   // Verify primary status for imported candidates by exact barcode variants; prevent hidden known Not Vegan records.
   const imported=combined.filter(r=>r._vvBulk&&vvPSNameMatch(r,q)&&vvPSEvidence(r));
   const codes=[...new Set(imported.flatMap(r=>variantsForProduct(r.barcode)))];
@@ -3816,7 +3875,7 @@ async function vvPSSearch(){
    if(run!==vvPSRun)return;
    if(reviews.some(r=>r.status!=="fulfilled"||!Array.isArray(r.value))){errors++;combined=combined.filter(r=>!r._vvBulk);}
    else{
-    for(const review of reviews)for(const r of review.value)if(normalizedStatus(r.vegan_status)==="Not Vegan"||classify(r.ingredients||"").status==="Not Vegan")conflicts.add(vvGs1Key(r.barcode));
+    for(const review of reviews)for(const r of review.value)if(normalizedStatus(r.vegan_status)==="Not Vegan"||(category?vvNonFoodResult(r.ingredients,{_vvType:category}):classify(r.ingredients||"")).status==="Not Vegan")conflicts.add(vvGs1Key(r.barcode));
     combined=combined.filter(r=>!conflicts.has(vvGs1Key(r.barcode)));
    }
   }
