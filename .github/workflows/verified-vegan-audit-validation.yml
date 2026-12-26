@@ -15,6 +15,9 @@ name: Verified Vegan read-only audit validation
       - 'scripts/vv_*.py'
       - 'scripts/vv_test_service_worker.cjs'
       - 'scripts/vv_test_identity_photos.cjs'
+      - 'scripts/vv_test_tara_*.mjs'
+      - 'supabase/functions/vv-rescue-email-v1/**'
+      - 'supabase/functions/vv-sponsor-application-v2/**'
       - 'audit-repairs/*.sql'
   workflow_dispatch:
 permissions:
@@ -64,3 +67,8 @@ jobs:
           node --check sw.js
           node scripts/vv_test_service_worker.cjs
           echo 'PASS: read-only audit syntax validation; no database credentials or production writes used'
+
+      - name: Validate integrated classifier, search, photo, sponsorship and rescue email fixtures
+        run: |
+          set -euo pipefail
+          for f in scripts/vv_test_tara_*.mjs; do node "$f"; done
