@@ -444,7 +444,7 @@ function vvDrugIngredientSections(raw){
  }
  return sections.join(', ');
 }
-function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);const stop=/\b(?:may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
+function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);const stop=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\b|scan\s+me\b|may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
 function vvConfirmedIngredientText(raw){const t=String(raw??'').trim();return /[^,;\s],$/.test(t)?t.slice(0,-1).trimEnd():t;}
 function quality(t){return !!t&&!/\.{3}|…|[,;]\s*$|\b(?:ingredients? (?:not (?:listed|available|provided|known)|unavailable|unknown|missing)|no ingredients? (?:listed|available|provided|information)|see (?:package|label)|not provided|not disclosed|pending verification)\b|^(?:unknown|unavailable|none|n\/?a|tbd)$/i.test(t)&&t.length<=3500&&!/\b(?:nutrition facts|serving size|daily value|distributed by|www\.)\b/i.test(t)&&/[a-z]{3}/i.test(t)&&!(/\b(?:preheat oven|cook until|in a skillet)\b/i.test(t));}
 function vvDefiniteCarmine(raw){const declared=vvDrugIngredientSections(raw)===null?/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(raw)):null;const t=(parseIngredients(raw)+(declared?' '+declared[1]:'')).replace(/\b(?:no|without|free from)\s+(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)\b|\b(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)[\s-]*free\b/gi,'');return /\b(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)\b/i.test(t);}
@@ -3115,29 +3115,24 @@ async function vvRunIngredientOCR(image,append,selected,run,bar,initial,margin){
   const items=[],wide=margin||image;
   let geo,straight,cylindrical,failed=0;
   const passes=[
-   ()=>selected&&vvLinePass(wide,[1.04,1.4,.36]),
-   ()=>selected&&vvLinePass(wide,[.90,1.55,.24]),
    ()=>({image:enhancedImage(image,'original')}),
-   ()=>{geo=vvLabelGeometry(wide);straight=geo?vvFlattenLabel(wide,geo):wide;return {image:enhancedImage(straight,'contrast')};},
-   ()=>{cylindrical=vvFlattenLabel(wide,geo,1.04);return {image:enhancedImage(cylindrical,'gray')};},
    ()=>({image:enhancedImage(wide,'contrast')}),
-   ()=>selected&&vvLinePass(wide,[1.04,1.4,.45,true]),
-   ()=>selected&&margin&&vvLinePass(image,[1.04,1.4,.45,true])
+   ()=>{geo=vvLabelGeometry(wide);straight=geo?vvFlattenLabel(wide,geo):wide;return {image:enhancedImage(straight,'gray')};}
   ];
   for(let i=0;i<passes.length;i++){
    if(!current())return;
    let pass;
    try{
     pass=passes[i]();if(!pass)continue;
-    pass.variant=i;pass.family=['rows','rows','original','straight','cylinder','block','edges','edges'][i];
-    message.textContent=i<2?'Straightening ingredient lines…':'Comparing readings from this photo…';
-    await ocrWorker.setParameters({tessedit_pageseg_mode:i===5?'11':'6',preserve_interword_spaces:'1',user_defined_dpi:'300'});
+    pass.variant=i;pass.family=['original','block','straight'][i];
+    message.textContent=i===0?'Reading ingredient label…':'Checking ingredient reading…';
+    await ocrWorker.setParameters({tessedit_pageseg_mode:i===0?'11':'6',preserve_interword_spaces:'1',user_defined_dpi:'300'});
     if(!current())return;
     const result=await ocrWorker.recognize(pass.image);
     if(!current())return;
     const candidate=vvOcrCandidate(result.data,selected,pass);
     if(candidate)items.push(candidate);
-    if(i>=2&&vvOcrChoice(items)?.fill)break;
+    if(vvOcrChoice(items)?.fill)break;
    }catch(e){if(++failed===passes.length)throw e;}
    finally{if(pass?.image){pass.image.width=1;pass.image.height=1;}}
   }
