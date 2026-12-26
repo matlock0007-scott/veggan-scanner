@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
     id=str("id",36,true);
     if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) throw new Error("id");
   } catch {return respond(400,{error:"Please check all required fields, email and website."});}
-  const aliases=["resend","RESEND","Resend","RESEND_API_KEY","resend_api_key"];
+  const aliases=["RESEND_API_KEY","resend_api_key","RESEND","Resend","resend"];
   const normalizeName=(name)=>name.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
   const env=Deno.env.toObject();
   const matches=Object.entries(env).filter(([name])=>["resend","resendapikey"].includes(normalizeName(name)));
