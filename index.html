@@ -1678,20 +1678,29 @@ async function vvExistingSourceLookup(b){
 // Non-food labels require a separate conservative screen: food terms such as cream or milk
 // can be product descriptions, and many cosmetic ingredient origins are unspecified.
 function vvNonFoodResult(raw,ext){
- // Screen actual ingredients, not precautionary cross-contact statements.
- raw=vvBeforeAdvisory(raw);
+ raw=String(raw??'').trim();const t=parseIngredients(raw),type=ext?._vvType||'unknown';
+ const pending=(reason='No reliable ingredient origin determination from this product source.')=>({status:'Needs Verification',reasons:[],explanation:reason,caution:'Check the full package ingredients and manufacturer when ingredient origins are unclear.'});
+ const pet=type==='petfood';
  if(vvDefiniteCarmine(raw))return vvAnimalResult(['Carmine or cochineal']);
- const t=parseIngredients(raw),unknown={status:'Needs Verification',reasons:[],explanation:'No reliable ingredient origin determination from this product source.',caution:'Check the full package ingredients and manufacturer when ingredient origins are unclear.'};
- if(!quality(t))return unknown;
- const screened=stripPlant(t);
- const explicit=[['Honey or bee products',/\b(?:honey|beeswax|cera alba|cera flava|propolis|royal jelly|mel extract|e901)\b/i],['Animal fat',/\b(?:lanolin|lanolin alcohol|wool wax|tallow|lard|sodium tallowate|suet)\b/i],['Gelatin',/\b(?:gelatin|gelatine|isinglass)\b/i],['Shellac',/\b(?:shellac|e904)\b/i],['Milk or dairy',/\b(?:whey|casein|caseinate|lactose|milk powder|milk protein)\b/i],['Egg',/\b(?:albumen|ovalbumin|egg powder|egg protein)\b/i],['Fish or seafood',/\b(?:fish oil|fish meal|fishmeal|krill oil|anchovy oil)\b/i],['Meat',/\b(?:meat meal|chicken meal|beef meal|poultry meal|bone meal|animal digest|meat broth|bone broth)\b/i]];
- const reasons=(ext._vvType==='petfood'?animalRules:[animalRules[0],animalRules[1],...explicit]).filter(([,re])=>re.test(screened)).map(([name])=>name);
- if(reasons.length)return {status:'Not Vegan',reasons,explanation:'Animal-derived ingredients detected.',caution:'Confirm ingredients belong to this exact product.'};
- // A short list of unequivocal substances can be screened without a vegan certification tag.
- const safe=/^(?:aqua(?: \(water\))?|water(?: \(aqua\))?|distilled water|purified water|sodium chloride|sea salt|sodium bicarbonate|sodium carbonate|citric acid|sodium citrate|potassium chloride|silica|zinc oxide|titanium dioxide|coconut oil|cocos nucifera oil|olive oil|olea europaea oil|sunflower oil|shea butter|cocoa butter|aloe vera|aloe barbadensis leaf juice)$/i;
- const parts=t.split(/[,;]/).map(x=>x.trim().replace(/\.$/,'')).filter(Boolean);
- if(parts.length&&parts.every(x=>safe.test(x)))return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',caution:'This screening is not manufacturer certification. Check the current package.'};
- return unknown;
+ const declared=/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(raw));
+ const screened=stripPlant(t+(declared?' '+declared[1]:''));
+ const explicit=[['Honey or bee products',/\b(?:honey|beeswax|cera alba|cera flava|propolis|royal jelly|mel extract|e901)\b/i],['Animal fat',/\b(?:lanolin|lanolin alcohol|wool wax|tallow|lard|sodium tallowate|suet)\b/i],['Gelatin',/\b(?:gelatin|gelatine|isinglass)\b/i],['Shellac',/\b(?:shellac|e904)\b/i],['Milk or dairy',/\b(?:milk powder|milk protein|whey|casein(?:ate)?|lactose|colostrum)\b/i],['Egg',/\b(?:albumen|ovalbumin|egg powder|egg protein)\b/i],['Fish or seafood',/\b(?:fish oil|fish meal|fishmeal|krill oil|anchovy oil)\b/i],['Meat',/\b(?:meat meal|chicken meal|beef meal|poultry meal|bone meal|animal digest|meat broth|bone broth)\b/i],['Animal proteins',/\b(?:collagen|keratin|elastin|silk(?: protein)?|hydroly[sz]ed silk)\b/i],['Animal colour',/\b(?:guanine|ci\s*75170)\b/i]];
+ const reasons=[...(pet?animalRules:[animalRules[0],animalRules[1],...explicit]).filter(([,re])=>re.test(screened)).map(([name])=>name),...vvExplicitAdditionalAnimal(screened)];
+ if(reasons.length&&quality(t))return vvAnimalResult(reasons);
+ if(!quality(t)||raw.length>3500||/\[\s*(?:unreadable|illegible|unknown)\s*\]|\.{3}|…|[,;]\s*$|\b(?:nutrition facts|directions for use|keep out of reach|learn more|visit our|see label|not disclosed|parfum blend unspecified)\b/i.test(raw))return pending();
+ if(!['beauty','cosmetics','product','household','petfood'].includes(type))return pending();
+ const parts=t.replace(/[。.;；]+$/,'').split(/[,;、，；]/).map(x=>x.trim()).filter(Boolean);
+ const safe=/^(?:aqua(?:\s*\(water\))?|water(?:\s*\(aqua\))?|distilled water|purified water|sodium chloride|sea salt|sodium bicarbonate|sodium carbonate|citric acid|sodium citrate|potassium chloride|silica|zinc oxide|titanium dioxide|coconut oil|cocos nucifera oil|olive oil|olea europaea oil|sunflower oil|helianthus annuus seed oil|shea butter|butyrospermum parkii butter|cocoa butter|aloe vera|aloe barbadensis leaf juice|jojoba oil|simmondsia chinensis seed oil|sodium hydroxide|potassium hydroxide|sodium benzoate|potassium sorbate|sodium cocoate|potassium cocoate|sodium olivate|potassium olivate|sodium lauryl sulfate|sodium laureth sulfate|cocamidopropyl betaine|decyl glucoside|coco glucoside|lauryl glucoside|xanthan gum|cellulose gum|hydroxyethylcellulose|carbomer|panthenol|niacinamide|phenoxyethanol|ethylhexylglycerin|tocopherol|ascorbic acid|mica|ci\s*7749[129]|citronellol|limonene|linalool|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|squalane|squalene|hyaluronic acid|fatty acids?)$/i;
+ const petKnown=/^(?:pea protein|pea flour|peas|chickpeas?|lentils?|potato(?:es)?|sweet potatoes?|rice|brown rice|oats?|corn|wheat|barley|flaxseed(?: meal)?|canola oil|sunflower oil|coconut oil|carrots?|pumpkin|blueberries|(?:brewers?['’]?|nutritional) yeast|yeast|salt|water|vitamin [abcde](?:[1236])?|taurine|calcium carbonate|calcium phosphate|potassium chloride|magnesium oxide|iron sulfate|zinc sulfate|sodium selenite|copper sulfate|choline chloride|sodium chloride|glycerin|glycerol|soy lecithin|lecithin|(?:corn|potato|pea) starch|pectin|cellulose|inulin)$/i;
+ const recognized=part=>{
+  const normalized=part.replace(/\s*\([^)]*\)\s*$/,'').replace(/^(?:vegetable|plant[ -]derived|olive[ -]derived|microbial|synthetic)\s+/i,'').trim();
+  if(safe.test(part)||safe.test(normalized))return true;
+  return pet&&(petKnown.test(part)||petKnown.test(normalized))&&!vvExplicitAdditionalAnimal(stripPlant(part)).length;
+ };
+ if(!parts.length||parts.some(x=>!recognized(x)))return pending('Some ingredient names or sources are not reliably recognized. Check the complete label or manufacturer.');
+ const warnings=vvOriginWarning(t);
+ for(const part of parts)if(/\b(?:sodium lauryl sulfate|sodium laureth sulfate|cocamidopropyl betaine|taurine|tocopherol|panthenol)\b/i.test(part)&&!/(?:vegetable|plant[ -]derived|synthetic|coconut|microbial)/i.test(part))warnings.push(part.toLowerCase());
+ return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 let nutritionMeta={};
 function vvDisplayAllergens(...values){
@@ -3915,21 +3924,19 @@ function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0
  if(!raw)return pending("No readable ingredient list yet. Take a clearer photo or enter the label.");
  if(raw.length>3500)return pending("The label text is too long to screen reliably. Remove unrelated package text.");
  if(!reviewed&&confidence<.8)return pending("The photo could not be read reliably. Check the text or take a clearer photo.");
+ const nonFood=['petfood','cosmetics','household'].includes(category);
  const sources=[raw,...photoTexts];
  for(const source of sources){
   const declared=/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(source));
-  const result=declared&&classify(declared[1]).status==="Not Vegan"?classify(declared[1]):classify(source);
+  const result=nonFood?vvNonFoodResult(source,{_vvType:category}):(declared&&classify(declared[1]).status==="Not Vegan"?classify(declared[1]):classify(source));
   if(result.status==="Not Vegan")return {...result,warnings:vvSIAdvisories(raw,photoTexts),ambiguityWarnings:[]};
-  if(category==="petfood"||category==="cosmetics"||category==="household"){
-   const nonFood=vvNonFoodResult(source,{_vvType:category});
-   if(nonFood.status==="Not Vegan")return {...nonFood,warnings:vvSIAdvisories(raw,photoTexts),ambiguityWarnings:[]};
-  }
  }
  if(!reviewed&&!(autoComplete&&confidence>=.90&&category==="food"&&vvSIHasBoundedLabel(raw)))return pending("Check that the entire ingredient list was captured and correct the recognized text. Add overlapping photos if needed.");
  const t=parseIngredients(raw),nativeParts=t.replace(/^\s*(?:ingrédients|zutaten|ingredientes|ingredienti|成分|原材料名|配料)\s*[:：]\s*/i,"").replace(/[。.;；]+$/,"").split(/[,;、，；]/).map(x=>x.trim().toLowerCase()).filter(Boolean);
  const translated=nativeParts.length>0&&nativeParts.every(s=>vvSimpleLabelTerms.has(s));
  if((!quality(t)&&!translated)||/\[\s*(?:unreadable|illegible|unknown)\s*\]|\.\.\.|…|[,;]\s*$/i.test(raw))return pending("The ingredient list is incomplete or unreadable.");
- const r=classify(raw);
+ const r=nonFood?vvNonFoodResult(raw,{_vvType:category}):classify(raw);
+ if(nonFood)return {...r,warnings:vvSIAdvisories(raw,photoTexts),ambiguityWarnings:r.ambiguityWarnings||[]};
  if(r.status!=="Vegan")return {...r,warnings:vvSIAdvisories(raw,photoTexts),ambiguityWarnings:r.ambiguityWarnings||[]};
  // Unknown individual entries should not inherit a positive verdict from a recognized word elsewhere.
  const components=t.replace(/\([^)]*\)/g,"").split(/[,;、，；]/).map(s=>s.trim()).filter(Boolean);
