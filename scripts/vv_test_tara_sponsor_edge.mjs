@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+let handler, config={SPONSORSHIP_RESEND_API_KEY:"test-key",SUPABASE_SERVICE_ROLE_KEY:"test-service",SUPABASE_URL:"https://example.invalid"};
+globalThis.Deno={env:{get:k=>config[k]},serve:fn=>handler=fn};
+const fs=await import('node:fs');
+await import('data:text/javascript;base64,'+Buffer.from(fs.readFileSync(new URL('../supabase/functions/vv-sponsor-application-v2/index.ts',import.meta.url),'utf8')).toString('base64'));
+const input={company:"QA Business",name:"QA Contact",email:"qa@example.invalid",website:"https://example.invalid",interest:"Prize sponsorship",message:"Synthetic test only",id:"11111111-1111-4111-8111-111111111111",consent:true};
+let requests=[],scenario="normal";
+globalThis.fetch=async(url,opts)=>{
+ let body=JSON.parse(opts.body??'null');requests.push({url,opts,body});
+ if(url.includes("reserve_send"))return Response.json(scenario!=="limit");
+ if(url.includes("on_conflict"))return scenario==="duplicate"?Response.json([]):scenario==="saveFail"?Response.json({}, {status:500}):Response.json([{id:input.id}]);
+ if(url.includes("api.resend.com"))return scenario==="providerFail"?Response.json({}, {status:502}):Response.json({id:"mock-notification"});
+ if(opts.method==="PATCH")return new Response(null,{status:204});
+ throw Error("unexpected network attempt");
+};
+const call=async(overrides={},origin="https://verifiedvegan.app")=>{requests=[];return handler(new Request("https://example.invalid/sponsor",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({...input,...overrides})}));};
+let res=await call();assert.equal(res.status,200);assert.equal(requests.filter(x=>x.url.includes("api.resend")).length,1);assert.equal(requests[2].body.from,"Verified Vegan <sponsors@verifiedvegan.app>");assert.equal(requests[3].body.notification_status,"sent");assert(requests[1].url.includes("on_conflict"));console.log("PASS stored first then notification, correct sender");
+scenario="duplicate";res=await call();assert.equal(res.status,200);assert.equal(requests.length,2);console.log("PASS duplicate no email");
+scenario="providerFail";res=await call();assert.equal(res.status,200);assert.equal(requests[3].body.notification_status,"unconfirmed");console.log("PASS provider failure preserves application");
+scenario="limit";res=await call();assert.equal(res.status,429);assert.equal(requests.length,1);console.log("PASS rate limit prevents writes and sends");
+scenario="saveFail";res=await call();assert.equal(res.status,503);assert.equal(requests.length,2);console.log("PASS database failure prevents email");
+scenario="normal";res=await call({consent:false});assert.equal(res.status,400);assert.equal(requests.length,0);console.log("PASS consent required");
+res=await call({},"https://other.example");assert.equal(res.status,403);assert.equal(requests.length,0);console.log("PASS origin allowlist");
+delete config.SPONSORSHIP_RESEND_API_KEY;res=await call();assert.equal(res.status,200);assert.equal(requests[2].body.notification_status,"failed");console.log("PASS missing provider config preserves application");
