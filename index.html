@@ -3917,7 +3917,7 @@ function vvPSRender(rows,q,filters){
  vvPSStatus(seen.size?seen.size+" matching vegan product"+(seen.size===1?"":"s")+". Shopping links do not confirm current stock.":"No confirmed vegan match with the required evidence in the reviewed database. Try a different name, remove optional filters, or scan the barcode.");if(!seen.size)vvPSShowFallback(q);
 }
 async function vvPSSearch(){
- const q=clean($("vvPSQuery").value),filters=vvPSSelectedFilters(),run=++vvPSRun,button=$("vvPSSubmit");$("vvPSResults").replaceChildren();
+ const q=clean($("vvPSQuery").value).replace(/\s+products?\s*$/i,"").trim(),filters=vvPSSelectedFilters(),run=++vvPSRun,button=$("vvPSSubmit");$("vvPSResults").replaceChildren();
  if(vvPSNormalize(q).length<2){button.disabled=false;vvPSStatus("Enter or say a product name.");return;}
  $("vvFrontFilters").open=false;vvPSFilterSummary("vvFrontFilters");button.disabled=true;vvPSStatus("Searching Verified Vegan and imported catalogs…");
  try{
