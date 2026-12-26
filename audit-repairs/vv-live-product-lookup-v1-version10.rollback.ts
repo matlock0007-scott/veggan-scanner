@@ -1,0 +1,71 @@
+const cors={"Access-Control-Allow-Origin":"https://matlock0007-scott.github.io","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"GET, OPTIONS","Content-Type":"application/json","Cache-Control":"no-store"};
+const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
+const canonical=(v:unknown)=>{const s=String(v??"").trim();return /^\d{8,14}$/.test(s)?s.padStart(14,"0"):"";};
+const cache=new Map<string,{expires:number,body:unknown}>();
+const pending=new Map<string,Promise<unknown>>();
+const hits:number[]=[];
+const fields="code,product_type,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,ingredients_analysis_tags,labels_tags,sources,lang,lc,image_front_url,image_url,nutriments,serving_size,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_quantity_unit,servings_count,nutrition_data_per,allergens,traces,allergens_tags,traces_tags";
+const get=async(url:string,init:RequestInit={})=>{const res=await fetch(url,{...init,signal:AbortSignal.timeout(4500)});if(res.status===404)return null;if(!res.ok)throw new Error("upstream HTTP "+res.status);return await res.json();};
+
+const supplement:Record<string,string>={"00070552301412":"Steamable Asian Blend Mixed Vegetables, 12 oz","00070552301481":"Asian Stir Fry Vegetables, 16 oz","00070552305106":"Berry Medley, 12 oz","00070552305229":"Berry Medley, 16 oz","00070552305120":"Berry Medley, 32 oz","00070552305267":"Berry Medley, 64 oz","00070552305021":"Blackberries, 16 oz","00070552305090":"Blueberries, 12 oz","00070552305212":"Blueberries, 16 oz","00070552305236":"Frozen Blueberries, 64 oz","00070552305113":"Blueberries, 32 oz","00070552301498":"Broccoli Florets, 12 oz","00070552301368":"Steamable Broccoli Cuts, 12 oz","00070552301320":"Broccoli Spears, 16 oz","00070552301160":"Broccoli Cuts, 16 oz","00070552301122":"Broccoli Florets, 16 oz","00070552301115":"Broccoli Cuts, 32 oz","00070552301474":"Broccoli Stir Fry Vegetables, 16 oz","00070552301511":"Steamable Brussels Sprouts, 12 oz","00070552301146":"Brussels Sprouts, 16 oz","00070552301429":"Steamable California Blend Vegetables, 12 oz","00070552301047":"California Blend Vegetables, 16 oz","00070552301238":"Crinkle Cut Carrots, 16 oz","00070552301610":"Steamable Cauliflower, 12 oz","00070552301290":"Cauliflower, 16 oz","00070552305069":"Dark Sweet Pitted Cherries, 12 oz","00070552301351":"Steamable Super Sweet Corn, 12 oz","00070552301221":"Cut Corn, 16 oz","00070552301337":"Super Sweet White Corn, 16 oz","00070552301214":"Cut Corn, 32 oz","00070552301443":"Corn on the Cob, 4 count","00070552301450":"Short Corn on the Cob, 8 count","00070552301092":"Shelled Edamame, 16 oz","00070552301085":"Whole Edamame, 16 oz","00070552301399":"Steamable Cut Green Beans, 12 oz","00070552301139":"Cut Green Beans, 16 oz","00070552301306":"French Cut Green Beans, 16 oz","00070552301535":"Whole Green Beans, 16 oz","00070552301184":"Cut Green Beans, 32 oz","00070552301016":"Italian Blend Vegetables, 16 oz","00070552301245":"Baby Lima Beans, 16 oz","00070552305144":"Mango Chunks, 32 oz","00070552305076":"Mango Chunks, 16 oz","00070552305168":"Sunshine Blend Mixed Fruit, 32 oz","00070552301375":"Steamable Mixed Vegetables, 12 oz","00070552301252":"Mixed Vegetables, 16 oz","00070552301207":"Mixed Vegetables, 32 oz","00070552301528":"Cut Okra, 16 oz","00070552301467":"Chopped Onions, 12 oz","00070552305038":"Sliced Peaches, 16 oz","00070552305175":"Sliced Peaches, 32 oz","00070552301405":"Steamable Diced Peas & Carrots, 12 oz","00070552301177":"Diced Peas & Carrots, 16 oz","00070552301382":"Steamable Peas, 12 oz","00070552301283":"Peas, 16 oz","00070552301191":"Peas, 32 oz"};
+type Identity={brand:string,name:string,source:string};
+const cleanIdentity=(x:unknown)=>String(x??"").replace(/[\r\n\t"<>]/g," ").replace(/\s+/g," ").trim().slice(0,180);
+const simple=(x:string)=>x.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+function identity(brand:unknown,name:unknown,source:string):Identity|null {
+ const b=cleanIdentity(brand),n=cleanIdentity(name);return b.length>=2&&n.length>=3?{brand:b,name:n,source}:null;
+}
+async function localIdentity(code:string):Promise<Identity[]>{
+ const k=canonical(code);if(supplement[k])return [{brand:"WinCo Foods",name:supplement[k],source:"Arizona WIC identity catalog"}];
+ const url=Deno.env.get("SUPABASE_URL"),anon=Deno.env.get("SUPABASE_ANON_KEY");if(!url||!anon)return [];
+ const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
+ const configs=[["products","barcode","product_name","brand"],["vv_bulk_off","code","name","brand"],["vv_bulk_usda","code","name","brand"]];
+ const rows=await Promise.all(configs.map(async ([table,col,n,b])=>{
+  try{const u=new URL(url+"/rest/v1/"+table);u.searchParams.set("select",[col,n,b].join(","));u.searchParams.set(col,"in.("+variants.join(",")+")");u.searchParams.set("limit","8");const res=await fetch(u,{headers:{apikey:anon,Authorization:"Bearer "+anon},signal:AbortSignal.timeout(1400)});if(!res.ok)return [];const data=await res.json();return Array.isArray(data)?data.filter(x=>canonical(x[col])===k).map(x=>identity(x[b],x[n],table)).filter(Boolean):[];}catch{return [];}
+ }));
+ return rows.flat() as Identity[];
+}
+function candidateIdentityMatch(text:string,id:Identity):boolean{
+ const t=" "+simple(text)+" ";const brand=simple(id.brand).replace(/\b(foods|inc|llc|ltd|company|corp)\b/g,"").trim();
+ if(brand.length<2||!t.includes(" "+brand+" "))return false;
+ const tokens=simple(id.name).split(" ").filter(x=>x.length>=2&&!["oz","lb","g","ml","ct","count","of","the","and"].includes(x)&&!/^\d+$/.test(x));
+ return tokens.length>0&&tokens.every(x=>t.includes(" "+x+" "));
+}
+
+async function lookup(code:string){
+ const started=Date.now();
+ const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];
+ const off=async()=>{try{const normalized=code.length<13?code.padStart(13,"0"):code;const data=await get("https://world.openfoodfacts.org/api/v3/product/"+normalized+".json?product_type=food&fields="+encodeURIComponent(fields),{headers:{"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"}});const p=data?.product;if(p&&canonical(p.code)===k&&p.product_name){products.push({...p,code,_source:"Open Food Facts (server lookup)",_vvType:"food"});status.open_food_facts="match";}else status.open_food_facts="no_match";}catch{status.open_food_facts="unavailable";}};
+ const usda=async()=>{if(!usdaKey){status.usda="api_key_required";return;}try{const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];const results=await Promise.allSettled(variants.map(query=>get("https://api.nal.usda.gov/fdc/v1/foods/search?api_key="+encodeURIComponent(usdaKey),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,dataType:["Branded"],pageSize:50})})));if(results.every(r=>r.status==="rejected")){status.usda="unavailable";return;}const matches=Array.from(new Map<number,any>(results.flatMap(r=>r.status==="fulfilled"?(r.value?.foods??[]):[]).filter((f:any)=>canonical(f.gtinUpc)===k&&f.description&&(f.brandOwner||f.brandName)).map((f:any)=>[f.fdcId,f])).values());if(!matches.length&&results.some(r=>r.status==="rejected")){status.usda="partial_lookup";return;}if(!matches.length){status.usda="no_match";return;}const normalize=(x:unknown)=>String(x??"").trim().toLowerCase().replace(/\s+/g," ");const identities=new Set(matches.map((f:any)=>normalize(f.description)+"|"+normalize(f.brandName||f.brandOwner)));const labels=new Set(matches.map((f:any)=>normalize(f.ingredients)).filter(Boolean));if(identities.size>1||labels.size>1){status.usda="conflicting_records";return;}const f=matches.find((x:any)=>x.ingredients)||matches[0];const nutrients:Record<string,number>={};const ids:Record<number,string>={1003:"proteins_100g",1004:"fat_100g",1005:"carbohydrates_100g",1008:"energy-kcal_100g",2000:"sugars_100g",1079:"fiber_100g",1093:"sodium_100g"};for(const n of f.foodNutrients??[]){const name=ids[n.nutrientId];if(name&&typeof n.value==="number"&&Number.isFinite(n.value))nutrients[name]=name==="sodium_100g"?n.value/1000:n.value;}products.push({code,product_name:f.description,brands:f.brandName||f.brandOwner,ingredients_text:f.ingredients||"",lang:"en",nutriments:nutrients,serving_size:f.servingSize&&f.servingSizeUnit?f.servingSize+" "+f.servingSizeUnit:"",nutrition_data_per:"100g",_source:"USDA FoodData Central (live API)",_vvType:"food",_vvSourceUrl:"https://fdc.nal.usda.gov/food-details/"+f.fdcId+"/nutrients"});status.usda="match";}catch{status.usda="unavailable";}};
+ const local=localIdentity(code);
+ await Promise.all([off(),usda()]);
+ const localIds=await local;
+ const known=[...localIds,...products.map(p=>identity(p.brands,p.product_name_en||p.product_name,p._source)).filter(Boolean)] as Identity[];
+ const primaryId=known[0]||null;
+ const web_candidates:{url:string,title:string,evidence:string,match_type:string}[]=[];
+ const key=Deno.env.get("TAVILY_API_KEY")?.trim();
+ if(products.some(p=>String(p.ingredients_text_en||p.ingredients_text||"").trim().length>0)){status.web_search="not_needed";}
+ else if(!key){status.web_search="api_key_required";}
+ else{
+  const remaining=5900-(Date.now()-started);
+  if(remaining<1000){status.web_search="time_budget_exceeded";}
+  else try{
+   const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
+   const query=primaryId?primaryId.brand+" "+primaryId.name+" ingredients nutrition package label ("+variants.map(v=>'"'+v+'"').join(" OR ")+" OR ingredients)":variants.map(v=>'"'+v+'"').join(" OR ")+" product ingredients nutrition label";
+   const res=await fetch("https://api.tavily.com/search",{method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",max_results:5,include_answer:false,include_raw_content:false,auto_parameters:false}),signal:AbortSignal.timeout(remaining)});
+   if(!res.ok){status.web_search=res.status===401||res.status===403?"credential_rejected":res.status===429?"rate_limited":"unavailable";}
+   else{const data=await res.json();for(const item of Array.isArray(data?.results)?data.results.slice(0,5):[]){
+    if(typeof item.url!=="string"||typeof item.content!=="string")continue;
+    let u:URL;try{u=new URL(item.url);}catch{continue;}if(u.protocol!=="https:"||u.username||u.password)continue;
+    const evidence=item.content.slice(0,4000);const title=String(item.title??"").slice(0,300);
+    const numbers=(title+" "+evidence+" "+u.pathname).match(/\b\d{8,14}\b/g)||[];
+    const exact=numbers.some(n=>canonical(n)===k);
+    const named=!!primaryId&&candidateIdentityMatch(title,primaryId); const related=!!primaryId&&candidateIdentityMatch(title+" "+evidence,primaryId);
+    if(!exact&&!named&&!related)continue;
+    web_candidates.push({url:u.href.slice(0,2000),title,evidence,match_type:exact?"exact_barcode_unreviewed":named?"name_brand_unreviewed":"related_unreviewed"});
+   }status.web_search=web_candidates.length?"candidates_unreviewed":"no_matching_candidates";}
+  }catch{status.web_search="unavailable";}
+ }
+ web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
+ return {products,status,web_candidates,web_search_identity:primaryId};
+}
+Deno.serve(async req=>{if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const code=new URL(req.url).searchParams.get("barcode")??"";const k=canonical(code);if(!k)return reply({error:"Invalid barcode"},400);const now=Date.now();const old=cache.get(k);if(old&&old.expires>now)return reply(old.body);if(pending.has(k))return reply(await pending.get(k));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=lookup(code);pending.set(k,task);try{const body=await task;if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(k,{expires:now+300000,body});return reply(body);}finally{pending.delete(k);}});
