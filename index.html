@@ -3416,22 +3416,54 @@ function vvPSNameMatch(row,query){
  const q=vvPSCanonical(query),n=vvPSCanonical(row?.product_name),brand=vvPSCanonical(row?.brand);
  if(!q||!n)return false;
  const phrase=(a,b)=>(" "+a+" ").includes(" "+b+" ");
- if(!q.split(" ").every(w=>phrase(brand+" "+n,w)))return false; if(q.includes("burger")&&!phrase(n,"burger"))return false;
+ const combined=brand+" "+n;
+ if(q.includes("beyond meat")&&q.includes("burger")){
+  if(!phrase(combined,"beyond")||!phrase(combined,"meat"))return false;
+  if(!(phrase(n,"burger")||phrase(n,"patty")||phrase(n,"hamburger")))return false;
+ }else{
+  if(!q.split(" ").every(w=>phrase(combined,w)))return false;
+  if(q.includes("burger")&&!(phrase(n,"burger")||phrase(n,"patty")||phrase(n,"hamburger")))return false;
+ }
  const wanted=q.split(" ").pop();
  if(wanted==="cheese"&&!/\bcream cheese\b/.test(q)&&/\bcream cheese\b/.test(n))return false;
  if(wanted==="butter"&&!/\b(?:peanut|almond|cashew|cocoa|shea|sunflower) butter\b/.test(q)&&/\b(?:peanut|almond|cashew|cocoa|shea|sunflower) butter\b/.test(n))return false;
  if(wanted==="soda"&&/\b(?:candy|gummies|syrup|extract|flavoring|flavouring|lip balm|shampoo)\b/.test(n))return false;
+ if(q.includes("orange soda")&&!(phrase(n,"orange")&&phrase(n,"soda")))return false;
+ if(q.includes("potato chip")&&!(phrase(n,"potato")&&phrase(n,"chip")))return false;
  if(wanted==="stuffing"&&/\b(?:toy|pillow|cushion|craft|filling fiber)\b/.test(n))return false;
  if(!/\b(?:dog|cat|pet)\b/.test(q)&&/\b(?:dog food|cat food|pet food|dog treats|cat treats)\b/.test(n))return false;
  return true;
 }
+const vvPSSearchEnglish=/\b(?:water|salt|sugar|vinegar|tomato(?:es)?|spices?|flou?r|wheat|rice|corn|maize|oat[s]?|soy[a]?|soybeans?|oil|starch|potato(?:es)?|fruit|vegetable[s]?|pepper[s]?|onion[s]?|garlic|yeast|extract|acid|sodium|potassium|calcium|magnesium|carbon dioxide|carbonation|minerals?|flavou?rs?|flavou?ring|gum|lecithin|protein|fiber|fibre|syrup|molasses|cocoa|chocolate|coffee|tea|coconut|almond[s]?|cashew[s]?|peanut[s]?|beans?|lentils?|peas?|palm|konjac|shirataki|semolina|durum|tamarind|dates?|raisins?|apples?|lemon|lime|orange|berries|mustard|paprika|turmeric|cumin|coriander|ginger|celery|carrot[s]?|basil|oregano|cinnamon|vanilla|pectin|agar|seaweed|mushrooms?|seeds?|nuts?|vitamins?|bicarbonate|chloride|sulphate|sulfate|aspartame|sucralose|dextrose|glucose|fructose|maltodextrin|malt|inulin|oligosaccharides|sorbate|benzoate|citrate|lactate|lactic|malic|citric|ascorbic|tocopherol[s]?|silicon dioxide|colour[s]?|color[s]?|hummus|chickpeas?|tahini|mango|puree|live|active|cultures?|lichen|microbial|enzymes?|vegan|plant[ -]derived|plant[ -]based|diglycerides?|monoglycerides?|butter|cheese|quinoa|tofu|tempeh|seitan|methylcellulose|carrageenan|beta[ -]?carotene|annatto|pomegranate|concentrate|breading|tricalcium|phosphate|pyrophosphate|tetrasodium|transglutaminase|nisin|organic|natural|gluten|vital|modified|tapioca|alginate|casing|faba|fava|mung|edamame|miso|tamari|xanthan|guar|gellan|locust|nutritional|rosemary|smoke|curry|chili|chilli|jalapeno|chia|millet|sorghum|buckwheat|spelt|amaranth|cacao|carob|nutmeg|clove|cardamom|mint|peppermint|thyme|sage|parsley|cilantro|dill|chive|fennel|anise|beetroot|spinach|kale|broccoli|cauliflower|cabbage|zucchini|squash|pumpkin|cucumber|citrus|grapefruit|pear|peach|plum|apricot|fig|prune|cherry|grape|cranberry|blackberry|pecan|pistachio|macadamia|expeller|pressed|refined|filtered|purified|distilled|kosher|iodized|sea|herbs|seasoning|extractives|crumbs|batter|sauce|broth|stock|paste|pulp|peel|zest|shortening|margarine|baking|acetate|gluconate|propionate|metabisulfite|bisulfite|oxide|hydroxide|carbonate|cyanocobalamin|methylcobalamin|thiamin|riboflavin|folate|folic|niacin|iron|zinc|dehydrated|hydroxypropyl|hypromellose|hpmc|pullulan|microcrystalline|silicon|dioxide|ergocalciferol|algal|algae|omega|dha|epa|tocopherol|ascorbate|biotin|pantothenate|pyridoxine|cobalamin|selenomethionine|cholecalciferol|capsule|capsules|softgel|tablet|hull|tartaric|fumaric|acetic|agave|maple|stevia|monk|erythritol|xylitol|allulose|sucrose|maltose|carrageenan|agar|spirulina|chlorella|kelp|nori|kombu|wakame|dulse|shiitake|porcini|truffle|isolate|style|dairy|meatless|plant|based|free|classic|smoked|roasted|herbs?|spice|spices|grain|whole|enriched|unbleached|bleached|brine|soybean|canola|sunflower|safflower|pea|rice|oat|wheat|barley|rye|corn|potato|yam|cassava|arrowroot|lentil|bean|curd|lemon|lime|orange|apple|berry|banana|barley|rye|flax|hemp|sesame|sunflower|safflower|rapeseed|canola|olive[s]?|avocado|banana[s]?|pineapple|strawberr(?:y|ies)|raspberr(?:y|ies)|blueberr(?:y|ies))\b/i;
+function vvPSIngredientEvidence(row){
+ const raw=String(row?.ingredients||"");
+ const label=parseIngredients(raw),code=String(row?.barcode||"").trim(),name=clean(row?.product_name),brand=clean(row?.brand);
+ if(!vvGs1Key(code)||!name||!brand||vvGenericIdentity(name)||!quality(label)||vvLabelMissing.test(raw)||raw.length>3500||/\[\s*(?:unreadable|illegible|unknown)\s*\]|\.{3}|…|[,;]\s*$/i.test(raw))return false;
+ if(vvLookupAnimalEvidence(code,raw,row,null,null)||readVerified(code)?.status==="Not Vegan"||vvDefiniteCarmine(raw))return false;
+ // Imported source metadata is insufficient by itself. Reject surrounding marketing and obvious incomplete prepared foods.
+ if(/\b(?:the future of|join us|learn more|go beyond|per serving|follow us|if purchased|new breed of|visit our|nutrition facts|daily value|protein per serving)\b/i.test(label))return false;
+ if(vvUntrustedFoodIssue(name,raw))return false;
+ const parts=label.replace(/[。.;；]+$/,"").split(/[,;、，；]/).map(x=>x.trim()).filter(Boolean);
+ if(parts.length===1&&/\b(?:burger|patty|patties|sausage|meatballs?|nuggets?|tenders?|strips?|jerky|chicken|steak|prepared|breaded|sandwich|meal|sauce|stuffing|chips?|crackers?)\b/i.test(name))return false;
+ if(classify(raw).status!=="Vegan")return false;
+ if(vvLabelAnimal.test(stripPlant(label)))return false;
+ // The trusted US USDA list and explicitly verified primary records may include technical terms; OFF language metadata is often incorrect.
+ const trusted=row._vvSource==="USDA FoodData Central"||(!row._vvBulk&&normalizedStatus(row.vegan_status)==="Vegan"&&!/^External exact-barcode ingredient screening/i.test(clean(row.vegan_reason)));
+ if(!trusted){
+  if(vvLabelScreen(raw))return true;
+  if(/[^\x00-\x7F\u00A0-\u024F\u2000-\u206F\u20AC\u2122]/.test(label)||!vvPSSearchEnglish.test(label)||parts.some(p=>/[a-z]{3}/i.test(p)&&!vvPSSearchEnglish.test(p)&&!/^e\s*\d{3}[a-z]?$/i.test(p)))return false;
+ }else if(!vvPSSearchEnglish.test(label)||/[^\x00-\x7F\u00A0-\u024F\u2000-\u206F\u20AC\u2122]/.test(label))return false;
+ return true;
+}
 function vvPSEvidence(row){
- if(normalizedStatus(row?.vegan_status)!=="Vegan"||!valid(row.barcode)||!clean(row.brand)||vvGenericIdentity(row.product_name))return "";
- const raw=String(row.ingredients||"");
- if(vvLookupAnimalEvidence(row.barcode,raw,row,null,null)||readVerified(row.barcode)?.status==="Not Vegan")return "";
- if(vvCertSaved(row,row.barcode,row.product_name,raw)?.status==="Vegan")return "Exact-product certification";
- if(!quality(parseIngredients(raw))||vvUntrustedFoodIssue(row.product_name,raw)||!vvLabelScreen(raw)||vvAltHasAnimalEvidence({name:row.product_name}))return "";
- return "Ingredient evidence";
+ if(!row||row.verification_state==="identity_only"||row._vvIdentityOnly||(!row._vvBulk&&normalizedStatus(row.vegan_status)!=="Vegan"))return "";
+ const code=String(row.barcode||"").trim(),raw=String(row.ingredients||""),name=clean(row.product_name),brand=clean(row.brand);
+ if(!vvGs1Key(code)||!brand||vvGenericIdentity(name)||vvLookupAnimalEvidence(code,raw,row,null,null)||readVerified(code)?.status==="Not Vegan")return "";
+ if(!row._vvBulk&&vvCertSaved(row,code,name,raw)?.status==="Vegan")return "Exact-product certification";
+ const knownPlantBrand=/^(?:beyond meat|tofurky|field roast|gardein|daring|lightlife|impossible foods?|violife|daiya|miyoko['’]?s|kite hill|follow your heart|oatly|alpro|earth balance|so delicious)$/i.test(brand);
+ if(vvAltAnimalIdentity(name)||vvIdentityEvidence(name)?.status==="Not Vegan"||(!knownPlantBrand&&vvAltAnimalNamedFood(name)))return "";
+ if(!vvPSIngredientEvidence(row))return "";
+ return row._vvBulk?"Catalog ingredient evidence":"Ingredient evidence";
 }
 
 const vvPSAllergenRules={
@@ -3492,9 +3524,11 @@ let vvPSRun=0,vvPSRecognition=null;
 function vvPSStatus(msg){const e=$("vvPSNote");e.hidden=!msg;e.textContent=msg;}
 function vvPSRender(rows,q,filters){
  const target=$("vvPSResults");target.replaceChildren();const seen=new Set();
+ const conflicts=new Set(rows.filter(r=>normalizedStatus(r.vegan_status)==="Not Vegan"||classify(r.ingredients||"").status==="Not Vegan").map(r=>vvGs1Key(r.barcode)).filter(Boolean));
  for(const row of rows){
+  if(conflicts.has(vvGs1Key(row.barcode)))continue;
   if(!vvPSNameMatch(row,q)||!vvPSFilterMatches(row,filters))continue;let evidence="";try{evidence=vvPSEvidence(row);}catch{continue;}if(!evidence)continue;
-  const code=digits(row.barcode).padStart(14,"0");if(seen.has(code))continue;seen.add(code);
+  const code=vvGs1Key(row.barcode);if(!code)continue;if(seen.has(code))continue;seen.add(code);
   const card=document.createElement("article");card.className="vvPSProduct";
   const title=document.createElement("strong");title.textContent=row.product_name;
   const brand=document.createElement("p");brand.textContent=row.brand+" · "+row.barcode;
@@ -3510,20 +3544,56 @@ function vvPSRender(rows,q,filters){
 async function vvPSSearch(){
  const q=clean($("vvPSQuery").value),filters=vvPSSelectedFilters(),run=++vvPSRun,button=$("vvPSSubmit");$("vvPSResults").replaceChildren();
  if(vvPSNormalize(q).length<2){button.disabled=false;vvPSStatus("Enter or say a product name.");return;}
- button.disabled=true;vvPSStatus("Searching Verified Vegan…");
+ button.disabled=true;vvPSStatus("Searching Verified Vegan and imported catalogs…");
  try{
-  const words=vvPSCanonical(q).split(" ").filter(Boolean);
-  const variants=w=>w==="burger"?["burger","hamburger"]:w==="patty"?["patty","patties"]:[w];
-  const clauses=words.map(w=>"or("+variants(w).flatMap(v=>["brand.ilike.*"+v+"*","product_name.ilike.*"+v+"*"]).join(",")+")");
-  const params=new URLSearchParams({select:"barcode,brand,product_name,ingredients,vegan_status,vegan_reason",vegan_status:"eq.Vegan",and:"("+clauses.join(",")+")",order:"barcode.asc",limit:"200"});
-  const data=await request("/rest/v1/products?"+params.toString());
+  const words=[...new Set(vvPSCanonical(q).split(" ").filter(Boolean))];
+  if(words.length>12||q.length>150){vvPSStatus("Please enter a shorter product or brand name.");return;}
+  const variants=w=>w==="burger"?["burger","hamburger","patty","patties"]:w==="patty"?["patty","patties"]:w==="chip"?["chip","chips"]:w==="sausage"?["sausage","sausages"]:[w];
+  const clauses=(name)=>words.map(w=>"or("+variants(w).flatMap(v=>["brand.ilike.*"+v+"*",name+".ilike.*"+v+"*"]).join(",")+")");
+  const requestSource=async(table,name,select,limit)=>{
+   const params=new URLSearchParams({select,and:"("+clauses(name).join(",")+")",order:table==="products"?"barcode.asc":"code.asc,country.asc",limit:String(limit)});
+   const data=await request("/rest/v1/"+table+"?"+params.toString());
+   if(!Array.isArray(data))throw Error("Invalid catalog response");
+   return data;
+  };
+  const results=await Promise.allSettled([
+   requestSource("products","product_name","barcode,brand,product_name,ingredients,vegan_status,vegan_reason,image_url",200),
+   requestSource("vv_bulk_usda","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250),
+   requestSource("vv_bulk_off","name","code,name,brand,ingredients,country,image,product_type,label_language,url",250)
+  ]);
   if(run!==vvPSRun)return;
-  if(!Array.isArray(data))throw Error("Invalid search response");
-  vvPSRender(data,q,filters);
-  if(data.length===200)$("vvPSNote").textContent+=" Showing up to 200 matching candidates; refine your search for more specific results.";
+  let combined=[],errors=0,limited=false;
+  for(let i=0;i<results.length;i++){
+   const res=results[i];if(res.status!=="fulfilled"){errors++;continue;}
+   limited||=res.value.length===(i===0?200:250);
+   if(i===0){combined.push(...res.value);continue;}
+   for(const r of res.value){
+    if(r.product_type!=="food"||r.label_language!=="en")continue;
+    combined.push({barcode:r.code,brand:r.brand,product_name:r.name,ingredients:r.ingredients,image_url:r.image,vegan_status:"Needs Verification",vegan_reason:"",_vvBulk:true,_vvSource:i===1?"USDA FoodData Central":"Open Food Facts"});
+   }
+  }
+  if(errors===3)throw Error("All catalog sources unavailable");
+  // Verify primary status for imported candidates by exact barcode variants; prevent hidden known Not Vegan records.
+  const imported=combined.filter(r=>r._vvBulk&&vvPSNameMatch(r,q)&&vvPSEvidence(r));
+  const codes=[...new Set(imported.flatMap(r=>variantsForProduct(r.barcode)))];
+  const conflicts=new Set();
+  if(codes.length){
+   const batches=[];for(let i=0;i<codes.length;i+=80)batches.push(codes.slice(i,i+80));
+   const reviews=await Promise.allSettled(batches.map(batch=>request("/rest/v1/products?"+new URLSearchParams({select:"barcode,vegan_status,ingredients",barcode:"in.("+batch.join(",")+")",limit:"1000"}).toString())));
+   if(run!==vvPSRun)return;
+   if(reviews.some(r=>r.status!=="fulfilled"||!Array.isArray(r.value))){errors++;combined=combined.filter(r=>!r._vvBulk);}
+   else{
+    for(const review of reviews)for(const r of review.value)if(normalizedStatus(r.vegan_status)==="Not Vegan"||classify(r.ingredients||"").status==="Not Vegan")conflicts.add(vvGs1Key(r.barcode));
+    combined=combined.filter(r=>!conflicts.has(vvGs1Key(r.barcode)));
+   }
+  }
+  vvPSRender(combined,q,filters);
+  if(errors)$("vvPSNote").textContent+=" Some catalog sources were unavailable; results may be incomplete.";
+  if(limited)$("vvPSNote").textContent+=" Results are limited to the first candidates; refine your query for more specific products.";
  }catch{if(run===vvPSRun)vvPSStatus("Search is temporarily unavailable. Please try again.");}
  finally{if(run===vvPSRun)button.disabled=false;}
 }
+function variantsForProduct(code){return variants(String(code||"")).filter(x=>/^\d{8,14}$/.test(x));}
 $("vvPSForm").addEventListener("submit",e=>{e.preventDefault();void vvPSSearch();});
 $("vvPSFilterTabs").addEventListener("change",()=>{++vvPSRun;$("vvPSSubmit").disabled=false;$("vvPSResults").replaceChildren();vvPSStatus("Filters updated. Scan a barcode or search for a product.");});
 $("vvPSMic").addEventListener("click",()=>{
