@@ -3868,8 +3868,9 @@ function vvPSAssessAllergens(raw,extra=""){
 function vvPSAppendAllergenWarnings(target,assessment){
  const warnings=[];
  for(const [key,v] of Object.entries(assessment.results)){if(v.present)warnings.push("Contains "+vvPSAllergenLabels[key]+".");}
- if(assessment.cross)warnings.push("Contains lupin. People with peanut allergies may also react to lupin.");
- if(assessment.advisory)warnings.push("Cross-contact / label notice: "+assessment.advisory);
+ if(assessment.cross)warnings.push("People with peanut allergies may also react to lupin.");
+ const advisory=assessment.advisory.split(/\s*\|\s*/).filter(t=>!/^\s*may\s+(?:also\s+)?contain\s*:?\s*(?:not listed|unknown|not provided|not available|not specified|n\/a|none listed)\s*[.]?\s*$/i.test(t)).join(" | ");
+ if(advisory)warnings.push("Cross-contact / label notice: "+advisory);
  if(!warnings.length)return false;
  const heading=document.createElement("strong");heading.textContent="⚠️ ALLERGEN WARNINGS";heading.style.color="#b91c1c";target.append(heading);
  for(const warning of warnings){const p=document.createElement("p");p.textContent="⚠️ "+warning;p.style.cssText="color:#b91c1c;font-weight:700;background:#fff1f2;padding:6px;border-radius:6px";target.append(p);}
