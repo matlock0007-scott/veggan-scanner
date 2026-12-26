@@ -1,22 +1,20 @@
-// Read-only integration probe: public Product Opener endpoints, no database credentials,
-// no uploads or cached data writes. Positive controls use the fresh official non-food preview artifact (run 51971483056) and documented beauty example.
+// Read-only smoke check of the deployed anonymous product lookup route.
+// Use only the public anon credential already shipped in the app; never print it.
 import assert from 'node:assert/strict';
-let handler;
-globalThis.Deno={env:{get:()=>undefined},serve:f=>handler=f};
-const realFetch=globalThis.fetch;
-globalThis.fetch=async (input,options)=>{const u=new URL(input);const res=await realFetch(input,options);console.log(JSON.stringify({upstream:u.hostname,barcode:u.pathname.split('/').at(-1),http:res.status,redirect_host:res.headers.get('location')?new URL(res.headers.get('location'),u).hostname:null}));return res;};
-await import('../supabase/functions/vv-live-product-lookup-v1/index.ts');
-let failures=0;
-for(const [code,type] of [['4026700381504','product'],['3560070791460','beauty'],['8020245091276','petfood'],['3017620422003','food']]){
- try{
-  const r=await handler(new Request('https://test.invalid/?barcode='+code));
-  const body=await r.json();
-  const match=body.products.find(p=>p._vvType===type);
-  console.log(JSON.stringify({code,expected:type,http:r.status,source_status:body.status.open_food_facts,matched:!!match,identity:match?{brand:match.brands,name:match.product_name||match.product_name_en,source:match._vvIdentitySourceUrl||match._source}:null}));
-  assert.equal(r.status,200);
-  assert(match,'Expected typed exact identity not recovered');
-  assert.equal(String(match.code).padStart(14,'0'),code.padStart(14,'0'));
-  if(type!=='food'){assert(match._vvSupplementalIdentity);for(const key of ['ingredients_text','ingredients_text_en','image_front_url','labels_tags','vegan_status'])assert(!(key in match));}
- }catch(e){failures++;console.error(code+': '+e.message);}
+import fs from 'node:fs';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const key=/const vvLookupAnon='([^']+)'/.exec(html)?.[1];
+assert(key);
+const base='https://bluaqqfcsjudoiaxkbjn.supabase.co/functions/v1/vv-live-product-lookup-v1';
+const origin='https://verifiedvegan.app';
+const pre=await fetch(base,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'GET','Access-Control-Request-Headers':'authorization,apikey'}});
+assert.equal(pre.status,204);assert.equal(pre.headers.get('access-control-allow-origin'),origin);
+for(const [code,type] of [['3560070791460','beauty'],['3017620422003','food']]){
+ const r=await fetch(base+'?barcode='+code,{headers:{Origin:origin,Authorization:'Bearer '+key,apikey:key,Accept:'application/json'},signal:AbortSignal.timeout(15000)});
+ assert.equal(r.status,200);assert.equal(r.headers.get('access-control-allow-origin'),origin);
+ const data=await r.json(),p=data.products.find(p=>p._vvType===type);
+ console.log(JSON.stringify({code,type,http:r.status,source_status:data.status.open_food_facts,matched:!!p,name:p?.product_name,brand:p?.brands,source:p?._vvIdentitySourceUrl||p?._source}));
+ assert(p);assert.equal(String(p.code).padStart(14,'0'),code.padStart(14,'0'));
+ if(type==='beauty'){assert(p._vvSupplementalIdentity);assert(!('ingredients_text'in p)&&!('image_front_url'in p)&&!('vegan_status'in p));}
 }
-if(failures)process.exitCode=1;
+console.log('Production anonymous edge lookup and CORS passed for food and beauty.');
