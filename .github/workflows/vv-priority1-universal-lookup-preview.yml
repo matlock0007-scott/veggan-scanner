@@ -1,0 +1,33 @@
+name: Verified Vegan universal lookup preview (read-only)
+'on':
+  push:
+    branches: [vv-priority1-universal-lookup-preview]
+    paths:
+      - '.github/workflows/vv-priority1-universal-lookup-preview.yml'
+      - 'supabase/functions/vv-live-product-lookup-v1/index.ts'
+      - 'scripts/vv_probe_universal_lookup.mjs'
+      - 'scripts/vv_test_tara_universal_lookup.mjs'
+      - 'index.html'
+permissions:
+  contents: read
+concurrency:
+  group: vv-priority1-universal-lookup-preview
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Mocked backend and client regressions
+        run: |
+          node scripts/test-live-lookup-cors.mjs
+          node scripts/vv_test_tara_universal_lookup.mjs
+          node scripts/vv_test_tara_classifier.mjs
+          node scripts/vv_test_tara_integration.mjs
+      - name: Exact public Product Opener live API probe
+        run: node scripts/vv_probe_universal_lookup.mjs
