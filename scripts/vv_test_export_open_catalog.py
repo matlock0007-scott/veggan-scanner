@@ -29,7 +29,16 @@ class TestExport(unittest.TestCase):
         self.assertEqual(p["or"],"(code.gt.00000000000017,and(code.eq.00000000000017,country.gt.en:a))")
         self.assertEqual(p["order"],"code.asc,country.asc")
         self.assertEqual(page_params("vv_catalog_identity",("00000000000017",))["code"],"gt.00000000000017")
-        self.assertEqual(set(TABLES),{"vv_bulk_off","vv_catalog_identity","vv_catalog_identity_photo"})
+        self.assertEqual(set(TABLES),{"vv_bulk_off","vv_catalog_identity","vv_catalog_identity_photo","vv_live_open_evidence"})
+    def test_saved_evidence_public_export(self):
+        p=page_params("vv_live_open_evidence",("00000000000017",),2)
+        self.assertEqual(p["code"],"gt.00000000000017")
+        self.assertEqual(p["order"],"code.asc")
+        self.assertEqual(p["limit"],"2")
+        for field in ("ingredients_text","photo_url","source_url","screen_status","screen_version","conflict"):
+            self.assertIn(field,p["select"].split(","))
+        rows=[{"code":"00000000000017","screen_status":"Needs Verification"},{"code":"00000000000024","screen_status":"Not Vegan"}]
+        self.assertEqual(list(export_rows("vv_live_open_evidence",lambda t,c,l:[r for r in rows if c is None or key_of(t,r)>c][:1],lambda _:None)),rows)
     def test_bad_cursor_and_unlisted_table(self):
         for cursor in [("abc","en:a"),("00000000000017","en:a),and(foo")]:
             with self.assertRaises(ValueError):
