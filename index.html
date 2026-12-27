@@ -4233,7 +4233,7 @@ function vvPSAssessAllergens(raw,extra="",alternate=""){
  const results={};
  for(const [key,rule] of Object.entries(vvPSAllergenRules)){
   const cleanClaim=t=>String(t).replace(new RegExp(rule.claim.source,"gi")," ");
-  let actual=cleanClaim(actualLabel);
+  let actual=cleanClaim((key==="milk"||key==="egg"||key==="shellfish")?stripPlant(actualLabel):actualLabel);
   if(key==="milk"||key==="egg"||key==="shellfish")actual=stripPlant(actual);
   const present=rule.ingredient.test(actual);
   const possible=rule.ingredient.test(cleanClaim(advisory));
