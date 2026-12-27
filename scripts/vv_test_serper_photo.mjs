@@ -49,7 +49,7 @@ globalThis.fetch=async(input,init={})=>{
   return Response.json({product:source});
  }
  assert.equal(u.hostname,'google.serper.dev');assert.equal(u.pathname,'/images');assert.equal(init.headers['X-API-KEY'],'fixture-key');assert.equal(init.redirect,'error');calls++;
- const q=JSON.parse(init.body).q;assert(q.includes('"'+current+'"'));assert(q.includes(ids[0].name));assert(!q.includes('fixture-key'));
+ const q=JSON.parse(init.body).q;assert.equal(q,'"'+current+'"');assert.deepEqual(JSON.parse(init.body),{q});
  if(mode==='rate')return new Response(null,{status:429});
  if(mode==='auth')return new Response(null,{status:401});
  if(mode==='none')return Response.json({images:[{link:'https://site.test/item/'+other,imageUrl:'https://site.test/photo.jpg',title:other}]});

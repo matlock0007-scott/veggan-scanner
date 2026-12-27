@@ -31,7 +31,7 @@ globalThis.fetch=async(input,init={})=>{
  }
  if(u.hostname==='world.openbeautyfacts.org')return Response.json({product:{code:current,product_type:'beauty',brands:'Fixture',product_name:'Fixture soap',ingredients_text:'Water, sodium cocoate',lang:'en'}});
  assert.equal(u.hostname,'google.serper.dev');calls++;assert.equal(init.headers['X-API-KEY'],'fixture-key');assert.equal(init.redirect,'error');
- const q=JSON.parse(init.body).q;assert(q.includes('"'+current+'"'));assert(!q.includes('fixture-key'));
+ const q=JSON.parse(init.body).q;assert.equal(q,'"'+current+'"');assert.deepEqual(JSON.parse(init.body),{q});
  if(mode==='rate')return new Response(null,{status:429});
  if(mode==='none')return Response.json({organic:[{link:'https://unrelated.test/product/4006381333931',snippet:'vegan'}]});
  if(mode==='recover')return Response.json({organic:[{link:'https://world.openbeautyfacts.org/product/'+current, title:'Fixture soap'}]});

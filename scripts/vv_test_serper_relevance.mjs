@@ -22,11 +22,10 @@ globalThis.fetch=async(input,init={})=>{
   return new Response(null,{status:404});
  }
  assert.equal(u.hostname,'google.serper.dev');calls++;
- const q=JSON.parse(init.body).q;assert(q.includes('"'+current+'"'));assert(q.includes('-site:github.com'));
+ const q=JSON.parse(init.body).q;assert.equal(q,'"'+current+'"');assert.deepEqual(JSON.parse(init.body),{q});
  const noisy=docs.map(link=>({link,title:'Barcode '+current,snippet:'Carrefour Solution dentaire active anti plaque '+current}));
  if(mode==='known'){
-  assert(q.includes('Carrefour Solution dentaire active anti plaque'));
-  return Response.json({organic:[...noisy,{link:correct,title:'Solution dentaire active anti plaque Carrefour',snippet:actual},{link:'https://example.test/item/'+current,title:'Carrefour toothpaste',snippet:current},{link:'https://example.test/unrelated',title:'Unrelated',snippet:current}]});
+   return Response.json({organic:[...noisy,{link:correct,title:'Solution dentaire active anti plaque Carrefour',snippet:actual},{link:'https://example.test/item/'+current,title:'Carrefour toothpaste',snippet:current},{link:'https://example.test/unrelated',title:'Unrelated',snippet:current}]});
  }
  return Response.json({organic:[...noisy,{link:'https://example.test/unrelated',title:'Unrelated',snippet:current},{link:'https://world.openfoodfacts.org/product/'+current,title:'Fixture beans'}]});
 };
@@ -35,4 +34,4 @@ async function lookup(m,c){mode=m;current=c;const r=await handler(new Request('h
 let b=await lookup('known',actual);assert.deepEqual(b.web_candidates.map(x=>x.url),[correct]);assert.deepEqual(finished[0],[correct]);assert.equal(saved.length,0);
 b=await lookup('cached',barcode(21));assert.equal(b.status.serper,'already_attempted');assert.deepEqual(b.web_candidates,[]);assert.equal(calls,1);
 b=await lookup('recover',barcode(22));assert.equal(b.web_candidates.length,1);assert.equal(saved.length,1);assert.equal(saved[0].code,current.padStart(14,'0'));assert.equal(saved[0].ingredients_text,'Beans, water, salt');assert.equal(saved[0].screen_status,'Vegan');assert.equal(calls,2);
-console.log('PASS: real technical false positives rejected; known identity query; variant mismatch rejected; cache deduplication; snippet-only rejection; exact open food evidence recovery');
+console.log('PASS: real technical false positives rejected; quoted barcode query with separate identity validation; variant mismatch rejected; cache deduplication; snippet-only rejection; exact open food evidence recovery');

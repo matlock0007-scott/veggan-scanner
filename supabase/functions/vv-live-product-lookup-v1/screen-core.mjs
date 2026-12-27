@@ -4,6 +4,8 @@ const clean=s=>String(s??'').replace(/\s+/g,' ').trim();
 const animalRules=[['Coral or animal-derived minerals',/\b(?:coral(?: calcium| powder| minerals?)?|marine coral|oyster shell(?: calcium)?|eggshell(?: calcium)?|bone meal|bone calcium|hydroxyapatite from bone)\b/i],['Other animal-derived ingredients',/\b(?:lanolin|krill oil|fishmeal|animal digest|sodium tallowate|cera flava)\b/i],['Milk or dairy',/\b(?:milk|colostrum|whey|casein|caseinate|lactose|buttermilk|cheese|yogurt|yoghurt|ghee|milkfat|milk fat|milk solids|cream|butter|dairy|custard)\b/i],['Egg',/\b(?:egg|eggs|albumen|ovalbumin|egg whites?|egg yolks?)\b/i],['Honey or bee products',/\b(?:honey|royal jelly|propolis|beeswax|cera alba|e901)\b/i],['Gelatin',/\b(?:gelatin|gelatine|isinglass)\b/i],['Carmine or cochineal',/\b(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)\b/i],['Shellac',/\b(?:shellac|confectioner'?s glaze|e904)\b/i],['Animal fat',/\b(?:lard|tallow|suet|duck fat|goose fat|bacon fat)\b/i],['Meat',/\b(?:beef|pork|chicken|turkey|meat broth|bone broth|veal|lamb|bacon|ham)\b/i],['Fish or seafood',/\b(?:fish oil|fish sauce|anchov(?:y|ies)|oyster|shrimp|prawn|crab|lobster|bonito|salmon|tuna|sardines?|clam|mussel)\b/i],['Animal proteins',/\b(?:collagen|keratin|elastin)\b/i]];
 
 function stripPlant(s){return String(s??'').normalize('NFKC')
+ .replace(/\b(?:dairy[ -]free|milk[ -]free|non[ -]dairy|vegan|plant[ -]based|(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower))\s+(?:cream[ -]cheese|sour[ -]cream|ice[ -]cream|milk[ -]chocolate|whipping[ -]cream|whipped[ -]cream|milk|cream|creamer|cheese|butter|yogurt|yoghurt|custard)\b/gi,'plant alternative')
+ .replace(/\b(?:dairy[ -]free|milk[ -]free|non[ -]dairy|vegan|plant[ -]based|(?:almond|oat|soy|soya|coconut|cashew|pea))\s+cream[ -]cheese\b/gi,'plant alternative')
  .replace(/\b(?:egg|eggs|milk|dairy|gelatin|gelatine|honey|lactose)[ -]free\b|\b(?:free from|without|no)\s+(?:added\s+)?(?:eggs?|milk|dairy|gelatin|gelatine|honey|lactose)\b/gi,' ')
  .replace(/\b(?:milk[ -]thistle|eggplant|honeydew|butter beans?|butternut|oyster mushrooms?|cream soda)\b/gi,'plant ingredient')
  .replace(/\b(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio)\s+milk\b/gi,'plant beverage')
@@ -11,7 +13,6 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:cocoa|cacao|shea|peanut|almond|cashew|apple|sunflower)\s+butter\b|\b(?:cream of coconut|creamed coconut)\b/gi,'plant fat')
  .replace(/\bcream of tartar\b/gi,'tartar')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
-
 function vvOriginWarning(raw){
  const names=String(raw??'').normalize('NFKC');
  const source=/\b(?:rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;

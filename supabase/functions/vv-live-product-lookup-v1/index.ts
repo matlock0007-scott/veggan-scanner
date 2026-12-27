@@ -182,6 +182,32 @@ function openEvidenceRow(p:any,raw:any,code:string){
  const time=Number(raw.last_modified_t),modified=Number.isFinite(time)&&time>=946684800&&time*1000<=Date.now()?new Date(time*1000).toISOString():null;
  return {code:id.p_code,name:id.p_name,brand:id.p_brand,product_type:id.p_type,source_url:id.p_source_url,ingredients_text:label?.text||null,label_language:label?.lang||null,photo_url:pic,source_modified_at:modified,allergens_tags:label?tags.allergens_tags:[],traces_tags:label?tags.traces_tags:[],analysis_tags:label?tags.ingredients_analysis_tags:[],screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:RULE_VERSION};
 }
+async function archiveSavedPhoto(code:string):Promise<void>{
+ const k=validGtin(code),url=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!k||!url||!service)return;
+ const headers={apikey:service,Authorization:"Bearer "+service};
+ const res=await fetch(url+"/rest/v1/vv_live_open_evidence?code=eq."+k+"&conflict=eq.false&select=photo_url,photo_license,product_type",{headers,signal:AbortSignal.timeout(2000)});
+ if(!res.ok)return;
+ const row=(await res.json())[0];
+ const pic=exactLicensedPhoto({image_front_url:row?.photo_url},k,row?.product_type);
+ if(!pic||row.photo_license!=="CC BY-SA (Open Food Facts contributors)")return;
+ const path="off-archive/"+k+"/"+new URL(pic).pathname.split("/").at(-1);
+ const target=url+"/storage/v1/object/product-images/"+path;
+ const existing=await fetch(url+"/storage/v1/object/info/product-images/"+path,{headers,signal:AbortSignal.timeout(2000)});
+ if(existing.ok)return; if(existing.status!==404&&existing.status!==400)return;
+ const image=await fetch(pic,{redirect:"error",signal:AbortSignal.timeout(5000)});
+ if(!image.ok||!/^image\/jpeg(?:;|$)/i.test(image.headers.get("content-type")||"")||!image.body)return;
+ const reader=image.body.getReader();const chunks:Uint8Array[]=[];let size=0;
+ try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>512000){await reader.cancel();return;}chunks.push(part.value);}}finally{reader.releaseLock();}
+ const bytes=new Uint8Array(size);let pos=0;for(const chunk of chunks){bytes.set(chunk,pos);pos+=chunk.length;}
+ if(size<4||bytes[0]!==255||bytes[1]!==216||bytes[size-2]!==255||bytes[size-1]!==217)return;
+ const uploaded=await fetch(target,{method:"POST",headers:{...headers,"Content-Type":"image/jpeg","x-upsert":"false"},body:bytes,signal:AbortSignal.timeout(5000)});
+ if(!uploaded.ok&&uploaded.status!==409)console.warn("OFF photo archive upload failed",k,uploaded.status);
+}
+function queueSavedPhoto(code:string){
+ const runtime=(globalThis as any).EdgeRuntime;
+ if(runtime?.waitUntil)runtime.waitUntil(archiveSavedPhoto(code).catch(()=>{}));
+}
 async function saveOpenEvidence(p:any,raw:any,code:string):Promise<string>{
  const row=openEvidenceRow(p,raw,code);
  if(!row)return "no_evidence";
@@ -190,12 +216,16 @@ async function saveOpenEvidence(p:any,raw:any,code:string):Promise<string>{
  try{
   const res=await fetch(url+"/rest/v1/rpc/vv_save_live_open_evidence_v1",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify({p:row}),signal:AbortSignal.timeout(1900)});
   if(!res.ok)return "write_unavailable";
-  const status=await res.json();return typeof status==="string"&&["saved","enriched","already_saved","conflict_held","capacity_hold","invalid_evidence","invalid_source","invalid_label","invalid_photo","invalid_metadata","budget_unavailable","no_evidence"].includes(status)?status:"write_unavailable";
+  const status=await res.json();if(["saved","enriched","already_saved"].includes(status))queueSavedPhoto(code);return typeof status==="string"&&["saved","enriched","already_saved","conflict_held","capacity_hold","invalid_evidence","invalid_source","invalid_label","invalid_photo","invalid_metadata","budget_unavailable","no_evidence"].includes(status)?status:"write_unavailable";
  }catch{return "write_unavailable";}
 }
 // A barcode-only request independently retrieves the original catalog record.
 // No client-provided ingredient, image, or vegan claim is accepted.
 async function lookupEnrichment(code:string){
+ const [off,usda]=await Promise.all([lookupFactsEnrichment(code),lookupUsdaOnly(code)]);
+ return {...off,products:[...off.products,...usda.products],status:{...off.status,...usda.status}};
+}
+async function lookupFactsEnrichment(code:string){
  try{
   const existing=await readSavedFactsIdentity(code);
   const known=existing&&existing._vvType!=="food"?{type:existing._vvType,raw:existing._vvIdentitySourceUrl.split("/").at(-1)||""}:undefined;
@@ -323,10 +353,10 @@ function serperProductCandidate(u:URL,k:string,known:Identity[],title="",snippet
  // No known identity: require the GTIN in the product URL or title, not just a snippet.
  return exactHeadline;
 }
-function serperQuery(code:string,k:string,known:Identity[],purpose:"text"|"photo"){
- const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
- const id=known[0],name=id?serperWords(id.brand+" "+id.name).slice(0,300):"";
- return "("+variants.map(v=>'"'+v+'"').join(" OR ")+")"+(name?" "+name:"")+(purpose==="text"?" ingredients product label":" product packaging photo")+" -site:github.com -site:wiki.openfoodfacts.org";
+function serperQuery(code:string,_k:string,_known:Identity[],_purpose:"text"|"photo"){
+ // Provider support confirmed that only the original GTIN in quotes should be sent.
+ // Keep identity and exact-barcode validation in the response filter, not the query.
+ return '"' + code.trim() + '"';
 }
 
 async function serperDiscovery(code:string,key:string,deadline:number,known:Identity[]=[]):Promise<{status:string,candidates:WebCandidate[]}>{
@@ -344,7 +374,7 @@ async function serperDiscovery(code:string,key:string,deadline:number,known:Iden
   const remaining=deadline-Date.now()-550;
   if(remaining>=500){
    const q=serperQuery(code,k,known,"text");
-   const res=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(Math.min(3500,remaining))});
+   const res=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q}),redirect:"error",signal:AbortSignal.timeout(Math.min(3500,remaining))});
    if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
    else{
     const data=await res.json();const seen=new Set<string>();
@@ -469,7 +499,7 @@ async function lookupSerperPhoto(code:string){
   if(!consistentPhotoIdentity(current)||!current.every(x=>photoNorm(x.name)===photoNorm(ids[0].name)&&photoNorm(x.brand)===photoNorm(ids[0].brand)))return photoStatus("identity_conflict");
   const photoId:Identity={brand:current[0].brand,name:/^winco foods$/i.test(current[0].brand)&&supplement[k]?supplement[k]:current[0].name,source:"exact catalog identity"};
   const q=serperQuery(code,k,[photoId],"photo");
-  const res=await fetch("https://google.serper.dev/images",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(4500)});
+  const res=await fetch("https://google.serper.dev/images",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q}),redirect:"error",signal:AbortSignal.timeout(4500)});
   if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
   else{
    const data=await res.json();const seen=new Set<string>();const trusted:{raw:string,photo:string}[]=[];
@@ -557,4 +587,4 @@ async function lookup(code:string){
  web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
  return {products,status,web_candidates,web_search_identity:primaryId};
 }
-Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda",photoMode=params.get("mode")==="photo";if(!k||((identityMode||enrichMode||usdaMode||photoMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":photoMode?"photo:":"full:")+k;const now=Date.now(),activeCache=photoMode?photoCache:cache,activePending=photoMode?photoPending:pending,activeHits=photoMode?photoHits:hits;const old=activeCache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(activePending.has(cacheKey))return reply(await activePending.get(cacheKey));while(activeHits.length&&activeHits[0]<now-60000)activeHits.shift();if(activeHits.length>=(photoMode?6:12))return reply({error:"Lookup rate limit"},429);activeHits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):photoMode?lookupSerperPhoto(code):lookup(code);activePending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(activeCache.size>=(photoMode?200:500))activeCache.delete(activeCache.keys().next().value!);activeCache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{activePending.delete(cacheKey);}});
+Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda",photoMode=params.get("mode")==="photo";if(!k||((identityMode||enrichMode||usdaMode||photoMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":photoMode?"photo:":"full:")+k;if(validGtin(code))queueSavedPhoto(code);const now=Date.now(),activeCache=photoMode?photoCache:cache,activePending=photoMode?photoPending:pending,activeHits=photoMode?photoHits:hits;const old=activeCache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(activePending.has(cacheKey))return reply(await activePending.get(cacheKey));while(activeHits.length&&activeHits[0]<now-60000)activeHits.shift();if(activeHits.length>=(photoMode?6:12))return reply({error:"Lookup rate limit"},429);activeHits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):photoMode?lookupSerperPhoto(code):lookup(code);activePending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(activeCache.size>=(photoMode?200:500))activeCache.delete(activeCache.keys().next().value!);activeCache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{activePending.delete(cacheKey);}});
