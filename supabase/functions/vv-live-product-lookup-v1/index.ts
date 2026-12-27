@@ -204,11 +204,74 @@ async function lookupEnrichment(code:string){
  }catch{return {products:[],status:{open_food_facts:"unavailable",persistence:"write_unavailable",enrichment:"write_unavailable"},web_candidates:[]};}
 }
 
+
+const usdaSource=(id:unknown)=>"https://fdc.nal.usda.gov/food-details/"+String(id)+"/nutrients";
+function validUsda(f:any,code:string){
+ const key=validGtin(code);
+ return !!(key&&typeof f?.gtinUpc==="string"&&validGtin(f.gtinUpc)===key&&canonical(f.gtinUpc)===key&&/^[1-9][0-9]{0,8}$/.test(String(f.fdcId))&&typeof f.description==="string"&&typeof(f.brandName||f.brandOwner)==="string"&&(!f.dataType||f.dataType==="Branded"));
+}
+async function knownUsdaId(code:string){
+ const key=validGtin(code),url=Deno.env.get("SUPABASE_URL"),anon=Deno.env.get("SUPABASE_ANON_KEY");
+ if(!key||!url||!anon)return null;
+ try{
+  const variants=[...new Set([code,key,...[8,12,13].filter(n=>key.slice(0,14-n).split("").every(c=>c==="0")).map(n=>key.slice(-n))])];
+  const u=new URL(url+"/rest/v1/vv_bulk_usda");u.searchParams.set("select","code,url");u.searchParams.set("code","in.("+variants.join(",")+")");u.searchParams.set("limit","10");
+  const res=await fetch(u,{headers:{apikey:anon,Authorization:"Bearer "+anon},signal:AbortSignal.timeout(900)});if(!res.ok)return null;
+  const rows=await res.json();if(!Array.isArray(rows)||rows.length>=10)return null;
+  const ids=new Set(rows.filter(x=>validGtin(x.code)===key).map(x=>/^https:\/\/fdc\.nal\.usda\.gov\/food-details\/([1-9]\d{0,8})\/nutrients$/.exec(x.url||"")?.[1]).filter(Boolean));
+  return ids.size===1?[...ids][0]:null;
+ }catch{return null;}
+}
+async function fetchUsdaExact(code:string,apiKey:string){
+ const key=validGtin(code);if(!key)return {status:"invalid_gtin",food:null};
+ const id=await knownUsdaId(code);
+ if(id)try{
+  const f=await get("https://api.nal.usda.gov/fdc/v1/food/"+id+"?api_key="+encodeURIComponent(apiKey));
+  if(validUsda(f,code)&&String(f.fdcId)===id)return {status:"match_known_record",food:f};
+ }catch{}
+ const variants=[...new Set([code,key,...[12,13].filter(n=>key.slice(0,14-n).split("").every(c=>c==="0")).map(n=>key.slice(-n))])];
+ const results=await Promise.allSettled(variants.map(query=>get("https://api.nal.usda.gov/fdc/v1/foods/search?api_key="+encodeURIComponent(apiKey),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,dataType:["Branded"],pageSize:50})})));
+ if(results.every(r=>r.status==="rejected"))return {status:"unavailable",food:null};
+ const matches=Array.from(new Map<number,any>(results.flatMap(r=>r.status==="fulfilled"?(r.value?.foods??[]):[]).filter((f:any)=>validUsda(f,code)).map((f:any)=>[f.fdcId,f])).values());
+ if(results.some(r=>r.status==="rejected"))return {status:"partial_lookup",food:null};
+ if(!matches.length)return {status:"no_match",food:null};
+ const normalize=(x:unknown)=>String(x??"").trim().toLowerCase().replace(/\s+/g," ");
+ const identities=new Set(matches.map((f:any)=>normalize(f.description)+"|"+normalize(f.brandName||f.brandOwner)));
+ const labels=new Set(matches.map((f:any)=>normalize(f.ingredients)).filter(Boolean));
+ if(identities.size>1||labels.size>1)return {status:"conflicting_records",food:null};
+ return {status:"match",food:matches.find((x:any)=>x.ingredients)||matches[0]};
+}
+function usdaProduct(f:any,code:string){
+ const nutrients:Record<string,number>={},ids:Record<number,string>={1003:"proteins_100g",1004:"fat_100g",1005:"carbohydrates_100g",1008:"energy-kcal_100g",2000:"sugars_100g",1079:"fiber_100g",1093:"sodium_100g"};
+ for(const n of f.foodNutrients??[]){const name=ids[n.nutrientId||n.nutrient?.id],value=n.value??n.amount;if(name&&typeof value==="number"&&Number.isFinite(value))nutrients[name]=name==="sodium_100g"?value/1000:value;}
+ return {code,product_name:f.description,brands:f.brandName||f.brandOwner,ingredients_text:f.ingredients||"",lang:"en",nutriments:nutrients,serving_size:f.servingSize&&f.servingSizeUnit?f.servingSize+" "+f.servingSizeUnit:"",nutrition_data_per:"100g",_source:"USDA FoodData Central (live API)",_vvType:"food",_vvSourceUrl:usdaSource(f.fdcId)};
+}
+async function saveUsdaEvidence(f:any,code:string){
+ if(!validUsda(f,code))return "invalid_evidence";
+ const id=identity(f.brandName||f.brandOwner,f.description,"USDA FoodData Central");if(!id)return "invalid_identity";
+ const label=sourceLabel({ingredients_text_en:f.ingredients,lang:"en"});
+ const result=screenEvidence(label,"food",id.name,{allergens_tags:[],traces_tags:[],ingredients_analysis_tags:[]});
+ const safeList=(v:unknown)=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=500&&!/[<>\u0000-\u001f]/.test(x)).slice(0,30):[];
+ const time=Date.parse(f.modifiedDate||f.publicationDate||"");
+ const row={code:validGtin(code),name:id.name,brand:id.brand,fdc_id:String(f.fdcId),ingredients_text:label?.text||null,source_modified_at:Number.isFinite(time)&&time<=Date.now()?new Date(time).toISOString():null,screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:RULE_VERSION};
+ const url=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");if(!url||!service)return "write_unconfigured";
+ try{
+  const r=await fetch(url+"/rest/v1/rpc/vv_save_live_usda_evidence_v1",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify({p:row}),signal:AbortSignal.timeout(1900)});
+  if(!r.ok)return "write_unavailable";const s=await r.json();return typeof s==="string"&&["saved","enriched","already_saved","conflict_held","capacity_hold","invalid_evidence","invalid_label","invalid_metadata","budget_unavailable"].includes(s)?s:"write_unavailable";
+ }catch{return "write_unavailable";}
+}
+async function lookupUsdaOnly(code:string){
+ const apiKey=Deno.env.get("USDA_FDC_API_KEY");if(!apiKey)return {products:[],status:{usda:"api_key_required"},web_candidates:[]};
+ try{const result=await fetchUsdaExact(code,apiKey);if(!result.food)return {products:[],status:{usda:result.status},web_candidates:[]};
+ const persistence=await saveUsdaEvidence(result.food,code);return {products:[usdaProduct(result.food,code)],status:{usda:result.status,usda_enrichment:persistence},web_candidates:[]};}
+ catch{return {products:[],status:{usda:"unavailable",usda_enrichment:"write_unavailable"},web_candidates:[]};}
+}
+
 async function lookup(code:string){
  const started=Date.now();
  const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];let factsRaw:any=null;
  const off=async()=>{try{const result=await universalFacts(code);status.open_food_facts=result.status;factsRaw=result.rawFacts;if(result.product)products.push(result.product);}catch{status.open_food_facts="unavailable";}};
- const usda=async()=>{if(!usdaKey){status.usda="api_key_required";return;}try{const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];const results=await Promise.allSettled(variants.map(query=>get("https://api.nal.usda.gov/fdc/v1/foods/search?api_key="+encodeURIComponent(usdaKey),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,dataType:["Branded"],pageSize:50})})));if(results.every(r=>r.status==="rejected")){status.usda="unavailable";return;}const matches=Array.from(new Map<number,any>(results.flatMap(r=>r.status==="fulfilled"?(r.value?.foods??[]):[]).filter((f:any)=>canonical(f.gtinUpc)===k&&f.description&&(f.brandOwner||f.brandName)).map((f:any)=>[f.fdcId,f])).values());if(!matches.length&&results.some(r=>r.status==="rejected")){status.usda="partial_lookup";return;}if(!matches.length){status.usda="no_match";return;}const normalize=(x:unknown)=>String(x??"").trim().toLowerCase().replace(/\s+/g," ");const identities=new Set(matches.map((f:any)=>normalize(f.description)+"|"+normalize(f.brandName||f.brandOwner)));const labels=new Set(matches.map((f:any)=>normalize(f.ingredients)).filter(Boolean));if(identities.size>1||labels.size>1){status.usda="conflicting_records";return;}const f=matches.find((x:any)=>x.ingredients)||matches[0];const nutrients:Record<string,number>={};const ids:Record<number,string>={1003:"proteins_100g",1004:"fat_100g",1005:"carbohydrates_100g",1008:"energy-kcal_100g",2000:"sugars_100g",1079:"fiber_100g",1093:"sodium_100g"};for(const n of f.foodNutrients??[]){const name=ids[n.nutrientId];if(name&&typeof n.value==="number"&&Number.isFinite(n.value))nutrients[name]=name==="sodium_100g"?n.value/1000:n.value;}products.push({code,product_name:f.description,brands:f.brandName||f.brandOwner,ingredients_text:f.ingredients||"",lang:"en",nutriments:nutrients,serving_size:f.servingSize&&f.servingSizeUnit?f.servingSize+" "+f.servingSizeUnit:"",nutrition_data_per:"100g",_source:"USDA FoodData Central (live API)",_vvType:"food",_vvSourceUrl:"https://fdc.nal.usda.gov/food-details/"+f.fdcId+"/nutrients"});status.usda="match";}catch{status.usda="unavailable";}};
+ const usda=async()=>{if(!usdaKey){status.usda="api_key_required";return;}try{const r=await fetchUsdaExact(code,usdaKey);status.usda=r.status;if(r.food){products.push(usdaProduct(r.food,code));status.usda_enrichment=await saveUsdaEvidence(r.food,code);}}catch{status.usda="unavailable";}};
  const local=localIdentity(code);
  await Promise.all([off(),usda()]);
  const facts=products.find(p=>p._vvPersistenceSourceUrl||p._vvIdentitySourceUrl);
@@ -243,4 +306,4 @@ async function lookup(code:string){
  web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
  return {products,status,web_candidates,web_search_identity:primaryId};
 }
-Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich";if(!k||((identityMode||enrichMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":"full:")+k;const now=Date.now();const old=cache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(pending.has(cacheKey))return reply(await pending.get(cacheKey));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):lookup(code);pending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{pending.delete(cacheKey);}});
+Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda";if(!k||((identityMode||enrichMode||usdaMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":"full:")+k;const now=Date.now();const old=cache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(pending.has(cacheKey))return reply(await pending.get(cacheKey));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):lookup(code);pending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{pending.delete(cacheKey);}});

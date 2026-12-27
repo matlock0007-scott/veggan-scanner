@@ -1674,20 +1674,34 @@ async function vvSavedOpenEvidence(b){
   return p;
  }catch{return null;}
 }
+
+async function vvSavedUsdaEvidence(b){
+ const code=digits(b),key=vvGs1Key(code);if(!key)return null;
+ try{
+  const rows=await request('/rest/v1/vv_live_usda_evidence?select=code,name,brand,fdc_id,source_url,source_license,ingredients_text,label_observed_at,screen_status,screen_version,conflict&code=eq.'+encodeURIComponent(key)+'&limit=1');
+  const r=rows?.[0];if(!r||r.code!==key||!clean(r.name)||!clean(r.brand)||vvGenericIdentity(r.name)||!(/^[1-9][0-9]{0,8}$/.test(String(r.fdc_id)))||r.source_url!=='https://fdc.nal.usda.gov/food-details/'+r.fdc_id+'/nutrients'||r.source_license!=='CC0 1.0 (USDA FoodData Central)')return null;
+  const p={code,product_name:r.name,brands:r.brand,_vvType:'food',_source:'USDA FoodData Central (saved source evidence)',_vvSourceUrl:r.source_url,_vvImported:true,_vvDurableEvidence:true};
+  if(r.conflict===true)return {...p,_vvCatalogConflict:true,_vvCatalogIssues:['Saved USDA source evidence conflicts with another formulation; check the exact package.'],_vvEvidenceConflict:true};
+  const at=Date.parse(r.label_observed_at||'');
+  if(Number.isFinite(at)&&at<=Date.now()+60000&&Date.now()-at<90*86400000&&typeof r.ingredients_text==='string'&&r.ingredients_text.length<=3500)Object.assign(p,{ingredients_text:r.ingredients_text,lang:'en',lc:'en',_vvCachedLabel:true,_vvEvidenceFresh:Date.now()-at<30*86400000,_vvEvidenceScreen:r.screen_status,_vvEvidenceVersion:r.screen_version,_vvEvidenceDate:r.label_observed_at});
+  return p;
+ }catch{return null;}
+}
+
 function vvMergeSavedOpenEvidence(base,cached,b){
  if(!cached||!sameBarcode(cached.code,b))return base;
  if(!base)return cached;
  if(!sameBarcode(base.code,b))return base;
  if((base._vvType||'food')!==cached._vvType||['brand-conflict','name-conflict'].includes(vvImportedIdentityRelation(base,cached)))return {...base,_vvCatalogConflict:true,_vvCatalogIssues:[...new Set([...(base._vvCatalogIssues||[]),'Saved and current source product identities disagree. Check the exact barcode.'])],_vvEvidenceChanged:true};
  if(!vvIdentityPhotoSameProduct(base,cached))return base;
- const label=x=>String(x?.ingredients_text_en||x?.ingredients_text||'').trim(),norm=x=>x.toLowerCase().replace(/\s+/g,' ').trim();
+ const label=x=>String(x?.ingredients_text_en||x?.ingredients_text||'').trim(),norm=x=>x.toLowerCase().replace(/\s*,\s*/g,', ').replace(/\s+/g,' ').replace(/[.!。]+$/,'').trim();
  const before=label(base),stored=label(cached);
  if(cached._vvEvidenceConflict||before&&stored&&norm(before)!==norm(stored)){
   return {...base,_vvCatalogConflict:true,_vvCatalogIssues:[...new Set([...(base._vvCatalogIssues||[]),'Saved and current source ingredient records disagree. Check the exact package.'])],_vvEvidenceChanged:true};
  }
  let result={...base};
  if(!quality(before)&&stored){
-  Object.assign(result,{ingredients_text:stored,ingredients_text_en:'',lang:cached.lang,lc:cached.lc,_vvCachedLabel:true,_vvEvidenceFresh:cached._vvEvidenceFresh,_vvEvidenceScreen:cached._vvEvidenceScreen,_vvEvidenceVersion:cached._vvEvidenceVersion,_vvEvidenceDate:cached._vvEvidenceDate,_vvDurableEvidence:true,_vvImported:true,_vvIdentitySourceUrl:cached._vvIdentitySourceUrl});
+  Object.assign(result,{ingredients_text:stored,ingredients_text_en:'',lang:cached.lang,lc:cached.lc,_vvCachedLabel:true,_vvEvidenceFresh:cached._vvEvidenceFresh,_vvEvidenceScreen:cached._vvEvidenceScreen,_vvEvidenceVersion:cached._vvEvidenceVersion,_vvEvidenceDate:cached._vvEvidenceDate,_vvDurableEvidence:true,_vvImported:true,_vvIdentitySourceUrl:cached._vvIdentitySourceUrl||base._vvIdentitySourceUrl,_vvSourceUrl:cached._vvSourceUrl||base._vvSourceUrl});
  }
  if(stored&&(!quality(before)||norm(before)===norm(stored))){
   for(const k of ['allergens_tags','traces_tags','ingredients_analysis_tags'])if(cached[k]?.length)result[k]=[...new Set([...(Array.isArray(result[k])?result[k]:[]),...cached[k]])];
@@ -1854,8 +1868,8 @@ async function vvScanSourceLookup(b){
  return {...found,product:{...base,...label,ingredients_text_en:''}};
 }
 async function vvExistingSourceLookup(b){
- const [catalog,externalResult,savedEvidence]=await Promise.all([vvImportedBarcodeLookup(b).catch(()=>({matches:[],nutritionRows:[],errors:1})),externalLookup(b).catch(()=>null),vvSavedOpenEvidence(b)]);
- let external=vvMergeSavedOpenEvidence(externalResult,savedEvidence,b);
+ const [catalog,externalResult,savedEvidence,savedUsda]=await Promise.all([vvImportedBarcodeLookup(b).catch(()=>({matches:[],nutritionRows:[],errors:1})),externalLookup(b).catch(()=>null),vvSavedOpenEvidence(b),vvSavedUsdaEvidence(b)]);
+ let external=vvMergeSavedOpenEvidence(externalResult,vvMergeSavedOpenEvidence(savedEvidence,savedUsda,b),b);
  // Read the durable source identity once, even when the direct API succeeds.
  const savedIdentity=catalog.matches.length?null:await vvPublicImportedIdentity(b);
  // Supplemental live lookup when a label, photo, or core nutrition is missing.
@@ -1864,7 +1878,7 @@ async function vvExistingSourceLookup(b){
  const values=vvNutritionValues(external,null);const hasNutrition=['proteins_100g','carbohydrates_100g','fat_100g'].every(k=>nutritionAmount(values[k])!=null||nutritionAmount(external?.nutriments?.[k])!=null);
  if((!external||!external._vvType||external._vvType==='food')&&(!hasLabel||(!hasPhoto&&!hasNutrition))){
   const live=await vvLiveServerLookup(b);
-  if(live.length){external=vvMergeLiveServer(external,live,b);if(!savedEvidence)external=vvMergeSavedOpenEvidence(external,await vvSavedOpenEvidence(b),b);}
+  if(live.length){external=vvMergeLiveServer(external,live,b);if(!savedEvidence||!savedUsda){const [open,usda]=await Promise.all([savedEvidence||vvSavedOpenEvidence(b),savedUsda||vvSavedUsdaEvidence(b)]);external=vvMergeSavedOpenEvidence(external,vvMergeSavedOpenEvidence(open,usda,b),b);}}
  }else if(externalResult){
   const raw=externalResult.ingredients_text_en||externalResult.ingredients_text||'',photo=externalResult.image_front_url||externalResult.image_url||'';
   const wantsLabel=quality(raw)&&(!savedEvidence?._vvEvidenceFresh||external?._vvEvidenceChanged);
@@ -2367,7 +2381,7 @@ async function lookup(b,trackScan=true,allowShelfFallback=true){if(vvPairRequest
 const amazonLabel=vvAmazonLabel(b);
 if(/^TBA[0-9]{8,20}$/i.test(String(b).trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent='Amazon shipping label. Scan the item inside the parcel.';return;}
 const book=vvBookCode(amazonLabel||b);if(book)return lookup(book,trackScan,false);
-if(amazonLabel)return vvAmazonLookup(amazonLabel,trackScan);if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}if(trackScan)vvUsageRecordScan(trackScan==='camera'?'camera':'manual');const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{const record=await cloudLookup(barcode);if(serial!==lookupSerial)return;cloud=record;}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext?._vvDurableEvidence&&cloud&&clean(cloud.brand)&&!vvGenericIdentity(cloud.product_name)&&!vvImportedIdentityMatch({brands:cloud.brand,product_name:cloud.product_name},ext))ext=null;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=String(ingredients||'').trim();vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url,vvProductImageFallback(cloud,ext,barcode));$('source').textContent=vvScanSourceText(ext,url,barcode,cloud?.image_url,cloud);vvAppendIdentityPhotoCredit($('source'),ext,url,cloud?.image_url);vvAppendOpenDataSource($('source'),ext,url,barcode);
+if(amazonLabel)return vvAmazonLookup(amazonLabel,trackScan);if(!valid(b))return alert('Enter a valid 8–14 digit barcode.');if(/[^\d\s-]/.test(String(b??'').trim())){++lookupSerial;await stopCamera();$('cameraNotice').style.display='block';$('cameraNotice').textContent=vvAisleUnsupported;return;}if(trackScan)vvUsageRecordScan(trackScan==='camera'?'camera':'manual');const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;reset();barcode=digits(b);const vvScanCode=barcode;let vvScanName='',vvScanBrand='';$('productBarcode').textContent='Barcode: '+barcode;$('scannerView').style.display='none';$('productView').style.display='block';$('ingredientSection').style.display='block';$('message').textContent='Checking saved verification and product sources…';try{let cloudError='';try{const record=await cloudLookup(barcode);if(serial!==lookupSerial)return;cloud=record;}catch(e){cloudError=e.message;}if(serial!==lookupSerial)return;const saved=readVerified(barcode),known=knownProducts[barcode]||{};const apply=ext=>{if(serial!==lookupSerial)return;if(ext?._vvDurableEvidence&&cloud&&clean(cloud.brand)&&!vvGenericIdentity(cloud.product_name)&&!vvImportedIdentityMatch({brands:cloud.brand,product_name:cloud.product_name},ext))ext=null;if(ext&&ext.code&&(!ext._vvType||ext._vvType==='food'))vvScannedCategoryRecord=ext;const externalName=ext?.product_name_en||ext?.product_name||'';const brand=cloud?.brand||known.brand||ext?.brands||'';const name=vvIdentityName(cloud?.product_name||known.product_name||externalName||'',brand,ext,barcode);const ingredients=packageIngredients(barcode)|| (quality(cloud?.ingredients)?cloud.ingredients:quality(saved?.ingredients)?saved.ingredients:ext?.ingredients_text_en||ext?.ingredients_text||cloud?.ingredients||saved?.ingredients||'');vvScanName=name||vvScanName;vvScanBrand=brand||vvScanBrand;$('productName').value=name;$('brand').value=brand;if(name)vvMainView(barcode,name,brand,serial);$('ingredients').value=String(ingredients||'').trim();vvIngredientsExpanded=false;vvUpdateReadOnlyIngredients();const url=cloud?.image_url||ext?.image_front_url||ext?.image_url||'';setPicture(url,vvProductImageFallback(cloud,ext,barcode));$('source').textContent=vvScanSourceText(ext,url,barcode,cloud?.image_url,cloud);vvAppendIdentityPhotoCredit($('source'),ext,url,cloud?.image_url);vvAppendOpenDataSource($('source'),ext,url,barcode);if(ext?._vvSourceUrl&&sameBarcode(ext.code,barcode)&&/^https:\/\/fdc\.nal\.usda\.gov\/food-details\/[1-9][0-9]{0,8}\/nutrients$/.test(ext._vvSourceUrl)){const link=document.createElement('a');link.href=ext._vvSourceUrl;link.target='_blank';link.rel='noopener noreferrer';link.textContent='USDA source';$('source').append(' · ',link);}
 if(ext?._vvDsldId){const sourceLink=document.createElement('a');sourceLink.href='https://dsld.od.nih.gov/label/'+ext._vvDsldId;sourceLink.textContent='View NIH supplement label';sourceLink.target='_blank';sourceLink.rel='noopener noreferrer';$('source').replaceChildren(sourceLink);}vvShowPublicCrossContact(ingredients,ext,cloud);const contact=vvCrossContactText([ingredients,ext?.ingredients_text_en||ext?.ingredients_text||''].filter(Boolean).join('\n'),ext,cloud);$('allergens').textContent=[vvAllergenText(ext,cloud),contact?'⚠️ Possible cross-contact (not an intentional ingredient): '+contact:''].filter(Boolean).join(' | ');nutritionShow(vvManufacturerNutrition(barcode)?.values||{...vvNutritionValues(ext,cloud),...Object.fromEntries(Object.entries(ext?.nutriments||{}).filter(([,v])=>nutritionAmount(v)!=null)),...Object.fromEntries([['proteins_100g','protein_100g'],['carbohydrates_100g','carb_100g'],['sugars_100g','sugar_100g'],['fat_100g','fat_100g'],['fiber_100g','fiber_100g'],['salt_100g','salt_100g']].filter(([k,v])=>cloud?.[v]!=null).map(([k,v])=>[k,cloud[v]]))},nutritionMetadata(ext,cloud,barcode));
 const corrected=packageIngredients(barcode);
 const animalEvidence=vvLookupAnimalEvidence(barcode,ingredients,cloud,saved,ext);
