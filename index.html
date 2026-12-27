@@ -377,10 +377,39 @@ function vvExplicitAdditionalAnimal(t){
  return reasons;
 }
 // Separate precautionary cross-contact text from intentional ingredients.
-function vvAdvisoryIndex(raw){const t=String(raw??'');const re=/\b(?:may\s+(?:also\s+)?contain\b|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/i;const m=re.exec(t),reverse=/(?:^|[.;\n])\s*((?:[a-z ,&-]+?)\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b)/i.exec(t);const j=reverse?reverse.index+reverse[0].indexOf(reverse[1]):-1;return m&&j>=0?Math.min(m.index,j):m?m.index:j;}
-function vvBeforeAdvisory(raw){const t=String(raw??''),i=vvAdvisoryIndex(t);return i<0?t:t.slice(0,i);}
+// Parenthesized advisories must never discard later intentional ingredients.
+function vvAdvisoryIndex(raw){
+ const t=String(raw??''),pairs={'(':')','[':']','{':'}','（':'）','【':'】'},stack=[],depth=new Uint16Array(t.length+1);
+ for(let i=0;i<t.length;i++){depth[i]=stack.length;const ch=t[i];if(pairs[ch])stack.push(pairs[ch]);else if(stack.length&&ch===stack.at(-1))stack.pop();}
+ depth[t.length]=stack.length;
+ const re=/\b(?:may\s+(?:also\s+)?contain\b|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/gi;
+ const rev=/(?:^|[.;\n])\s*((?:[a-z ,&-]+?)\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b)/gi;
+ let first=-1;for(const m of t.matchAll(re))if(depth[m.index]===0){first=m.index;break;}
+ for(const m of t.matchAll(rev)){const j=m.index+m[0].indexOf(m[1]);if(depth[j]===0&&(first<0||j<first))first=j;}
+ return first;
+}
+function vvNestedAdvisoryParts(raw){
+ const original=String(raw??''),pairs={'(':')','[':']','{':'}','（':'）','【':'】'},frames=[{open:'',close:'',text:''}],warnings=[];let mismatched=false;
+ for(const ch of original){
+  if(pairs[ch]){frames.push({open:ch,close:pairs[ch],text:''});continue;}
+  if(frames.length>1&&ch===frames.at(-1).close){
+   const f=frames.pop(),i=vvAdvisoryIndex(f.text);
+   if(i>=0){
+    const warning=f.text.slice(i).trim();if(warning)warnings.push(warning);
+    const prefix=f.text.slice(0,i).replace(/[,;\s]+$/,'').trim();
+    if(prefix)frames.at(-1).text+=f.open+prefix+ch;
+   }else frames.at(-1).text+=f.open+f.text+ch;
+  }else{if(Object.values(pairs).includes(ch))mismatched=true;frames.at(-1).text+=ch;}
+ }
+ // An unclosed bracket is not safely interpretable as a bounded advisory.
+ if(frames.length!==1||mismatched)return {text:original,warnings:[],unbalanced:true};
+ return {text:frames[0].text,warnings,unbalanced:false};
+}
+function vvBeforeAdvisory(raw){const t=vvNestedAdvisoryParts(raw).text,i=vvAdvisoryIndex(t);return i<0?t:t.slice(0,i);}
 function vvPublicAdvisory(...raws){
- const found=new Map();for(const raw of raws){const t=String(raw??''),i=vvAdvisoryIndex(t);if(i<0)continue;const warning=clean(t.slice(i)).split(/\b(?:nutrition facts|distributed by|serving size|directions)\b/i)[0].slice(0,500);if(warning)found.set(warning.toLowerCase().replace(/[.\s]+$/,''),warning);}return [...found.values()].join(' | ');
+ const found=new Map();for(const raw of raws){const parts=vvNestedAdvisoryParts(raw),t=parts.text,i=vvAdvisoryIndex(t);const all=[...parts.warnings,...(i<0?[]:[t.slice(i)])];
+  for(const statement of all){const warning=clean(statement).split(/\b(?:nutrition facts|distributed by|serving size|directions)\b/i)[0].slice(0,500);if(warning)found.set(warning.toLowerCase().replace(/[.\s]+$/,''),warning);}
+ }return [...found.values()].join(' | ');
 }
 // Vegan cross-contact display only. Keep full source statements and general allergen data intact.
 function vvAnimalCrossContactNames(raw){
@@ -450,7 +479,7 @@ function vvConfirmedIngredientText(raw){const t=String(raw??'').trim();return /[
 function quality(t){return !!t&&!/\.{3}|…|[,;]\s*$|\b(?:ingredients? (?:not (?:listed|available|provided|known)|unavailable|unknown|missing)|no ingredients? (?:listed|available|provided|information)|see (?:package|label)|not provided|not disclosed|pending verification)\b|^(?:unknown|unavailable|none|n\/?a|tbd)$/i.test(t)&&t.length<=3500&&!/\b(?:nutrition facts|serving size|daily value|distributed by|www\.)\b/i.test(t)&&/[a-z]{3}/i.test(t)&&!(/\b(?:preheat oven|cook until|in a skillet)\b/i.test(t));}
 function vvDefiniteCarmine(raw){const declared=vvDrugIngredientSections(raw)===null?/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(raw)):null;const t=(parseIngredients(raw)+(declared?' '+declared[1]:'')).replace(/\b(?:no|without|free from)\s+(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)\b|\b(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)[\s-]*free\b/gi,'');return /\b(?:carmine|cochineal|carminic acid|e[\s-]*120|ci[\s-]*75470|natural red 4)\b/i.test(t);}
 function vvAnimalResult(reasons){return {status:'Not Vegan',reasons:[...new Set(reasons)],explanation:'Animal-derived ingredients detected.',caution:'Confirm ingredients belong to this exact product.'};}
-function classify(raw){const labelBefore=vvBeforeAdvisory(raw),supplementFacts=/\bsupplement\s+facts\b/i.test(labelBefore),other=/\bother\s+ingredients?\s*[:：–-]/i.exec(labelBefore);if(other){const active=stripPlant(labelBefore.slice(0,other.index));if(/\b(?:supplement\s+facts|active\s+ingredients?|\d+(?:\.\d+)?\s*(?:mg|mcg|iu|g)\b)/i.test(active)){const activeAnimal=[...animalRules.filter(([,re])=>re.test(active)).map(([n])=>n),...vvExplicitAdditionalAnimal(active)];if(activeAnimal.length)return vvAnimalResult(activeAnimal);}}
+function classify(raw){if(vvNestedAdvisoryParts(raw).unbalanced&&/\b(?:may\s+(?:also\s+)?contain|traces?\s+of)\b/i.test(String(raw??'')))return {status:'Needs Verification',reasons:['Incomplete ingredient or precautionary statement boundary.'],explanation:'No reliable complete ingredient determination.',caution:'Check the full current ingredient label.'};const labelBefore=vvBeforeAdvisory(raw),supplementFacts=/\bsupplement\s+facts\b/i.test(labelBefore),other=/\bother\s+ingredients?\s*[:：–-]/i.exec(labelBefore);if(other){const active=stripPlant(labelBefore.slice(0,other.index));if(/\b(?:supplement\s+facts|active\s+ingredients?|\d+(?:\.\d+)?\s*(?:mg|mcg|iu|g)\b)/i.test(active)){const activeAnimal=[...animalRules.filter(([,re])=>re.test(active)).map(([n])=>n),...vvExplicitAdditionalAnimal(active)];if(activeAnimal.length)return vvAnimalResult(activeAnimal);}}
  const mandatoryDeclaration=/\bcontains\s*:\s*(?!less than|\d+%)([^.;\n]+)/i.exec(labelBefore);
  if(mandatoryDeclaration){const declared=stripPlant(mandatoryDeclaration[1]);const declaredAnimals=[...animalRules.filter(([,re])=>re.test(declared)).map(([n])=>n),...vvExplicitAdditionalAnimal(declared)];if(declaredAnimals.length)return vvAnimalResult(declaredAnimals);}
  const drugHeadings=[...labelBefore.matchAll(/\b(inactive|active)\s+ingredients?\b(?:\s*\(per[^)]*\))?\s*[:：–-]?/gi)].map(m=>m[1].toLowerCase());
@@ -1881,7 +1910,7 @@ async function vvExistingSourceLookup(b){
   if(live.length){external=vvMergeLiveServer(external,live,b);if(!savedEvidence||!savedUsda){const [open,usda]=await Promise.all([savedEvidence||vvSavedOpenEvidence(b),savedUsda||vvSavedUsdaEvidence(b)]);external=vvMergeSavedOpenEvidence(external,vvMergeSavedOpenEvidence(open,usda,b),b);}}
  }else if(externalResult){
   const raw=externalResult.ingredients_text_en||externalResult.ingredients_text||'',photo=externalResult.image_front_url||externalResult.image_url||'';
-  const wantsLabel=quality(raw)&&(!savedEvidence?._vvEvidenceFresh||external?._vvEvidenceChanged);
+  const wantsLabel=typeof raw==='string'&&raw.trim().length>0&&raw.length<=3500&&/[\p{L}]/u.test(raw)&&(!savedEvidence?._vvEvidenceFresh||external?._vvEvidenceChanged);
   const wantsPhoto=(!externalResult._vvType||externalResult._vvType==='food')&&!!vvOpenPhotoSource(photo,b)&&!savedEvidence?.image_front_url;
   if(!savedEvidence?._vvEvidenceConflict&&(wantsLabel||wantsPhoto))void vvCacheExternalEvidence(b);
   else if(!savedIdentity&&!catalog.matches.length&&!savedEvidence)await vvCacheExternalIdentity(b);
@@ -1941,7 +1970,7 @@ async function vvExistingSourceLookup(b){
 // Non-food labels require a separate conservative screen: food terms such as cream or milk
 // can be product descriptions, and many cosmetic ingredient origins are unspecified.
 function vvNonFoodResult(raw,ext){
- raw=String(raw??'').trim();const t=parseIngredients(raw),type=ext?._vvType||'unknown';
+ raw=String(raw??'').trim();if(vvNestedAdvisoryParts(raw).unbalanced&&/\b(?:may\s+(?:also\s+)?contain|traces?\s+of)\b/i.test(raw))return {status:'Needs Verification',reasons:['Incomplete ingredient or precautionary statement boundary.'],explanation:'No reliable complete ingredient determination.',caution:'Check the full current ingredient label.'};const t=parseIngredients(raw),type=ext?._vvType||'unknown';
  const pending=(reason='No reliable ingredient origin determination from this product source.')=>({status:'Needs Verification',reasons:[],explanation:reason,caution:'Check the full package ingredients and manufacturer when ingredient origins are unclear.'});
  const pet=type==='petfood';
  if(vvDefiniteCarmine(raw))return vvAnimalResult(['Carmine or cochineal']);
