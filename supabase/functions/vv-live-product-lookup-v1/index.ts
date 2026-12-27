@@ -267,6 +267,92 @@ async function lookupUsdaOnly(code:string){
  catch{return {products:[],status:{usda:"unavailable",usda_enrichment:"write_unavailable"},web_candidates:[]};}
 }
 
+// Search discovery is deliberately separate from trusted ingredient evidence.
+// A database reservation is required before every provider call, including errors.
+type WebCandidate={url:string,title:string,evidence:string,match_type:string};
+async function serperRPC(name:string,params:Record<string,unknown>,timeout=900){
+ const base=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!base||!service)return null;
+ try{
+  const res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify(params),signal:AbortSignal.timeout(timeout)});
+  return res.ok?await res.json():null;
+ }catch{return null;}
+}
+function serperURL(value:unknown):URL|null{
+ if(typeof value!=="string"||value.length>2000)return null;
+ try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/^(?:\d+\.|\[)|\.(?:local|internal|localhost)$/i.test(u.hostname))return null;u.hash="";return u;}catch{return null;}
+}
+function serperCandidate(u:URL):WebCandidate{
+ return {url:u.href,title:u.hostname,evidence:"",match_type:"exact_barcode_unreviewed"};
+}
+async function serperDiscovery(code:string,key:string,deadline:number):Promise<{status:string,candidates:WebCandidate[]}>{
+ const k=validGtin(code);if(!k)return {status:"invalid_gtin",candidates:[]};
+ if(deadline-Date.now()<1800)return {status:"time_budget_exceeded",candidates:[]};
+ const claim=await serperRPC("vv_reserve_serper_trial_v1",{p_code:k});
+ if(!claim)return {status:"budget_unavailable",candidates:[]};
+ if(claim.status==="already_attempted"){
+  const urls=(Array.isArray(claim.urls)?claim.urls:[]).map(serperURL).filter(Boolean) as URL[];
+  return {status:urls.length?"cached_candidates_unreviewed":"already_attempted",candidates:urls.slice(0,5).map(serperCandidate)};
+ }
+ if(claim.status!=="reserved")return {status:["trial_limit","provider_hold","not_needed","invalid_gtin"].includes(claim.status)?claim.status:"budget_unavailable",candidates:[]};
+ let outcome="unavailable";let candidates:WebCandidate[]=[];
+ try{
+  const remaining=deadline-Date.now()-550;
+  if(remaining>=500){
+   const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
+   const q="("+variants.map(v=>'"'+v+'"').join(" OR ")+") product ingredients label";
+   const res=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(Math.min(3500,remaining))});
+   if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
+   else{
+    const data=await res.json();const seen=new Set<string>();
+    for(const item of Array.isArray(data?.organic)?data.organic.slice(0,10):[]){
+     const u=serperURL(item?.link);if(!u||seen.has(u.href))continue;
+     const evidence=String(item.title??"").slice(0,500)+" "+String(item.snippet??"").slice(0,4000)+" "+u.pathname;
+     const exact=(evidence.match(/\b\d{8,14}\b/g)||[]).some(n=>validGtin(n)===k);
+     if(!exact)continue;
+     seen.add(u.href);candidates.push(serperCandidate(u));if(candidates.length>=5)break;
+    }
+    outcome=candidates.length?"candidates_unreviewed":"no_matching_candidates";
+   }
+  }
+ }catch{}
+ // Store only URLs, not snippets, scraped labels, photos, or vegan claims.
+ await serperRPC("vv_finish_serper_trial_v1",{p_code:k,p_outcome:outcome,p_urls:candidates.map(x=>x.url)},Math.max(250,Math.min(900,deadline-Date.now())));
+ return {status:outcome,candidates};
+}
+
+// Only existing allowlisted, structured open data adapters can turn a search
+// pointer into durable product evidence. Never fetch arbitrary search URLs.
+async function recoverSerperOpenEvidence(code:string,candidates:WebCandidate[],known:Identity[],products:any[],statuses:Record<string,string>){
+ const k=validGtin(code);if(!k||products.length||statuses.usda==="conflicting_records")return;
+ const matches=(name:unknown,brand:unknown)=>!known.length||known.every(id=>candidateIdentityMatch(String(brand??"")+" "+String(name??""),id));
+ for(const candidate of candidates){
+  const u=serperURL(candidate.url);if(!u)continue;
+  try{
+   const project=Object.entries(factsProjects).find(([type,project])=>type!=="food"&&project.host===u.hostname);
+   const gtin=/^\/product\/(\d{8,14})(?:\/[^/]+)?\/?$/.exec(u.pathname)?.[1];
+   if(project&&gtin&&validGtin(gtin)===k){
+    const result=await universalFacts(code,{type:project[0],raw:gtin},4500);
+    const p=result.product;
+    if(p&&matches(p.product_name,p.brands)){
+     await Promise.all([saveFactsIdentity(p,code),saveOpenEvidence(p,result.rawFacts,code)]);return;
+    }
+   }
+   const fdc=u.hostname==="fdc.nal.usda.gov"?/^\/food-details\/([1-9]\d{0,8})(?:\/nutrients)?\/?$/.exec(u.pathname)?.[1]:null;
+   const apiKey=Deno.env.get("USDA_FDC_API_KEY");
+   if(fdc&&apiKey){
+    const f=await get("https://api.nal.usda.gov/fdc/v1/food/"+fdc+"?api_key="+encodeURIComponent(apiKey));
+    if(validUsda(f,code)&&String(f.fdcId)===fdc&&matches(f.description,f.brandName||f.brandOwner)){
+     await saveUsdaEvidence(f,code);return;
+    }
+   }
+  }catch{}
+ }
+}
+function queueSerperRecovery(code:string,candidates:WebCandidate[],known:Identity[],products:any[],statuses:Record<string,string>){
+ const runtime=(globalThis as any).EdgeRuntime;
+ if(runtime?.waitUntil&&candidates.length&&!products.length)runtime.waitUntil(recoverSerperOpenEvidence(code,candidates,known,products,statuses).catch(()=>{}));
+}
 async function lookup(code:string){
  const started=Date.now();
  const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];let factsRaw:any=null;
@@ -281,8 +367,23 @@ async function lookup(code:string){
  const primaryId=known[0]||null;
  const web_candidates:{url:string,title:string,evidence:string,match_type:string}[]=[];
  const key=Deno.env.get("TAVILY_API_KEY")?.trim();
- if(products.some(p=>String(p.ingredients_text_en||p.ingredients_text||"").trim().length>0)){status.web_search="not_needed";}
- else if(!key){status.web_search="api_key_required";}
+ const serperKey=Deno.env.get("SERPER_API_KEY")?.trim();
+ if(products.some(p=>serperKey?sourceLabel(p)!==null&&quality(p.ingredients_text_en||p.ingredients_text):String(p.ingredients_text_en||p.ingredients_text||"").trim().length>0)){status.web_search="not_needed";status.serper="not_needed";}
+ else if(serperKey){
+  const result=await serperDiscovery(code,serperKey,started+5900);
+  status.serper=result.status;status.web_search=result.status;web_candidates.push(...result.candidates);
+  const runtime=(globalThis as any).EdgeRuntime;
+  if(result.status==="time_budget_exceeded"&&runtime?.waitUntil){
+   status.serper="background_discovery";status.web_search="background_discovery";
+   runtime.waitUntil((async()=>{
+    const later=await serperDiscovery(code,serperKey,Date.now()+8000);
+    await recoverSerperOpenEvidence(code,later.candidates,known,products,status);
+    // Let a later scan read durable results rather than an old empty cache.
+    cache.delete("full:"+k);
+   })().catch(()=>{}));
+  }else queueSerperRecovery(code,result.candidates,known,products,status);
+ }
+ else if(!key){status.web_search="api_key_required";status.serper="api_key_required";}
  else{
   const remaining=5900-(Date.now()-started);
   if(remaining<1000){status.web_search="time_budget_exceeded";}
