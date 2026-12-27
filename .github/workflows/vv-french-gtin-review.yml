@@ -1,0 +1,29 @@
+name: Verified Vegan exact GTIN French recall download
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/vv-french-gtin-review.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vv-french-gtin-review
+  cancel-in-progress: false
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/vv_download_open_sources.py rappelconso
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vv-french-exact-gtin-review
+          path: stage/
+          if-no-files-found: warn
+          retention-days: 2
