@@ -1665,8 +1665,45 @@ async function vvLiveServerLookup(b){
  try{
   const r=await fetch(BASE+'/functions/v1/vv-live-product-lookup-v1?barcode='+encodeURIComponent(code),{headers:{apikey:vvLookupAnon,Authorization:'Bearer '+vvLookupAnon,Accept:'application/json'},signal:ctl.signal});
   if(!r.ok)return [];
-  const data=await r.json();if(serial===lookupSerial&&sameBarcode(code,barcode)){const items=[];for(const item of (Array.isArray(data.web_candidates)?data.web_candidates:[]).slice(0,5)){try{const u=new URL(item.url);if(u.protocol!=='https:'||u.username||u.password)continue;items.push({url:u.href,title:clean(item.title).slice(0,300),match_type:item.match_type});}catch{}}vvWebEvidence.code=code.padStart(14,'0');vvWebEvidence.items=items;}return (Array.isArray(data.products)?data.products:[]).map(p=>vvTrustedServerProduct(p,code)).filter(Boolean);
+  const data=await r.json();if(serial===lookupSerial&&sameBarcode(code,barcode)){const items=[];for(const item of (Array.isArray(data.web_candidates)?data.web_candidates:[]).slice(0,5)){try{const u=new URL(item.url);if(u.protocol!=='https:'||u.username||u.password)continue;items.push({url:u.href,title:clean(item.title).slice(0,300),match_type:item.match_type});}catch{}}vvWebEvidence.code=code.padStart(14,'0');vvWebEvidence.items=items;}const products=(Array.isArray(data.products)?data.products:[]).map(p=>vvTrustedServerProduct(p,code)).filter(Boolean);
+  // Only trusted structured sources can produce a new label automatically.
+  // Retailer/search article pointers cannot, so don't delay the customer's result for them.
+  products.recoveryPending=serial===lookupSerial&&sameBarcode(code,barcode)&&vvSerperRecoveryPending(data,code);
+  products.recoverySerial=serial;
+  return products;
  }catch{return [];}finally{clearTimeout(timer);}
+}
+// True only when the full lookup may have an authorized recovery in flight.
+function vvSerperRecoveryPending(data,code){
+ const state=data?.status?.serper;
+ if(state==='background_discovery')return true;
+ if(!['candidates_unreviewed','cached_candidates_unreviewed'].includes(state))return false;
+ return (Array.isArray(data?.web_candidates)?data.web_candidates:[]).some(item=>{
+  try{
+   const u=new URL(item.url);if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
+   if(u.hostname==='fdc.nal.usda.gov')return /^\/food-details\/[1-9]\d{0,8}(?:\/nutrients)?\/?$/.test(u.pathname);
+   const match=/^\/product\/(\d{8,14})(?:\/[^/]+)?\/?$/.exec(u.pathname);
+   return ['world.openfoodfacts.org','world.openbeautyfacts.org','world.openproductsfacts.org','world.openpetfoodfacts.org'].includes(u.hostname)&&!!match&&vvGs1Key(match[1])===vvGs1Key(code)&&!!vvGs1Key(code);
+  }catch{return false;}
+ });
+}
+// The first scanner can use an asynchronously saved label, even if the edge
+// returned no products. Bound the total extra wait, never issue another paid query.
+async function vvWaitSerperEvidence(code,current,waitMs=6000){
+ const deadline=Date.now()+waitMs;
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ for(const interval of [0,450,800,1200,1500,1500]){
+  if(interval)await pause(Math.min(interval,Math.max(0,deadline-Date.now())));
+  if(!current()||Date.now()>=deadline)return null;
+  let timer;
+  const found=await Promise.race([
+   Promise.all([vvSavedOpenEvidence(code),vvSavedUsdaEvidence(code)]).then(([open,usda])=>vvMergeSavedOpenEvidence(open,usda,code)).catch(()=>null),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(null),Math.max(0,deadline-Date.now()));})
+  ]).finally(()=>clearTimeout(timer));
+  if(!current())return null;
+  if(found&&(found._vvCatalogConflict||found._vvCachedLabel&&quality(found.ingredients_text_en||found.ingredients_text)))return found;
+ }
+ return null;
 }
 // Independently retrieve and persist a missing exact identity on the server.
 // Never submit client-supplied product details or wait on a paid web-search provider.
@@ -1933,6 +1970,15 @@ async function vvExistingSourceLookup(b){
  if((!external||!external._vvType||external._vvType==='food')&&(!hasLabel||(!hasPhoto&&!hasNutrition))){
   const live=await vvLiveServerLookup(b);
   if(live.length){external=vvMergeLiveServer(external,live,b);if(!savedEvidence||!savedUsda){const [open,usda]=await Promise.all([savedEvidence||vvSavedOpenEvidence(b),savedUsda||vvSavedUsdaEvidence(b)]);external=vvMergeSavedOpenEvidence(external,vvMergeSavedOpenEvidence(open,usda,b),b);}}
+  if(live.recoveryPending&&!hasLabel&&!quality(external?.ingredients_text_en||external?.ingredients_text)&&!external?._vvCatalogConflict){
+   const scan=live.recoverySerial,revision=vvResultRevision;
+   const current=()=>scan===lookupSerial&&revision===vvResultRevision&&sameBarcode(b,barcode);
+   if(current()){
+    $('message').textContent='Searching additional product sources for the ingredient label…';
+    const recovered=await vvWaitSerperEvidence(b,current);
+    if(current()&&recovered)external=vvMergeSavedOpenEvidence(external,recovered,b);
+   }
+  }
  }else if(externalResult){
   const raw=externalResult.ingredients_text_en||externalResult.ingredients_text||'',photo=externalResult.image_front_url||externalResult.image_url||'';
   const wantsLabel=typeof raw==='string'&&raw.trim().length>0&&raw.length<=3500&&/[\p{L}]/u.test(raw)&&(!savedEvidence?._vvEvidenceFresh||external?._vvEvidenceChanged);
