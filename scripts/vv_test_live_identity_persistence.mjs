@@ -32,3 +32,29 @@ spoof=true;a=await call('3560070791460');assert.equal(a.body.status.persistence,
 spoof=false;fail=true;a=await call('3560070791460');assert.equal(a.body.status.persistence,'write_unavailable');assert.equal(a.body.products.length,1);assert.equal(writes,2);assert(!saved.has('03560070791460'));
 fail=false;a=await call('3560070791460','full');assert.equal(a.body.status.persistence,'saved');assert.equal(writes,3);assert.equal(a.body.products[0].ingredients_text,'Milk');
 console.log('PASS: persistence, exact barcode, service-only write, cache reuse, invalid rejection, no false claims, write failure isolation, full lookup persistence');
+
+import fs from 'node:fs';
+import vm from 'node:vm';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const fn=html.slice(html.indexOf('async function vvExistingSourceLookup(b)'),html.indexOf('// Non-food labels require a separate conservative screen'));
+let direct=null,local=null,bulk=[],full=[],persistCalls=0,fullCalls=0,identityReads=0;
+const ctx=vm.createContext({
+ vvImportedBarcodeLookup:async()=>({matches:bulk,nutritionRows:[],errors:0}),
+ externalLookup:async()=>direct,vvPublicImportedIdentity:async()=>{identityReads++;return local;},
+ quality:x=>!!x,vvSupplementalIdentityLookup:()=>null,vvNutritionValues:()=>({}),nutritionAmount:x=>x??null,
+ vvLiveServerLookup:async()=>{fullCalls++;return full;},vvMergeLiveServer:(base,live)=>base||live[0],
+ vvCacheExternalIdentity:async()=>{persistCalls++;return 'saved';},vvAltImage:x=>x||'',
+ vvIdentityPhotoSameProduct:()=>true,sameBarcode:(a,b)=>a===b,digits:x=>x
+});
+vm.runInContext(fn,ctx);
+const barcode='4026700381504';
+direct={code:barcode,product_name:'Fixture',brands:'Fixture brand',_vvType:'product'};
+let found=await ctx.vvExistingSourceLookup(barcode);assert.equal(found.product,direct);assert.equal(persistCalls,1);assert.equal(fullCalls,0);assert.equal(identityReads,1);
+local={...direct,_vvIdentitySourceUrl:'https://world.openproductsfacts.org/product/'+barcode};
+found=await ctx.vvExistingSourceLookup(barcode);assert.equal(found.product,direct);assert.equal(persistCalls,1);assert.equal(identityReads,2);
+direct=null;found=await ctx.vvExistingSourceLookup(barcode);assert.equal(found.product,local);assert.equal(fullCalls,1);assert.equal(persistCalls,1);
+local=null;direct={code:barcode,product_name:'Fixture',brands:'Fixture brand',_vvType:'food',ingredients_text:'Water',image_front_url:'fixture-photo'};
+found=await ctx.vvExistingSourceLookup(barcode);assert.equal(found.product,direct);assert.equal(persistCalls,2);
+direct={...direct,ingredients_text:''};full=[{...direct,ingredients_text:'Water'}];
+found=await ctx.vvExistingSourceLookup(barcode);assert.equal(fullCalls,2);assert.equal(persistCalls,2);
+console.log('PASS: direct nonfood and food persistence, saved identity reuse, source failure fallback, incomplete label live route');
