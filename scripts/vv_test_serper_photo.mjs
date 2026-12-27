@@ -55,7 +55,7 @@ globalThis.fetch=async(input,init={})=>{
  if(mode==='none')return Response.json({images:[{link:'https://site.test/item/'+other,imageUrl:'https://site.test/photo.jpg',title:other}]});
  if(['recover','wrong_barcode','wrong_variant','unselected'].includes(mode))return Response.json({images:[{link:'https://world.openfoodfacts.org/product/'+current+'/fixture',imageUrl:urlFor(current),title:current}]});
  return Response.json({images:[
-  {link:'https://retailer.test/product/'+current,imageUrl:'https://retailer.test/photo.jpg',title:'Fixture '+current},
+  {link:'https://retailer.test/product/'+current,imageUrl:'https://retailer.test/photo.jpg',title:'Fixture Brand Fixture lemon drink '+current},
   {link:'https://other.test/product/'+other,imageUrl:'https://other.test/photo.jpg',title:other},
   {link:'http://bad.test/'+current,imageUrl:'https://bad.test/a.jpg',title:current},
   {link:'https://retailer.test/product/'+current,imageUrl:'https://retailer.test/photo.jpg',title:current}]});
