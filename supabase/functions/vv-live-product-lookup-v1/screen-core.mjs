@@ -13,6 +13,7 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:cocoa|cacao|shea|peanut|almond|cashew|apple|sunflower)\s+butter\b|\b(?:cream of coconut|creamed coconut)\b/gi,'plant fat')
  .replace(/\bcream of tartar\b/gi,'tartar')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
+
 function vvOriginWarning(raw){
  const names=String(raw??'').normalize('NFKC');
  const source=/\b(?:rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;
@@ -80,7 +81,7 @@ function vvDrugIngredientSections(raw){
  return sections.join(', ');
 }
 
-function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);const stop=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\b|scan\s+me\b|may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
+function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const other=/\bother\s+ingredients?\s*[:：–-]\s*/i.exec(t);if(other&&other.index>0){const active=t.slice(0,other.index).trim().replace(/[.;\s]+$/,'');const inactive=t.slice(other.index+other[0].length);t=active+(/^none\s*\.?\s*$/i.test(inactive)?'':', '+inactive);}else{const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);}const stop=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\b|scan\s+me\b|may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
 
 function quality(t){return !!t&&!/\.{3}|…|[,;]\s*$|\b(?:ingredients? (?:not (?:listed|available|provided|known)|unavailable|unknown|missing)|no ingredients? (?:listed|available|provided|information)|see (?:package|label)|not provided|not disclosed|pending verification)\b|^(?:unknown|unavailable|none|n\/?a|tbd)$/i.test(t)&&t.length<=3500&&!/\b(?:nutrition facts|serving size|daily value|distributed by|www\.)\b/i.test(t)&&/[a-z]{3}/i.test(t)&&!(/\b(?:preheat oven|cook until|in a skillet)\b/i.test(t));}
 
@@ -207,4 +208,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="1a75ad32b65a5e83";
+export const RULE_VERSION="a68a9b0f9b4d9c9b";
