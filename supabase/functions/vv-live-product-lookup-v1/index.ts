@@ -60,7 +60,7 @@ async function universalFacts(code:string,known?:{type:string,raw:string},timeou
  const headers={"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"};
  const signal=AbortSignal.timeout(timeoutMs);
  const request=(host:string,raw:string,type:string)=>fetch("https://"+host+"/api/v3/product/"+raw+".json?product_type="+type+"&fields="+encodeURIComponent(fields),{headers,signal,redirect:"manual"});
- const direct=known&&known.type!=="food"&&Object.prototype.hasOwnProperty.call(factsProjects,known.type)&&validGtin(known.raw)===key&&canonical(known.raw)===key?known:null;
+ const direct=known&&Object.prototype.hasOwnProperty.call(factsProjects,known.type)&&validGtin(known.raw)===key&&canonical(known.raw)===key?known:null;
  let type=direct?direct.type:"food",res=direct?await request(factsProjects[type].host,direct.raw,type):await request(factsProjects.food.host,normalized,"all");
  if(res.status===302&&direct)return {product:null,status:"unexpected_redirect"};
  if(res.status===302){
@@ -289,13 +289,53 @@ function serperURL(value:unknown):URL|null{
 function serperCandidate(u:URL):WebCandidate{
  return {url:u.href,title:u.hostname,evidence:"",match_type:"exact_barcode_unreviewed"};
 }
-async function serperDiscovery(code:string,key:string,deadline:number):Promise<{status:string,candidates:WebCandidate[]}>{
+// Serper hits are discovery pointers, not product records. An exact barcode in
+// a tutorial, API example or generic article is not an exact product match.
+function serperNoiseURL(u:URL):boolean{
+ const h=u.hostname.toLowerCase().replace(/^www\./,"");
+ return h==="github.com"||h==="gitlab.com"||h==="stackoverflow.com"||h==="medium.com"||h.startsWith("wiki.")||h.startsWith("docs.")||h==="google.com"||h.endsWith(".google.com")||
+ /(?:^|\/)(?:docs?|documentation|developer(?:s)?|api-reference|issues?|pulls?|tutorials?|resources|articles?|blog|comparison|compare|forum|news)(?:\/|$)/i.test(u.pathname);
+}
+const serperWords=(x:unknown)=>String(x??"").normalize("NFKD").replace(/\p{M}/gu,"").replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const serperHasGTIN=(x:string,k:string)=>(x.match(/\b\d{8,14}\b/g)||[]).some(n=>validGtin(n)===k);
+function serperIdentityMatch(text:string,id:Identity){
+ const t=" "+serperWords(text).toLowerCase()+" ",b=serperWords(id.brand).toLowerCase().split(" ").filter(x=>x.length>1&&!["inc","llc","ltd","company","corp"].includes(x));
+ const n=serperWords(id.name).toLowerCase().split(" ").filter(x=>x.length>1&&!["of","the","and","de","du","des","la","le","les","et"].includes(x));
+ return b.length>0&&n.length>0&&b.every(x=>t.includes(" "+x+" "))&&n.every(x=>t.includes(" "+x+" "));
+}
+function serperProductPath(u:URL,k:string){
+ const path=decodeSerperPath(u);
+ return Object.values(factsProjects).some(p=>p.host===u.hostname)&&/^\/product\//.test(path)&&serperHasGTIN(path,k);
+}
+function serperFdcPath(u:URL){return u.hostname==="fdc.nal.usda.gov"&&/^\/food-details\/[1-9]\d{0,8}(?:\/nutrients)?\/?$/.test(u.pathname);}
+function decodeSerperPath(u:URL){try{return decodeURIComponent(u.pathname);}catch{return u.pathname;}}
+function serperProductCandidate(u:URL,k:string,known:Identity[],title="",snippet="",cached=false){
+ if(serperNoiseURL(u))return false;
+ const path=decodeSerperPath(u),headline=title.slice(0,500)+" "+path;
+ const exactPage=serperHasGTIN(path,k),exactHeadline=serperHasGTIN(headline,k);
+ const official=serperProductPath(u,k),fdc=serperFdcPath(u);
+ if(official)return true; // Trusted adapter independently checks exact identity.
+ // Old cached pointers have no title or snippet retained; do not resurrect generic docs.
+ if(cached)return exactPage||fdc||known.some(id=>serperIdentityMatch(path,id));
+ if(!exactHeadline&&!serperHasGTIN(snippet.slice(0,4000),k))return false;
+ if(fdc)return true; // FDC detail response must independently bind this GTIN.
+ if(known.length)return known.some(id=>serperIdentityMatch(headline,id));
+ // No known identity: require the GTIN in the product URL or title, not just a snippet.
+ return exactHeadline;
+}
+function serperQuery(code:string,k:string,known:Identity[],purpose:"text"|"photo"){
+ const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
+ const id=known[0],name=id?serperWords(id.brand+" "+id.name).slice(0,300):"";
+ return "("+variants.map(v=>'"'+v+'"').join(" OR ")+")"+(name?" "+name:"")+(purpose==="text"?" ingredients product label":" product packaging photo")+" -site:github.com -site:wiki.openfoodfacts.org";
+}
+
+async function serperDiscovery(code:string,key:string,deadline:number,known:Identity[]=[]):Promise<{status:string,candidates:WebCandidate[]}>{
  const k=validGtin(code);if(!k)return {status:"invalid_gtin",candidates:[]};
  if(deadline-Date.now()<1800)return {status:"time_budget_exceeded",candidates:[]};
  const claim=await serperRPC("vv_reserve_serper_trial_v1",{p_code:k});
  if(!claim)return {status:"budget_unavailable",candidates:[]};
  if(claim.status==="already_attempted"){
-  const urls=(Array.isArray(claim.urls)?claim.urls:[]).map(serperURL).filter(Boolean) as URL[];
+  const urls=(Array.isArray(claim.urls)?claim.urls:[]).map(serperURL).filter((u:URL|null)=>!!u&&serperProductCandidate(u,k,known,"","",true)) as URL[];
   return {status:urls.length?"cached_candidates_unreviewed":"already_attempted",candidates:urls.slice(0,5).map(serperCandidate)};
  }
  if(claim.status!=="reserved")return {status:["trial_limit","provider_hold","not_needed","invalid_gtin"].includes(claim.status)?claim.status:"budget_unavailable",candidates:[]};
@@ -303,17 +343,14 @@ async function serperDiscovery(code:string,key:string,deadline:number):Promise<{
  try{
   const remaining=deadline-Date.now()-550;
   if(remaining>=500){
-   const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
-   const q="("+variants.map(v=>'"'+v+'"').join(" OR ")+") product ingredients label";
+   const q=serperQuery(code,k,known,"text");
    const res=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(Math.min(3500,remaining))});
    if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
    else{
     const data=await res.json();const seen=new Set<string>();
     for(const item of Array.isArray(data?.organic)?data.organic.slice(0,10):[]){
      const u=serperURL(item?.link);if(!u||seen.has(u.href))continue;
-     const evidence=String(item.title??"").slice(0,500)+" "+String(item.snippet??"").slice(0,4000)+" "+u.pathname;
-     const exact=(evidence.match(/\b\d{8,14}\b/g)||[]).some(n=>validGtin(n)===k);
-     if(!exact)continue;
+     if(!serperProductCandidate(u,k,known,String(item.title??""),String(item.snippet??"")))continue;
      seen.add(u.href);candidates.push(serperCandidate(u));if(candidates.length>=5)break;
     }
     outcome=candidates.length?"candidates_unreviewed":"no_matching_candidates";
@@ -328,14 +365,14 @@ async function serperDiscovery(code:string,key:string,deadline:number):Promise<{
 // Only existing allowlisted, structured open data adapters can turn a search
 // pointer into durable product evidence. Never fetch arbitrary search URLs.
 async function recoverSerperOpenEvidence(code:string,candidates:WebCandidate[],known:Identity[],products:any[],statuses:Record<string,string>){
- const k=validGtin(code);if(!k||products.length||statuses.usda==="conflicting_records")return;
- const matches=(name:unknown,brand:unknown)=>!known.length||known.every(id=>candidateIdentityMatch(String(brand??"")+" "+String(name??""),id));
+ const k=validGtin(code);if(!k||statuses.usda==="conflicting_records"||statuses.persistence==="source_conflict"||statuses.enrichment==="source_conflict")return;
+ const matches=(name:unknown,brand:unknown)=>!known.length||known.every(id=>serperIdentityMatch(String(brand??"")+" "+String(name??""),id));
  for(const candidate of candidates){
   const u=serperURL(candidate.url);if(!u)continue;
   try{
-   const project=Object.entries(factsProjects).find(([type,project])=>type!=="food"&&project.host===u.hostname);
+   const project=Object.entries(factsProjects).find(([,project])=>project.host===u.hostname);
    const gtin=/^\/product\/(\d{8,14})(?:\/[^/]+)?\/?$/.exec(u.pathname)?.[1];
-   if(project&&gtin&&validGtin(gtin)===k){
+   if(project&&gtin&&validGtin(gtin)===k&&products.every(p=>p._vvType===project[0])&&!products.some(p=>p._vvPersistenceSourceUrl||p._vvIdentitySourceUrl)){
     const result=await universalFacts(code,{type:project[0],raw:gtin},4500);
     const p=result.product;
     if(p&&matches(p.product_name,p.brands)){
@@ -344,7 +381,7 @@ async function recoverSerperOpenEvidence(code:string,candidates:WebCandidate[],k
    }
    const fdc=u.hostname==="fdc.nal.usda.gov"?/^\/food-details\/([1-9]\d{0,8})(?:\/nutrients)?\/?$/.exec(u.pathname)?.[1]:null;
    const apiKey=Deno.env.get("USDA_FDC_API_KEY");
-   if(fdc&&apiKey){
+   if(fdc&&apiKey&&products.every(p=>p._vvType==="food")&&!products.some(p=>p._vvSourceUrl===usdaSource(fdc))){
     const f=await get("https://api.nal.usda.gov/fdc/v1/food/"+fdc+"?api_key="+encodeURIComponent(apiKey));
     if(validUsda(f,code)&&String(f.fdcId)===fdc&&matches(f.description,f.brandName||f.brandOwner)){
      await saveUsdaEvidence(f,code);return;
@@ -355,7 +392,7 @@ async function recoverSerperOpenEvidence(code:string,candidates:WebCandidate[],k
 }
 function queueSerperRecovery(code:string,candidates:WebCandidate[],known:Identity[],products:any[],statuses:Record<string,string>){
  const runtime=(globalThis as any).EdgeRuntime;
- if(runtime?.waitUntil&&candidates.length&&!products.length)runtime.waitUntil(recoverSerperOpenEvidence(code,candidates,known,products,statuses).catch(()=>{}));
+ if(runtime?.waitUntil&&candidates.length)runtime.waitUntil(recoverSerperOpenEvidence(code,candidates,known,products,statuses).catch(()=>{}));
 }
 // Photo search is a separate optional, barcode-only result enrichment route.
 // It never changes ingredients or classification, and never fetches a search-provided URL.
@@ -430,18 +467,18 @@ async function lookupSerperPhoto(code:string){
  try{
   // Identity disagreement discovered at reservation must not spend a credit.
   if(!consistentPhotoIdentity(current)||!current.every(x=>photoNorm(x.name)===photoNorm(ids[0].name)&&photoNorm(x.brand)===photoNorm(ids[0].brand)))return photoStatus("identity_conflict");
-  const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
-  const q="("+variants.map(v=>'"'+v+'"').join(" OR ")+") "+current[0].brand+" "+current[0].name+" product packaging photo";
+  const photoId:Identity={brand:current[0].brand,name:/^winco foods$/i.test(current[0].brand)&&supplement[k]?supplement[k]:current[0].name,source:"exact catalog identity"};
+  const q=serperQuery(code,k,[photoId],"photo");
   const res=await fetch("https://google.serper.dev/images",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(4500)});
   if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
   else{
    const data=await res.json();const seen=new Set<string>();const trusted:{raw:string,photo:string}[]=[];
    for(const item of Array.isArray(data?.images)?data.images.slice(0,10):[]){
     const link=serperURL(item?.link),img=serperURL(item?.imageUrl);
-    if(!link||!img||seen.has(img.href))continue;
+    if(!link||!img||seen.has(img.href)||serperNoiseURL(link))continue;
     const evidence=String(item.title??"").slice(0,500)+" "+link.pathname+" "+img.pathname.replaceAll("/","");
     const directPhoto=exactLicensedPhoto({image_front_url:img.href},k,"food"),raw=photoSourceRaw(link,k);
-    if(!raw&&!directPhoto&&!(evidence.match(/\b\d{8,14}\b/g)||[]).some(n=>validGtin(n)===k))continue;
+    if(!raw&&!directPhoto&&(!serperHasGTIN(evidence,k)||!serperIdentityMatch(String(item.title??"")+" "+decodeSerperPath(link),photoId)))continue;
     // Keep pointers for review; never copy search titles/snippets, thumbnails, or image bytes.
     seen.add(img.href);urls.push(link.href);images.push(img.href);
     if(raw&&directPhoto&&mayBeFood)trusted.push({raw,photo:directPhoto});
@@ -476,13 +513,20 @@ async function lookup(code:string){
  const serperKey=Deno.env.get("SERPER_API_KEY")?.trim();
  if(products.some(p=>serperKey?sourceLabel(p)!==null&&quality(p.ingredients_text_en||p.ingredients_text):String(p.ingredients_text_en||p.ingredients_text||"").trim().length>0)){status.web_search="not_needed";status.serper="not_needed";}
  else if(serperKey){
-  const result=await serperDiscovery(code,serperKey,started+5900);
+  const liveIds=products.map(p=>identity(p.brands,p.product_name_en||p.product_name,p._source)).filter(Boolean) as Identity[];
+  const webIds=[...liveIds,...localIds];
+  if(!webIds.length){
+   const saved=await readSavedFactsIdentity(code);
+   const savedId=saved?identity(saved.brands,saved.product_name,saved._source):null;
+   if(savedId){webIds.push(savedId);known.push(savedId);}
+  }
+  const result=await serperDiscovery(code,serperKey,started+5900,webIds);
   status.serper=result.status;status.web_search=result.status;web_candidates.push(...result.candidates);
   const runtime=(globalThis as any).EdgeRuntime;
   if(result.status==="time_budget_exceeded"&&runtime?.waitUntil){
    status.serper="background_discovery";status.web_search="background_discovery";
    runtime.waitUntil((async()=>{
-    const later=await serperDiscovery(code,serperKey,Date.now()+8000);
+    const later=await serperDiscovery(code,serperKey,Date.now()+8000,webIds);
     await recoverSerperOpenEvidence(code,later.candidates,known,products,status);
     // Let a later scan read durable results rather than an old empty cache.
     cache.delete("full:"+k);
