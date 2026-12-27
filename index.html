@@ -2315,23 +2315,24 @@ function setPicture(url,fallback=null){
  $('vvQuickPhotoBox').hidden=!vvGs1Key(barcode);$('vvQuickPhotoMissing').hidden=!!url;
  if(!url)return;
  const attempt=(src,isFallback=false)=>{
-  const loader=new Image();
-  loader.onload=()=>{if(request!==vvPictureRequest)return;img.src=src;img.hidden=false;placeholder.style.display='none';$('vvQuickPhotoMissing').hidden=true;photoUrl=src;
-   if(isFallback){$('source').textContent=vvScanSourceText(fallback.ext,src,pictureCode,null,null);vvAppendIdentityPhotoCredit($('source'),fallback.ext,src,null);vvAppendOpenDataSource($('source'),fallback.ext,src,pictureCode);}
+  let settled=false,pending=0;const timers=[];
+  const current=()=>request===vvPictureRequest&&!settled;
+  const fail=()=>{if(!current()||--pending>0)return;settled=true;timers.forEach(clearTimeout);if(!isFallback&&fallback?.url&&fallback.url!==src){attempt(fallback.url,true);return;}placeholder.textContent='Product image unavailable';if(vvGs1Key(barcode))placeholder.style.display='none';$('vvQuickPhotoMissing').hidden=false;};
+  const load=target=>{
+   if(!current())return;
+   const loader=new Image();let finished=false;
+   const done=ok=>{if(finished)return;finished=true;clearTimeout(timer);if(!current())return;if(!ok){fail();return;}settled=true;timers.forEach(clearTimeout);img.src=target;img.hidden=false;placeholder.style.display='none';$('vvQuickPhotoMissing').hidden=true;photoUrl=src;
+    if(isFallback){$('source').textContent=vvScanSourceText(fallback.ext,src,pictureCode,null,null);vvAppendIdentityPhotoCredit($('source'),fallback.ext,src,null);vvAppendOpenDataSource($('source'),fallback.ext,src,pictureCode);}
+   };
+   const timer=setTimeout(()=>done(false),6500);timers.push(timer);loader.onload=()=>done(true);loader.onerror=()=>done(false);loader.src=target;
   };
-  loader.onerror=()=>{if(request!==vvPictureRequest)return;if(!isFallback&&fallback?.url){attempt(fallback.url,true);return;}placeholder.textContent='Product image unavailable';if(vvGs1Key(barcode))placeholder.style.display='none';$('vvQuickPhotoMissing').hidden=false;};
-  const credit=vvOpenPhotoSource(src,pictureCode);
-  let archived='';
+  const credit=vvOpenPhotoSource(src,pictureCode);let archived='';
   if(credit&&credit.name==='Open Food Facts'){
    const file=new URL(credit.url).pathname.split('/').pop();
    if(/^front(?:_[a-z]{2,3})?\.[1-9]\d{0,11}\.(?:100|200|400)\.jpg$/.test(file))archived=BASE+'/storage/v1/object/public/product-images/off-archive/'+vvGs1Key(pictureCode)+'/'+file;
   }
-  if(archived){
-   const originalError=loader.onerror,originalLoad=loader.onload;
-   loader.onload=()=>{if(request!==vvPictureRequest)return;originalLoad();img.src=archived;};
-   loader.onerror=()=>{if(request!==vvPictureRequest)return;loader.onload=originalLoad;loader.onerror=originalError;loader.src=src;};
-   loader.src=archived;
-  }else loader.src=src;
+  pending=archived?2:1;
+  if(archived){load(archived);timers.push(setTimeout(()=>load(src),250));}else load(src);
  };
  attempt(url);
 }
