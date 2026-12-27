@@ -1,0 +1,40 @@
+name: Verified Vegan Serper activation smoke (two bounded calls)
+'on':
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vv-serper-activation-smoke.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vv-serper-activation-smoke
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test text and photo routes without logging keys or source payloads
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const html=fs.readFileSync('index.html','utf8');
+          const anon=/const vvLookupAnon='([^']+)'/.exec(html)?.[1];
+          assert(anon,'Public client credential not found');
+          const base='https://bluaqqfcsjudoiaxkbjn.supabase.co/functions/v1/vv-live-product-lookup-v1';
+          const headers={apikey:anon,Authorization:'Bearer '+anon,Origin:'https://verifiedvegan.app',Accept:'application/json'};
+          for (const [code,mode] of [['3560070791460','full'],['070552305090','photo']]) {
+            const u=new URL(base);u.searchParams.set('barcode',code);if(mode==='photo')u.searchParams.set('mode','photo');
+            const r=await fetch(u,{headers,signal:AbortSignal.timeout(30000)});
+            assert.equal(r.status,200);
+            assert.equal(r.headers.get('access-control-allow-origin'),'https://verifiedvegan.app');
+            const j=await r.json();
+            console.log(JSON.stringify({code,mode,http:r.status,serper:j.status?.serper,photo:j.status?.photo,open_facts:j.status?.open_food_facts,usda:j.status?.usda,candidate_count:j.web_candidates?.length||0,product_count:j.products?.length||0}));
+            assert(mode==='photo'?j.status?.photo:j.status?.serper,'Expected live route status missing');
+          }
+          JS
