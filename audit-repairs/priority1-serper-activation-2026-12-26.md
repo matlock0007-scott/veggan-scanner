@@ -1,0 +1,8 @@
+# Serper activation — December 26, 2026 (Pacific)
+Owner completed free signup (dashboard showed 2,500 credits) and saved SERPER_API_KEY directly into Supabase Edge Function secrets. No credential exposed to repository.
+- Active v19, ordinary product-result fallback code previously deployed. Main combined photo/text budget: 2,500 attempts lifetime, 100/day UTC. Full audit 52052887051 passed.
+- One-time bounded workflow commit 1ed13f3b04053943c0e98f5f797487d3ccbc1a5f, run 52054093919, job 160951700094 completed SUCCESS. Both authenticated public-client requests returned HTTP 200 with correct allowed-origin CORS.
+- Text test GTIN 03560070791460 (Carrefour dental solution): Serper outcome candidates_unreviewed; three exact-barcode candidate source links recorded in private text attempt ledger; no new unverified ingredient/product/photo record accepted. Existing open-beauty identity returned.
+- Photo test GTIN 00070552305090 (WinCo Blueberries): Serper image endpoint successful, no_matching_candidates; zero qualifying exact barcode photo pointers; no incorrect/unlicensed photo saved.
+- Database confirmed exactly 2 total reservations (one text and one image), both completed, no paid purchase. Remaining local trial request budget 2,498 as of verification; actual provider balance should be read in dashboard, not inferred as exact billing.
+- Live duplicate re-request and live positive photo persistence still pending; mocked tests passed. Do not repeat ordinary searches for these GTINs. No paid credits/automatic top-ups authorized. Preserve scanner/homepage and strict evidence/permissions rules. Review source links with owner-approved adapters; do not treat search results as verified data.
