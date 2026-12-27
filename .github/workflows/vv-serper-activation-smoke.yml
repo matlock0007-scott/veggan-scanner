@@ -1,4 +1,4 @@
-name: Verified Vegan Serper activation smoke (two bounded calls)
+name: Verified Vegan Serper relevance and dedup smoke
 'on':
   push:
     branches: [main]
@@ -36,5 +36,11 @@ jobs:
             const j=await r.json();
             console.log(JSON.stringify({code,mode,http:r.status,serper:j.status?.serper,photo:j.status?.photo,open_facts:j.status?.open_food_facts,usda:j.status?.usda,candidate_count:j.web_candidates?.length||0,product_count:j.products?.length||0}));
             assert(mode==='photo'?j.status?.photo:j.status?.serper,'Expected live route status missing');
+            if(mode==='full'){
+              assert(['already_attempted','not_needed'].includes(j.status.serper),'Expected prior attempt or free evidence');
+              assert.equal(j.web_candidates?.length||0,0,'Technical URLs must not recur');
+            }else{
+              assert(['already_attempted','photo_exists','photo_saved','photo_already_saved'].includes(j.status.photo),'Expected duplicate or free photo');
+            }
           }
           JS
