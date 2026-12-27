@@ -16,6 +16,11 @@ name: Verified Vegan read-only audit validation
       - 'scripts/vv_test_service_worker.cjs'
       - 'scripts/vv_test_identity_photos.cjs'
       - 'scripts/vv_test_tara_*.mjs'
+      - 'scripts/vv_test_live_*.mjs'
+      - 'scripts/vv_test_nested_advisory.mjs'
+      - 'scripts/vv_generate_live_screen_core.cjs'
+      - 'scripts/test-live-lookup-cors.mjs'
+      - 'supabase/functions/vv-live-product-lookup-v1/**'
       - 'supabase/functions/vv-rescue-email-v1/**'
       - 'supabase/functions/vv-sponsor-application-v2/**'
       - 'audit-repairs/*.sql'
@@ -72,3 +77,17 @@ jobs:
         run: |
           set -euo pipefail
           for f in scripts/vv_test_tara_*.mjs; do node "$f"; done
+      - uses: actions/setup-node@v6
+        with:
+          package-manager-cache: false
+          node-version: '24'
+      - name: Validate exact-source evidence persistence and classifier parity (mocked)
+        run: |
+          set -euo pipefail
+          node --expose-internals scripts/vv_generate_live_screen_core.cjs --check
+          node scripts/test-live-lookup-cors.mjs
+          node scripts/vv_test_live_identity_persistence.mjs
+          node scripts/vv_test_live_open_evidence.mjs
+          node scripts/vv_test_live_usda_evidence.mjs
+          node scripts/vv_test_nested_advisory.mjs
+          node scripts/vv_test_identity_photos.cjs
