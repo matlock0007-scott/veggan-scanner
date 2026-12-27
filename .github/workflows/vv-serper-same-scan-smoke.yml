@@ -1,0 +1,35 @@
+name: Verified Vegan same-scan evidence deployment check
+'on':
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vv-serper-same-scan-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test delayed recovery without provider credits
+        run: node scripts/vv_test_serper_same_scan.mjs
+      - name: Confirm public page serves the new result logic
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          for(let n=0;n<15;n++){
+            try{
+              const u=new URL('https://verifiedvegan.app/index.html');
+              u.searchParams.set('vv_same_scan_check',String(Date.now()));
+              const r=await fetch(u,{headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(10000)});
+              const html=await r.text();
+              if(r.ok&&html.includes('function vvWaitSerperEvidence(code,current,waitMs=6000)')&&html.includes('products.recoveryPending=serial===lookupSerial')){console.log('PASS: published index contains same-scan fix');process.exit(0);}
+            }catch{}
+            await new Promise(resolve=>setTimeout(resolve,8000));
+          }
+          assert.fail('Public index deployment not yet confirmed');
+          JS
