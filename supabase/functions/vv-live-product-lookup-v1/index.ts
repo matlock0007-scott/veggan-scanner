@@ -68,7 +68,7 @@ async function universalFacts(code:string):Promise<{product:any,status:string}>{
  const data=await res.json(),p=data?.product;
  if(!p||canonical(p.code)!==key||(!p.product_name&&!p.product_name_en))return {product:null,status:"no_match"};
  if(p.product_type&&p.product_type!==type)return {product:null,status:"type_conflict"};
- if(type==="food")return {product:{...p,code,_source:"Open Food Facts (server lookup)",_vvType:"food"},status:"match"};
+ if(type==="food")return {product:{...p,code,_source:"Open Food Facts (server lookup)",_vvType:"food",_vvPersistenceSourceUrl:validGtin(p.code)===key?"https://"+factsProjects.food.host+"/product/"+String(p.code):""},status:"match"};
  // For new non-food adapters accept identity only. No ingredient claims,
  // photos, nutrition, certification or externally asserted verification.
  if(!validGtin(code)||validGtin(p.code)!==key)return {product:null,status:"invalid_gtin"};
@@ -78,6 +78,57 @@ async function universalFacts(code:string):Promise<{product:any,status:string}>{
  return {product:{code,product_name:id.name,brands:id.brand,_source:id.source+" (server identity only)",_vvType:type,_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:"https://"+factsProjects[type].host+"/product/"+String(p.code)},status:"identity_match"};
 }
 
+
+function factsIdentityRow(p:any,code:string){
+ const k=validGtin(code),type=p?._vvType,project=factsProjects[type];
+ const source=p?._vvPersistenceSourceUrl||p?._vvIdentitySourceUrl;
+ if(!k||!project||typeof source!=="string"||validGtin(p?.code)!==k)return null;
+ const prefix="https://"+project.host+"/product/",raw=source.slice(prefix.length);
+ if(!source.startsWith(prefix)||validGtin(raw)!==k||canonical(raw)!==k)return null;
+ if(typeof p.brands!=="string"||typeof (p.product_name_en||p.product_name)!=="string")return null;
+ const id=identity(p.brands,p.product_name_en||p.product_name,project.name);
+ if(!id||/^(?:unknown|unbranded|not available|n\/?a|none|undefined)$/i.test(id.brand)||/^(?:unknown|product|not available|n\/?a|none|undefined)$/i.test(id.name))return null;
+ return {p_code:k,p_name:id.name,p_brand:id.brand,p_type:type,p_source_url:source,p_language:typeof (p.lang||p.lc)==="string"?(p.lang||p.lc):null};
+}
+async function saveFactsIdentity(p:any,code:string):Promise<string>{
+ const row=factsIdentityRow(p,code);
+ if(!row)return "invalid_identity";
+ const url=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!url||!service)return "write_unconfigured";
+ try{
+  const res=await fetch(url+"/rest/v1/rpc/vv_save_live_identity_v1",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify(row),signal:AbortSignal.timeout(1800)});
+  if(!res.ok)return "write_unavailable";
+  const status=await res.json();
+  return typeof status==="string"&&["saved","already_saved","existing_catalog","capacity_hold","invalid_identity","invalid_source","budget_unavailable"].includes(status)?status:"write_unavailable";
+ }catch{return "write_unavailable";}
+}
+async function readSavedFactsIdentity(code:string){
+ const k=validGtin(code),url=Deno.env.get("SUPABASE_URL"),anon=Deno.env.get("SUPABASE_ANON_KEY");
+ if(!k||!url||!anon)return null;
+ try{
+  const u=new URL(url+"/rest/v1/vv_catalog_identity");u.searchParams.set("select","code,name,brand,product_type,source_url,label_language");u.searchParams.set("code","eq."+k);u.searchParams.set("limit","1");
+  const res=await fetch(u,{headers:{apikey:anon,Authorization:"Bearer "+anon},signal:AbortSignal.timeout(1200)});
+  if(!res.ok)return null;
+  const row=(await res.json())?.[0];
+  if(!row||row.code!==k||!factsProjects[row.product_type])return null;
+  const p={code,product_name:row.name,brands:row.brand,lang:row.label_language||"",_source:factsProjects[row.product_type].name+" (saved identity only)",_vvType:row.product_type,_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:row.source_url};
+  return factsIdentityRow(p,code)?p:null;
+ }catch{return null;}
+}
+async function lookupIdentityOnly(code:string){
+ const existing=await readSavedFactsIdentity(code);
+ if(existing)return {products:[existing],status:{open_food_facts:"saved_identity",persistence:"already_saved"},web_candidates:[]};
+ try{
+  const match=await universalFacts(code);
+  if(!match.product)return {products:[],status:{open_food_facts:match.status,persistence:"no_match"},web_candidates:[]};
+  const result=await saveFactsIdentity(match.product,code);
+  // This mode is only for persistence. Never send claims, labels, or photos.
+  const row=factsIdentityRow(match.product,code);
+  const product=row?{code,product_name:row.p_name,brands:row.p_brand,lang:row.p_language||"",_source:factsProjects[row.p_type].name+" (server identity only)",_vvType:row.p_type,_vvImported:true,_vvSupplementalIdentity:true,_vvIdentitySourceUrl:row.p_source_url}:null;
+  return {products:product?[product]:[],status:{open_food_facts:match.status,persistence:result},web_candidates:[]};
+ }catch{return {products:[],status:{open_food_facts:"unavailable",persistence:"write_unavailable"},web_candidates:[]};}
+}
+
 async function lookup(code:string){
  const started=Date.now();
  const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];
@@ -85,6 +136,8 @@ async function lookup(code:string){
  const usda=async()=>{if(!usdaKey){status.usda="api_key_required";return;}try{const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];const results=await Promise.allSettled(variants.map(query=>get("https://api.nal.usda.gov/fdc/v1/foods/search?api_key="+encodeURIComponent(usdaKey),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,dataType:["Branded"],pageSize:50})})));if(results.every(r=>r.status==="rejected")){status.usda="unavailable";return;}const matches=Array.from(new Map<number,any>(results.flatMap(r=>r.status==="fulfilled"?(r.value?.foods??[]):[]).filter((f:any)=>canonical(f.gtinUpc)===k&&f.description&&(f.brandOwner||f.brandName)).map((f:any)=>[f.fdcId,f])).values());if(!matches.length&&results.some(r=>r.status==="rejected")){status.usda="partial_lookup";return;}if(!matches.length){status.usda="no_match";return;}const normalize=(x:unknown)=>String(x??"").trim().toLowerCase().replace(/\s+/g," ");const identities=new Set(matches.map((f:any)=>normalize(f.description)+"|"+normalize(f.brandName||f.brandOwner)));const labels=new Set(matches.map((f:any)=>normalize(f.ingredients)).filter(Boolean));if(identities.size>1||labels.size>1){status.usda="conflicting_records";return;}const f=matches.find((x:any)=>x.ingredients)||matches[0];const nutrients:Record<string,number>={};const ids:Record<number,string>={1003:"proteins_100g",1004:"fat_100g",1005:"carbohydrates_100g",1008:"energy-kcal_100g",2000:"sugars_100g",1079:"fiber_100g",1093:"sodium_100g"};for(const n of f.foodNutrients??[]){const name=ids[n.nutrientId];if(name&&typeof n.value==="number"&&Number.isFinite(n.value))nutrients[name]=name==="sodium_100g"?n.value/1000:n.value;}products.push({code,product_name:f.description,brands:f.brandName||f.brandOwner,ingredients_text:f.ingredients||"",lang:"en",nutriments:nutrients,serving_size:f.servingSize&&f.servingSizeUnit?f.servingSize+" "+f.servingSizeUnit:"",nutrition_data_per:"100g",_source:"USDA FoodData Central (live API)",_vvType:"food",_vvSourceUrl:"https://fdc.nal.usda.gov/food-details/"+f.fdcId+"/nutrients"});status.usda="match";}catch{status.usda="unavailable";}};
  const local=localIdentity(code);
  await Promise.all([off(),usda()]);
+ const facts=products.find(p=>p._vvPersistenceSourceUrl||p._vvIdentitySourceUrl);
+ if(facts){const conflict=products.some(p=>p!==facts&&p._vvType!==facts._vvType)||status.usda==="conflicting_records";status.persistence=conflict?"source_conflict":await saveFactsIdentity(facts,code);}
  const localIds=await local;
  const known=[...localIds,...products.map(p=>identity(p.brands,p.product_name_en||p.product_name,p._source)).filter(Boolean)] as Identity[];
  const primaryId=known[0]||null;
@@ -115,4 +168,4 @@ async function lookup(code:string){
  web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
  return {products,status,web_candidates,web_search_identity:primaryId};
 }
-Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const code=new URL(req.url).searchParams.get("barcode")??"";const k=canonical(code);if(!k)return reply({error:"Invalid barcode"},400);const now=Date.now();const old=cache.get(k);if(old&&old.expires>now)return reply(old.body);if(pending.has(k))return reply(await pending.get(k));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=lookup(code);pending.set(k,task);try{const body=await task;if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(k,{expires:now+300000,body});return reply(body);}finally{pending.delete(k);}});
+Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity";if(!k||(identityMode&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":"full:")+k;const now=Date.now();const old=cache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(pending.has(cacheKey))return reply(await pending.get(cacheKey));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=identityMode?lookupIdentityOnly(code):lookup(code);pending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{pending.delete(cacheKey);}});

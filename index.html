@@ -1639,6 +1639,17 @@ async function vvLiveServerLookup(b){
   const data=await r.json();if(serial===lookupSerial&&sameBarcode(code,barcode)){const items=[];for(const item of (Array.isArray(data.web_candidates)?data.web_candidates:[]).slice(0,5)){try{const u=new URL(item.url);if(u.protocol!=='https:'||u.username||u.password)continue;items.push({url:u.href,title:clean(item.title).slice(0,300),match_type:item.match_type});}catch{}}vvWebEvidence.code=code.padStart(14,'0');vvWebEvidence.items=items;}return (Array.isArray(data.products)?data.products:[]).map(p=>vvTrustedServerProduct(p,code)).filter(Boolean);
  }catch{return [];}finally{clearTimeout(timer);}
 }
+// Independently retrieve and persist a missing exact identity on the server.
+// Never submit client-supplied product details or wait on a paid web-search provider.
+async function vvCacheExternalIdentity(b){
+ const code=digits(b);if(!vvGs1Key(code))return null;
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),7500);
+ try{
+  const r=await fetch(BASE+'/functions/v1/vv-live-product-lookup-v1?mode=identity&barcode='+encodeURIComponent(code),{headers:{apikey:vvLookupAnon,Authorization:'Bearer '+vvLookupAnon,Accept:'application/json'},signal:ctl.signal});
+  if(!r.ok)return null;
+  const data=await r.json();return data?.status?.persistence||null;
+ }catch{return null;}finally{clearTimeout(timer);}
+}
 function vvMergeLiveServer(base,live,b){
  if(!live.length)return base;
  const label=p=>p?.ingredients_text_en||p?.ingredients_text||'';
@@ -1777,6 +1788,8 @@ async function vvScanSourceLookup(b){
 async function vvExistingSourceLookup(b){
  const [catalog,externalResult]=await Promise.all([vvImportedBarcodeLookup(b).catch(()=>({matches:[],nutritionRows:[],errors:1})),externalLookup(b).catch(()=>null)]);
  let external=externalResult;
+ // Read the durable source identity once, even when the direct API succeeds.
+ const savedIdentity=catalog.matches.length?null:await vvPublicImportedIdentity(b);
  // Supplemental live lookup when a label, photo, or core nutrition is missing.
  const hasLabel=quality(external?.ingredients_text_en||external?.ingredients_text)||catalog.matches.some(p=>quality(p.ingredients_text));
  const hasPhoto=!!(external?.image_front_url||external?.image_url||catalog.matches.some(p=>p.image_front_url)||vvSupplementalIdentityLookup(b)?.image_front_url);
@@ -1784,6 +1797,8 @@ async function vvExistingSourceLookup(b){
  if((!external||!external._vvType||external._vvType==='food')&&(!hasLabel||(!hasPhoto&&!hasNutrition))){
   const live=await vvLiveServerLookup(b);
   if(live.length)external=vvMergeLiveServer(external,live,b);
+ }else if(external&&!savedIdentity&&!catalog.matches.length){
+  await vvCacheExternalIdentity(b);
  }
  const notice=catalog.errors?' Imported catalog lookup incomplete ('+catalog.errors+' source request(s) failed).':'';
  const rows=catalog.matches;
@@ -1796,9 +1811,9 @@ async function vvExistingSourceLookup(b){
    const partial=catalog.nutritionRows.filter(r=>clean(r.product_name)&&!vvGenericIdentity(r.product_name));
    if(partial.length){const first=partial[0],norm=v=>clean(v).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();const consistent=partial.every(r=>norm(r.product_name)===norm(first.product_name)&&(!clean(r.brands)||!clean(first.brands)||norm(r.brands)===norm(first.brands)));if(consistent)external={code:digits(b),product_name:first.product_name,brands:first.brands||'',_source:first._source+' (identity only)',_vvType:'food',_vvImported:true};}
   }
-  if(!external)external=vvSupplementalIdentityLookup(b)||await vvPublicImportedIdentity(b);
+  if(!external)external=vvSupplementalIdentityLookup(b)||savedIdentity;
   if(external&&!vvAltImage(external.image_front_url||external.image_url,external.code)&&!external._vvIdentitySourceUrl){
-   const identity=await vvPublicImportedIdentity(b);
+   const identity=savedIdentity;
    if(identity?.image_front_url&&vvIdentityPhotoSameProduct(external,identity))external={...external,image_front_url:identity.image_front_url,image_url:identity.image_url,_vvPhotoSource:identity._vvPhotoSource,_vvIdentityPhotoCredit:identity._vvIdentityPhotoCredit};
   }
   return {product:external,notice};
