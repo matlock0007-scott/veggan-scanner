@@ -1,0 +1,52 @@
+name: Verified Vegan new free source downloads
+on:
+  workflow_dispatch:
+    inputs:
+      nudger_shard_start:
+        description: "Starting shard for bounded Nudger mirror download"
+        required: false
+        type: number
+        default: 0
+  push:
+    paths:
+      - '.github/workflows/vv-new-open-source-downloads.yml'
+permissions:
+  contents: read
+concurrency:
+  group: vv-new-open-source-downloads
+  cancel-in-progress: false
+jobs:
+  download:
+    name: Download and screen ${{ matrix.source }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        source: [dsld, datakick, rappelconso, nudger, taiwan, korea]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned parser when needed
+        run: |
+          case "${{ matrix.source }}" in
+            dsld) python -m pip install --disable-pip-version-check ijson==3.4.0 ;;
+            nudger) python -m pip install --disable-pip-version-check pyarrow==20.0.0 ;;
+          esac
+      - name: Download and screen public source
+        env:
+          NUDGER_CURSOR: ${{ inputs.nudger_shard_start || 0 }}
+        run: python scripts/vv_download_open_sources.py "${{ matrix.source }}" --nudger-shard-start "$NUDGER_CURSOR"
+      - name: Preserve bounded review data with provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vv-open-source-${{ matrix.source }}
+          path: stage/
+          if-no-files-found: warn
+          retention-days: 2
