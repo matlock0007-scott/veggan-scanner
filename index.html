@@ -2915,7 +2915,7 @@ async function vvQuickPhotoCompress(file){
 async function vvQuickPhotoSend(p){
  if(!p||p.busy||!vvQuickPhotoCurrent(p))return;
  p.busy=true;const task=p.task,out=$('vvQuickPhotoFeedback'),capture=$('vvQuickPhotoCapture'),gallery=$('vvQuickPhotoGallery'),retry=$('vvQuickPhotoRetry');
- capture.disabled=gallery.disabled=true;retry.hidden=true;out.textContent='Submitting product photo for administrator review…';
+ capture.disabled=gallery.disabled=true;retry.hidden=true;out.textContent=isAdmin?'Saving product photo…':'Submitting product photo for administrator review…';
  try{
   if(user&&await checkAdmin()===null)throw Error('Permission verification unavailable. Please retry.');
   if(!vvQuickPhotoCurrent(p))return;
@@ -2923,6 +2923,19 @@ async function vvQuickPhotoSend(p){
   if(!vvQuickPhotoCurrent(p))return;
   if(!p.url)p.url=await uploadPhoto(p.file,task.code);
   if(!vvQuickPhotoCurrent(p))return;
+  if(user&&isAdmin){
+   if(!task.active())return;
+   const existing=await cloudLookup(task.code);
+   if(!task.active())return;
+   if(!existing&&(!task.name||!task.brand))throw Error('Confirm product name and brand before saving the photo.');
+   const payload=existing?{image_url:p.url}:{image_url:p.url,product_name:task.name,brand:task.brand,vegan_status:'Needs Verification',vegan_reason:'Product photo saved by administrator; ingredients not verified.'};
+   const saved=await vvWriteAdminProduct(task.code,payload);
+   if(!saved.length||saved.some(row=>row.image_url!==p.url))throw Error('Database did not confirm the photo.');
+   await vvVerifyApprovedProduct(task.code,existing?.product_name||task.name,existing?.brand||task.brand,null,null,p.url);
+   vvGeneralRecent.clear();
+   if(vvQuickPhotoCurrent(p)){cloud={...(cloud||{}),...saved[0]};setPicture(p.url);out.textContent='✅ Administrator photo saved directly to Supabase.';vvQuickPhotoPending=null;}
+   return;
+  }
   const signed=!!user&&!isAdmin;
   let id;
   try{
@@ -2949,7 +2962,7 @@ $('vvQuickPhotoFile').onchange=e=>{
    const preview=document.createElement('img');preview.alt='Preview of product photo';preview.style.cssText='display:block;max-width:100%;max-height:260px;object-fit:contain;margin:8px auto';
    const refresh=()=>{preview.src=canvas.toDataURL('image/jpeg',.8);};refresh();
    const rotate=document.createElement('button');rotate.type='button';rotate.textContent='↻ Rotate photo';rotate.onclick=()=>{canvas=vvPhotoRotateCanvas(canvas);refresh();};
-   const send=document.createElement('button');send.type='button';send.textContent='Submit photo';send.onclick=async()=>{
+   const send=document.createElement('button');send.type='button';send.textContent=isAdmin?'Save product photo':'Submit photo';send.onclick=async()=>{
     if(!vvQuickPhotoCurrent(p)||vvQuickPhotoPending!==p||p.busy)return;
     rotate.disabled=send.disabled=true;
     try{const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));if(!blob)throw Error('Unable to prepare photo');p.original=new File([blob],'upright.jpg',{type:'image/jpeg'});await vvQuickPhotoSend(p);}catch(e){out.textContent=e.message;}
