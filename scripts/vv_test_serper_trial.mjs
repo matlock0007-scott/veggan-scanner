@@ -48,6 +48,6 @@ b=await lookup(5,'none');assert.equal(b.status.serper,'no_matching_candidates');
 b=await lookup(6,'rate');assert.equal(b.status.serper,'rate_limited');assert.equal(calls,3);
 b=await lookup(7,'complete');assert.equal(b.status.serper,'not_needed');assert.equal(calls,3);
 key='';b=await lookup(8,'none');assert.equal(b.status.serper,'api_key_required');assert.equal(calls,3);
-key='fixture-key';current=barcode(9);attempts.set(current.padStart(14,'0'),['https://example.test/p']);b=await lookup(9,'none');assert.equal(b.status.serper,'cached_candidates_unreviewed');assert.equal(calls,3);
+key='fixture-key';current=barcode(9);attempts.set(current.padStart(14,'0'),['https://example.test/product/'+current]);b=await lookup(9,'none');assert.equal(b.status.serper,'cached_candidates_unreviewed');assert.equal(calls,3);
 b=await lookup(10,'recover');assert.equal(b.status.serper,'candidates_unreviewed');assert.equal(calls,4);assert.deepEqual(b.products,[]);
 console.log('PASS: trial reservation, exact candidate selection, safe caching and deduplication, no unverified product, budget/credential fail-closed, existing labels, API key guard, trusted-source recovery');
