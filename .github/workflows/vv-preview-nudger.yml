@@ -1,0 +1,112 @@
+name: Preview new open barcode source (Nudger)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/vv-preview-nudger.yml'
+permissions:
+  contents: read
+concurrency:
+  group: vv-nudger-readonly-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Sample the publisher-owned public mirror without database writes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.parse, urllib.request
+          from collections import Counter
+          base = 'https://datasets-server.huggingface.co/rows'
+          def get_rows(offset):
+              params = dict(dataset='open4good/open-data', config='gtin', split='train', offset=offset, length=100)
+              req = urllib.request.Request(base + '?' + urllib.parse.urlencode(params), headers={'User-Agent': 'VerifiedVegan-open-data-preview/1.0'})
+              with urllib.request.urlopen(req, timeout=25) as response:
+                  raw = response.read(2_000_001)
+              if len(raw) > 2_000_000:
+                  raise ValueError('response exceeds bounded preview allowance')
+              data = json.loads(raw)
+              if not isinstance(data.get('rows'), list) or not data['rows']:
+                  raise ValueError('no sample rows')
+              return data
+          def canonical(gtin):
+              if not isinstance(gtin,str) or not re.fullmatch(r'[0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14}', gtin):
+                  return None
+              if (sum(int(c)*(3 if i%2==0 else 1) for i,c in enumerate(reversed(gtin[:-1]))) + int(gtin[-1]))%10:
+                  return None
+              if len(gtin)==13 and (gtin.startswith(('978','979','02','04')) or gtin[:2] in [str(n) for n in range(20,30)]):
+                  return None
+              if len(gtin)==12 and gtin[0] in ('2','4'):
+                  return None
+              if len(gtin)==14 and gtin[0]!='0':
+                  return None
+              if not int(gtin):
+                  return None
+              return gtin.zfill(14)
+          patterns = {
+              'supplement': r'\b(?:supplement|supplemento|complément alimentaire|vitamin[es]?|multivitamin|probiotic|magnesium|magnésium|protein powder|protéine en poudre)\b',
+              'beauty': r'\b(?:shampoo|shampoing|conditioner|mascara|lipstick|rouge à lèvres|déodorant|deodorant|toothpaste|dentifrice|body lotion|lotion corporelle|sunscreen|crème solaire|soap|savon|parfum|perfume|skincare)\b',
+              'pet': r'\b(?:dog food|cat food|pet food|bird food|fish food|croquettes|nourriture pour chien|nourriture pour chat|alimento para perros|alimento para gatos)\b',
+              'household': r'\b(?:dish soap|laundry detergent|lessive|liquide vaisselle|détergent|dishwashing liquid|fabric softener|nettoyant ménager)\b',
+              'food': r'\b(?:chocolate|chocolat|pasta|pâtes|cereal|céréales|coffee|café|tea|thé|biscuit|cookie|juice|jus de fruits|yogurt|yaourt|cheese|fromage|bread|pain|tofu|sauce|noodles|nouilles|soup|soupe)\b',
+          }
+          excluded = re.compile(r'\b(?:case for|coque pour|phone case|iphone|samsung galaxy|sticker|autocollant|car part|toner|cartouche d.encre|figurine|toy|jouet|costume)\b',re.I)
+          first=get_rows(0)
+          total=first.get('num_rows_total')
+          if not isinstance(total,int) or total<100:
+              raise ValueError('mirror row count absent or invalid')
+          offsets=sorted(set([0]+[int((total-100)*i/9) for i in range(1,10)]))
+          counts=Counter()
+          categories=Counter()
+          seen=set()
+          candidates=[]
+          for offset in offsets:
+              try:
+                  part=first if offset==0 else get_rows(offset)
+                  if part.get('num_rows_total')!=total:
+                      raise ValueError('mirror revision changed during sample')
+                  counts['successful_slices']+=1
+                  for item in part['rows']:
+                      counts['rows_examined']+=1
+                      row=item.get('row',{})
+                      gtin=canonical(row.get('gtin'))
+                      if not gtin:
+                          counts['invalid_or_nonconsumer_gtin']+=1
+                          continue
+                      if gtin in seen:
+                          counts['sample_duplicate']+=1
+                          continue
+                      seen.add(gtin)
+                      name=row.get('name')
+                      brand=row.get('brand')
+                      if not isinstance(name,str) or not name.strip() or not isinstance(brand,str) or not brand.strip():
+                          counts['missing_name_or_brand']+=1
+                          continue
+                      if excluded.search(name):
+                          counts['obviously_irrelevant']+=1
+                          continue
+                      matches=[k for k,p in patterns.items() if re.search(p,name,re.I)]
+                      if not matches:
+                          counts['unclassified']+=1
+                          continue
+                      if len(matches)>1:
+                          counts['ambiguous_category']+=1
+                          continue
+                      category=matches[0]
+                      categories[category]+=1
+                      counts['tentative_candidates']+=1
+                      if row.get('sources'):
+                          counts['candidate_with_source_field']+=1
+                      if len(candidates)<30:
+                          candidates.append({'gtin14':gtin,'category_hint':category,'brand':brand[:80],'name':name[:120]})
+              except (OSError, ValueError, KeyError, TypeError) as exc:
+                  counts['failed_slices']+=1
+                  print(json.dumps({'offset':offset,'error':str(exc)[:200]}))
+          report={'source':'https://huggingface.co/datasets/open4good/open-data','license_declared':'ODbL 1.0','mirror_reported_rows':total,'counts':dict(counts),'category_hints':dict(categories),'examples_for_exact_duplicate_review':candidates,'database_writes':0,'verified_vegan_records':0,'note':'Nonrepresentative exploratory slices; not a deduplicated new-record estimate. Names cannot establish vegan status, provenance, category or current formulation. No photos/ingredients imported.'}
+          print(json.dumps(report,ensure_ascii=True,indent=2))
+          if counts['successful_slices']<5:
+              raise SystemExit('Insufficient successful sample slices: no coverage conclusion.')
+          PY
