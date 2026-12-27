@@ -18,3 +18,19 @@ for(const [code,type] of [['3560070791460','beauty'],['3017620422003','food']]){
  if(type==='beauty'){assert(p._vvSupplementalIdentity);assert(!('ingredients_text'in p)&&!('image_front_url'in p)&&!('vegan_status'in p));}
 }
 console.log('Production anonymous edge lookup and CORS passed for food and beauty.');
+
+const pk=/const BASE='https:\/\/bluaqqfcsjudoiaxkbjn[.]supabase[.]co',KEY='(sb_publishable_[A-Za-z0-9_-]+)'/.exec(html)?.[1];
+assert(pk,'public key');
+const rest='https://bluaqqfcsjudoiaxkbjn.supabase.co/rest/v1/vv_catalog_identity';
+const cols='code,name,brand,product_type,label_language,source_url,source_date,country';
+let cursor='';
+for(let i=0;i<2;i++){
+ const u=new URL(rest);
+ u.searchParams.set('select',cols);u.searchParams.set('order','code.asc');u.searchParams.set('limit','3');
+ if(cursor)u.searchParams.set('code','gt.'+cursor);
+ const res=await fetch(u,{headers:{apikey:pk,Accept:'application/json'},signal:AbortSignal.timeout(15000),redirect:'error'});
+ assert.equal(res.status,200);
+ const rows=await res.json();assert.equal(rows.length,3);assert(rows.every(r=>r.code>cursor&&r.source_url.startsWith('https://world.openfoodfacts.org/product/')));
+ cursor=rows.at(-1).code;
+ console.log('Public ODbL export page '+(i+1)+' validated, cursor '+cursor);
+}
