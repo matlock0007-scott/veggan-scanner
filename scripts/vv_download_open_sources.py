@@ -1,5 +1,5 @@
 """Bounded publisher downloads; source-separated review artifacts only, no DB credentials."""
-import argparse, collections, csv, hashlib, io, json, os, pathlib, re, sys, urllib.parse, urllib.request, zipfile
+import argparse, collections, csv, gzip, hashlib, io, json, os, pathlib, re, sys, urllib.parse, urllib.request, zipfile
 
 P=argparse.ArgumentParser()
 P.add_argument("source", choices=["nudger","dsld","datakick","rappelconso","taiwan","korea"])
@@ -149,8 +149,11 @@ def handle(row):
     brand=simple(pick(row,"brand","brand_name"))
     if not(name and brand):counts["missing_name_or_brand"]+=1;return
     category=classify(name)
-    if not category:counts["not_strict_category_candidate"]+=1;return
-    counts["strict_category_candidates"]+=1
+    if not category:
+        counts["not_strict_category_candidate"]+=1
+        if source!="datakick":return
+        category="unclassified_review_required"
+    else:counts["strict_category_candidates"]+=1
     if source=="nudger" and not simple(pick(row,"sources")):
         counts["held_missing_upstream_source"]+=1;return
     counts[category]+=1
@@ -163,6 +166,16 @@ def csv_reader(stream):
     try: dialect=csv.Sniffer().sniff(sample,delimiters=",;\t")
     except csv.Error: dialect="excel"
     csv.field_size_limit(4*1024*1024)
+    if source=="datakick":
+        # Published snapshot is a positional, headerless export, with GTIN in column 3.
+        rd0=csv.reader(t,dialect=dialect)
+        report["fields"]=["export_id","export_flag","gtin14","brand","name","size","unused_fields_not_copied"]
+        for row in rd0:
+            if len(row)<6:counts["malformed_rows"]+=1;continue
+            if norm(row[2]) in ("gtin","gtin14","upc","barcode"):continue
+            # Do not read, retain or publish additional fields (including images).
+            handle({"gtin14":row[2],"brand":row[3],"name":row[4],"size":row[5]})
+        return
     rd=csv.DictReader(t,dialect=dialect)
     report["fields"]=rd.fieldnames or []
     if len(report["fields"])<2:raise ValueError("CSV headers not recognized")
@@ -246,7 +259,20 @@ try:
     else:
         limit={"datakick":30,"rappelconso":100,"taiwan":300}[source]*1024**2
         p=download(urls[source],source+".download",limit)
-        if zipfile.is_zipfile(p):
+        with p.open("rb") as magic: is_gzip=(magic.read(2)==b"\x1f\x8b")
+        if is_gzip:
+            expanded=work/(source+".csv")
+            size=0
+            with gzip.open(p,"rb") as gz, expanded.open("wb") as f:
+                while True:
+                    b=gz.read(1024*1024)
+                    if not b:break
+                    size+=len(b)
+                    if size>260*1024**2:raise ValueError("gzip decompression cap exceeded")
+                    f.write(b)
+            report["gzip_uncompressed_bytes"]=size
+            with expanded.open("rb") as f:csv_reader(f)
+        elif zipfile.is_zipfile(p):
             with zipfile.ZipFile(p) as z:
                 files=[m for m in z.infolist() if not m.is_dir() and m.filename.lower().endswith(".csv")]
                 if not files or sum(m.file_size for m in files)>1800*1024**2:raise ValueError("unexpected ZIP contents or decompression cap")
