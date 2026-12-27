@@ -1784,13 +1784,16 @@ function vvMergeSavedOpenEvidence(base,cached,b){
  if(!base)return cached;
  if(!sameBarcode(base.code,b))return base;
  if((base._vvType||'food')!==cached._vvType||['brand-conflict','name-conflict'].includes(vvImportedIdentityRelation(base,cached)))return {...base,_vvCatalogConflict:true,_vvCatalogIssues:[...new Set([...(base._vvCatalogIssues||[]),'Saved and current source product identities disagree. Check the exact barcode.'])],_vvEvidenceChanged:true};
- if(!vvIdentityPhotoSameProduct(base,cached))return base;
+ const exactName=v=>clean(v).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const sameNamedBarcode=!!vvGs1Key(base.code)&&vvGs1Key(base.code)===vvGs1Key(cached.code)&&!!exactName(cached.product_name)&&[base.product_name,base.product_name_en].some(v=>exactName(v)===exactName(cached.product_name))&&(!clean(base.brands)||!clean(cached.brands))&&!cached._vvEvidenceConflict;
+ if(!vvIdentityPhotoSameProduct(base,cached)&&!sameNamedBarcode)return base;
  const label=x=>String(x?.ingredients_text_en||x?.ingredients_text||'').trim(),norm=x=>x.toLowerCase().replace(/\s*,\s*/g,', ').replace(/\s+/g,' ').replace(/[.!。]+$/,'').trim();
  const before=label(base),stored=label(cached);
  if(cached._vvEvidenceConflict||before&&stored&&norm(before)!==norm(stored)){
   return {...base,_vvCatalogConflict:true,_vvCatalogIssues:[...new Set([...(base._vvCatalogIssues||[]),'Saved and current source ingredient records disagree. Check the exact package.'])],_vvEvidenceChanged:true};
  }
  let result={...base};
+ if(sameNamedBarcode&&!clean(base.brands)&&clean(cached.brands))result.brands=cached.brands;
  if(!quality(before)&&stored){
   Object.assign(result,{ingredients_text:stored,ingredients_text_en:'',lang:cached.lang,lc:cached.lc,_vvCachedLabel:true,_vvEvidenceFresh:cached._vvEvidenceFresh,_vvEvidenceScreen:cached._vvEvidenceScreen,_vvEvidenceVersion:cached._vvEvidenceVersion,_vvEvidenceDate:cached._vvEvidenceDate,_vvDurableEvidence:true,_vvImported:true,_vvIdentitySourceUrl:cached._vvIdentitySourceUrl||base._vvIdentitySourceUrl,_vvSourceUrl:cached._vvSourceUrl||base._vvSourceUrl});
  }
