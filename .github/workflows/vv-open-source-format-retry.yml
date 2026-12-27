@@ -1,0 +1,34 @@
+name: Verified Vegan source format retry
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/vv-open-source-format-retry.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vv-open-source-format-retry
+  cancel-in-progress: false
+jobs:
+  retry:
+    name: Corrected download and screen ${{ matrix.source }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [datakick, rappelconso]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/vv_download_open_sources.py "${{ matrix.source }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vv-open-source-corrected-${{ matrix.source }}
+          path: stage/
+          if-no-files-found: warn
+          retention-days: 2
