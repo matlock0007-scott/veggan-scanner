@@ -10,6 +10,10 @@ const canonical=(v:unknown)=>{const s=String(v??"").trim();return /^\d{8,14}$/.t
 const cache=new Map<string,{expires:number,body:unknown}>();
 const pending=new Map<string,Promise<unknown>>();
 const hits:number[]=[];
+// Photo enrichment cannot consume regular lookup rate-limit or cache capacity.
+const photoHits:number[]=[];
+const photoCache=new Map<string,{expires:number,body:unknown}>();
+const photoPending=new Map<string,Promise<unknown>>();
 const fields="code,product_type,product_name,product_name_en,brands,ingredients_text,ingredients_text_en,ingredients_analysis_tags,labels_tags,sources,lang,lc,image_front_url,image_url,nutriments,serving_size,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_quantity_unit,servings_count,nutrition_data_per,allergens,traces,allergens_tags,traces_tags,last_modified_t";
 const get=async(url:string,init:RequestInit={})=>{const res=await fetch(url,{...init,signal:AbortSignal.timeout(4500)});if(res.status===404)return null;if(!res.ok)throw new Error("upstream HTTP "+res.status);return await res.json();};
 
@@ -353,6 +357,108 @@ function queueSerperRecovery(code:string,candidates:WebCandidate[],known:Identit
  const runtime=(globalThis as any).EdgeRuntime;
  if(runtime?.waitUntil&&candidates.length&&!products.length)runtime.waitUntil(recoverSerperOpenEvidence(code,candidates,known,products,statuses).catch(()=>{}));
 }
+// Photo search is a separate optional, barcode-only result enrichment route.
+// It never changes ingredients or classification, and never fetches a search-provided URL.
+const photoFields="code,product_type,product_name,product_name_en,brands,image_front_url,image_url,selected_images,last_modified_t";
+const photoStatus=(photo:string)=>({products:[],status:{photo},web_candidates:[]});
+function photoIdentities(v:unknown):{name:string,brand:string,product_type:string}[]{
+ if(!Array.isArray(v)||!v.length||v.length>20)return [];
+ return v.every(x=>typeof x?.name==="string"&&typeof x?.brand==="string"&&typeof x?.product_type==="string"&&x.name.trim()&&x.brand.trim())?v:[];
+}
+const photoNorm=(v:unknown)=>String(v??"").trim().toLowerCase();
+function photoIdentityCompatible(ids:ReturnType<typeof photoIdentities>,p:any){
+ const name=photoNorm(p?.product_name_en||p?.product_name),brand=photoNorm(p?.brands);
+ return !!(ids.length&&name&&brand&&ids.every(x=>photoNorm(x.name)===name&&photoNorm(x.brand)===brand&&["food","unknown",""].includes(x.product_type)));
+}
+function consistentPhotoIdentity(ids:ReturnType<typeof photoIdentities>){
+ const types=new Set(ids.map(x=>x.product_type).filter(x=>x&&x!=="unknown"));
+ return ids.length>0&&types.size<=1&&ids.every(x=>photoNorm(x.name)===photoNorm(ids[0].name)&&photoNorm(x.brand)===photoNorm(ids[0].brand));
+}
+function selectedLicensedPhoto(raw:any,k:string,wanted?:string):string|null{
+ const front=raw?.selected_images?.front;
+ const images=[raw?.image_front_url,raw?.image_url,...Object.values(front?.display||{}),...Object.values(front?.small||{}),...Object.values(front?.thumb||{})];
+ for(const url of images){const licensed=exactLicensedPhoto({image_front_url:url},k,"food");if(licensed&&(!wanted||licensed===wanted))return licensed;}
+ return null;
+}
+async function getTrustedPhoto(raw:string,code:string,ids:ReturnType<typeof photoIdentities>,wanted?:string):Promise<{status:string,product?:any,photo?:string}>{
+ const k=validGtin(code);if(!k||validGtin(raw)!==k)return {status:"invalid_gtin"};
+ try{
+  const res=await fetch("https://world.openfoodfacts.org/api/v3/product/"+raw+".json?product_type=food&fields="+encodeURIComponent(photoFields),{headers:{"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"},redirect:"manual",signal:AbortSignal.timeout(3500)});
+  if(!res.ok)return {status:"source_unavailable"};
+  const p=(await res.json())?.product;
+  if(!p||typeof p.code!=="string"||validGtin(p.code)!==k||p.product_type&&p.product_type!=="food")return {status:"source_no_match"};
+  if(!photoIdentityCompatible(ids,p))return {status:"identity_conflict"};
+  const pic=selectedLicensedPhoto(p,k,wanted);
+  // A Serper pointer never establishes a license or product identity. Only the
+  // current selected front photo from the original open-data record can be saved.
+  if(!pic||wanted&&pic!==wanted)return {status:"source_no_photo"};
+  return {status:"verified_photo",product:{...p,code,_vvType:"food",_vvPersistenceSourceUrl:"https://world.openfoodfacts.org/product/"+p.code},photo:pic};
+ }catch{return {status:"source_unavailable"};}
+}
+async function saveTrustedPhoto(code:string,found:{status:string,product?:any,photo?:string}){
+ if(found.status!=="verified_photo"||!found.product||!found.photo)return found.status;
+ const p=found.product;
+ // Deliberately omit label data: photo-only recovery must not re-screen or
+ // replace the existing ingredient record or change a saved vegan result.
+ const u=p._vvPersistenceSourceUrl,raw=u.slice("https://world.openfoodfacts.org/product/".length);
+ const result=await saveOpenEvidence(p,{code:raw,image_front_url:found.photo,last_modified_t:p.last_modified_t},code);
+ return result==="saved"||result==="enriched"?"photo_saved":result==="already_saved"?"photo_already_saved":"photo_write_held";
+}
+function photoSourceRaw(u:URL,k:string):string{
+ if(u.hostname!=="world.openfoodfacts.org")return "";
+ const raw=/^\/product\/(\d{8,14})(?:\/[^/]+)?\/?$/.exec(u.pathname)?.[1]||"";
+ return validGtin(raw)===k?raw:"";
+}
+async function lookupSerperPhoto(code:string){
+ const k=validGtin(code),key=Deno.env.get("SERPER_API_KEY")?.trim();if(!k)return photoStatus("invalid_gtin");if(!key)return photoStatus("api_key_required");
+ const context=await serperRPC("vv_serper_photo_context_v1",{p_code:k},1800);
+ if(!context)return photoStatus("budget_unavailable");
+ if(context.status!=="eligible")return photoStatus(["photo_exists","identity_required","identity_conflict","invalid_gtin"].includes(context.status)?context.status:"budget_unavailable");
+ const ids=photoIdentities(context.identities);if(!consistentPhotoIdentity(ids))return photoStatus("identity_conflict");
+ // Check the free source first, including additional language-specific selected front images.
+ const mayBeFood=ids.every(x=>["food","unknown",""].includes(x.product_type));
+ if(mayBeFood){
+  const free=await getTrustedPhoto(code,code,ids);
+  if(free.status==="verified_photo")return photoStatus(await saveTrustedPhoto(code,free));
+  if(free.status==="identity_conflict")return photoStatus("identity_conflict");
+ }
+ const claim=await serperRPC("vv_reserve_serper_photo_v1",{p_code:k},1800);
+ if(!claim)return photoStatus("budget_unavailable");
+ if(claim.status!=="reserved")return photoStatus(["photo_exists","identity_required","identity_conflict","invalid_gtin","already_attempted","trial_limit","provider_hold"].includes(claim.status)?claim.status:"budget_unavailable");
+ const current=photoIdentities(claim.identities);
+ let outcome="unavailable";const urls:string[]=[],images:string[]=[];
+ try{
+  // Identity disagreement discovered at reservation must not spend a credit.
+  if(!consistentPhotoIdentity(current)||!current.every(x=>photoNorm(x.name)===photoNorm(ids[0].name)&&photoNorm(x.brand)===photoNorm(ids[0].brand)))return photoStatus("identity_conflict");
+  const variants=[...new Set([code,k,...[8,12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
+  const q="("+variants.map(v=>'"'+v+'"').join(" OR ")+") "+current[0].brand+" "+current[0].name+" product packaging photo";
+  const res=await fetch("https://google.serper.dev/images",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify({q,num:10}),redirect:"error",signal:AbortSignal.timeout(4500)});
+  if(!res.ok){outcome=[401,403].includes(res.status)?"credential_rejected":[402,429].includes(res.status)?"rate_limited":"unavailable";}
+  else{
+   const data=await res.json();const seen=new Set<string>();const trusted:{raw:string,photo:string}[]=[];
+   for(const item of Array.isArray(data?.images)?data.images.slice(0,10):[]){
+    const link=serperURL(item?.link),img=serperURL(item?.imageUrl);
+    if(!link||!img||seen.has(img.href))continue;
+    const evidence=String(item.title??"").slice(0,500)+" "+link.pathname+" "+img.pathname.replaceAll("/","");
+    const directPhoto=exactLicensedPhoto({image_front_url:img.href},k,"food"),raw=photoSourceRaw(link,k);
+    if(!raw&&!directPhoto&&!(evidence.match(/\b\d{8,14}\b/g)||[]).some(n=>validGtin(n)===k))continue;
+    // Keep pointers for review; never copy search titles/snippets, thumbnails, or image bytes.
+    seen.add(img.href);urls.push(link.href);images.push(img.href);
+    if(raw&&directPhoto&&mayBeFood)trusted.push({raw,photo:directPhoto});
+    if(urls.length>=5)break;
+   }
+   outcome=urls.length?"candidates_unreviewed":"no_matching_candidates";
+   // At most one exact allowlisted recovery request after the image search.
+   if(trusted.length){
+    const first=trusted[0],found=await getTrustedPhoto(first.raw,code,current,first.photo);
+    if(found.status==="verified_photo")outcome=await saveTrustedPhoto(code,found);
+   }
+  }
+ }catch{}
+ finally{await serperRPC("vv_finish_serper_photo_v1",{p_code:k,p_outcome:outcome,p_urls:urls,p_image_urls:images},1800);}
+ return photoStatus(outcome);
+}
+
 async function lookup(code:string){
  const started=Date.now();
  const k=canonical(code); const usdaKey=Deno.env.get("USDA_FDC_API_KEY");const status:Record<string,string>={};const products:any[]=[];let factsRaw:any=null;
@@ -407,4 +513,4 @@ async function lookup(code:string){
  web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
  return {products,status,web_candidates,web_search_identity:primaryId};
 }
-Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda";if(!k||((identityMode||enrichMode||usdaMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":"full:")+k;const now=Date.now();const old=cache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(pending.has(cacheKey))return reply(await pending.get(cacheKey));while(hits.length&&hits[0]<now-60000)hits.shift();if(hits.length>=12)return reply({error:"Lookup rate limit"},429);hits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):lookup(code);pending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(cache.size>=500)cache.delete(cache.keys().next().value!);cache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{pending.delete(cacheKey);}});
+Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda",photoMode=params.get("mode")==="photo";if(!k||((identityMode||enrichMode||usdaMode||photoMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":photoMode?"photo:":"full:")+k;const now=Date.now(),activeCache=photoMode?photoCache:cache,activePending=photoMode?photoPending:pending,activeHits=photoMode?photoHits:hits;const old=activeCache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(activePending.has(cacheKey))return reply(await activePending.get(cacheKey));while(activeHits.length&&activeHits[0]<now-60000)activeHits.shift();if(activeHits.length>=(photoMode?6:12))return reply({error:"Lookup rate limit"},429);activeHits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):photoMode?lookupSerperPhoto(code):lookup(code);activePending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(activeCache.size>=(photoMode?200:500))activeCache.delete(activeCache.keys().next().value!);activeCache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{activePending.delete(cacheKey);}});
