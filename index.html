@@ -1345,6 +1345,14 @@ function vvIdentityName(savedName,savedBrand,ext,code){
  const marketing=new Set(['protein','high','soft','baked','premium','natural','organic','complete','original','classic','vegan','plant','based']);
  const bw=words(stripBrand(base)),core=bw.filter(w=>!marketing.has(w));
  const candidates=[ext.product_name_en,ext.product_name,ext.generic_name_en,ext.generic_name].map(clean).filter(Boolean);
+ // A source's generic description can corroborate its exact branded product name.
+ // Require matching barcode, brand and generic description; never infer a flavor.
+ const genericNames=[ext.generic_name_en,ext.generic_name].map(clean).filter(Boolean);
+ const genericMatch=brand&&extBrands.includes(brand)&&genericNames.some(n=>norm(stripBrand(n))===norm(stripBrand(base)));
+ if(genericMatch){
+  const specific=[ext.product_name_en,ext.product_name].map(clean).find(n=>n&&!vvGenericIdentity(n)&&norm(stripBrand(n))!==norm(stripBrand(base))&&!genericNames.some(v=>norm(v)===norm(n)));
+  if(specific)return specific;
+ }
  if(vvGenericIdentity(base))return candidates.find(n=>!vvGenericIdentity(n))||base;
  let best=base,score=0;
  for(const candidate of candidates){const cw=words(stripBrand(candidate));const extra=cw.filter(w=>!bw.includes(w)&&!marketing.has(w)&&!/^\d+$/.test(w));if(!core.length||!core.every(w=>cw.includes(w))||!extra.length)continue;if(extra.length>score){best=candidate;score=extra.length;}}
