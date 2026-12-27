@@ -21,6 +21,7 @@ globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_R
 globalThis.fetch=async(url,init)=>{
  const u=new URL(url);
  if(u.hostname==='db.test'){
+  if(u.pathname.endsWith('/vv_catalog_identity')){assert.equal(init.headers.Authorization,'Bearer public-test');const key=u.searchParams.get('code')?.slice(3);const raw=String(key||'').slice(-13),f=fake.get(raw);return Response.json(f?.type==='beauty'?[{code:key,name:'Fixture item',brand:'Fixture brand',product_type:f.type,source_url:'https://'+projects[f.type]+'/product/'+raw}]:[]);}
   assert.equal(init.headers.Authorization,'Bearer private-test');
   if(u.pathname.endsWith('vv_save_live_identity_v1'))return Response.json('existing_catalog');
   assert(u.pathname.endsWith('vv_save_live_open_evidence_v1'));

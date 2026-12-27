@@ -51,12 +51,14 @@ function validGtin(v:unknown):string{
  let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2?1:3);
  return (10-sum%10)%10===Number(s.at(-1))?canonical(s):"";
 }
-async function universalFacts(code:string):Promise<{product:any,status:string,rawFacts?:any}>{
+async function universalFacts(code:string,known?:{type:string,raw:string},timeoutMs=4500):Promise<{product:any,status:string,rawFacts?:any}>{
  const key=canonical(code),normalized=code.length<13?code.padStart(13,"0"):code;
  const headers={"User-Agent":"VerifiedVegan/1.0 (verifiedveganhelp@gmail.com)","Accept":"application/json"};
- const signal=AbortSignal.timeout(4500);
+ const signal=AbortSignal.timeout(timeoutMs);
  const request=(host:string,raw:string,type:string)=>fetch("https://"+host+"/api/v3/product/"+raw+".json?product_type="+type+"&fields="+encodeURIComponent(fields),{headers,signal,redirect:"manual"});
- let type="food",res=await request(factsProjects.food.host,normalized,"all");
+ const direct=known&&known.type!=="food"&&Object.prototype.hasOwnProperty.call(factsProjects,known.type)&&validGtin(known.raw)===key&&canonical(known.raw)===key?known:null;
+ let type=direct?direct.type:"food",res=direct?await request(factsProjects[type].host,direct.raw,type):await request(factsProjects.food.host,normalized,"all");
+ if(res.status===302&&direct)return {product:null,status:"unexpected_redirect"};
  if(res.status===302){
   let u:URL;try{u=new URL(res.headers.get("Location")||"");}catch{return {product:null,status:"invalid_redirect"};}
   const entry=Object.entries(factsProjects).find(([,p])=>p.host===u.hostname);
@@ -191,7 +193,9 @@ async function saveOpenEvidence(p:any,raw:any,code:string):Promise<string>{
 // No client-provided ingredient, image, or vegan claim is accepted.
 async function lookupEnrichment(code:string){
  try{
-  const match=await universalFacts(code);
+  const existing=await readSavedFactsIdentity(code);
+  const known=existing&&existing._vvType!=="food"?{type:existing._vvType,raw:existing._vvIdentitySourceUrl.split("/").at(-1)||""}:undefined;
+  const match=await universalFacts(code,known,known?6500:5500);
   if(!match.product)return {products:[],status:{open_food_facts:match.status,persistence:"no_match",enrichment:"no_match"},web_candidates:[]};
   const [persistence,enrichment]=await Promise.all([saveFactsIdentity(match.product,code),saveOpenEvidence(match.product,match.rawFacts,code)]);
   const row=factsIdentityRow(match.product,code);
