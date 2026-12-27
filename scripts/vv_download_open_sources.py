@@ -21,7 +21,7 @@ field_counter=collections.Counter()
 urls={
 "dsld":"https://api.ods.od.nih.gov/dsld/s3/data/DSLD-full-database-JSON.zip",
 "datakick":"https://gtinsearch.org/items.csv",
-"rappelconso":"https://www.data.gouv.fr/api/1/datasets/r/5a4e7174-657c-4920-af1f-3440a996837c",
+"rappelconso":"https://www.data.gouv.fr/api/1/datasets/r/4975c78c-55fb-43eb-a5d7-71c1d41e9ea5",
 "taiwan":"https://data.fda.gov.tw/data/opendata/export/188/csv",
 "korea":"https://openapi.foodsafetykorea.go.kr/api/sample/C005/json/1/5"}
 license_info={
@@ -130,16 +130,16 @@ def handle(row):
         if code:report["valid_barcodes"]+=1;seen.add(code)
         return
     if source=="rappelconso":
-        raw=pick(row,"gtin","code barre","codes barres","code-barres","code_barre","identification des produits","identification_produits")
+        raw=pick(row,"gtin","code barre","code-barres","code_barre","numero_code_barre","gtin_code")
         name=simple(pick(row,"modeles_ou_references","modèles ou références","nom du produit","libelle","intitule","titre","Title"))
-        brand=simple(pick(row,"marque","nom de la marque du produit","brand"))
-        category=simple(pick(row,"categorie_de_produit","catégorie de produit","categorie","category"))
-        subcategory=simple(pick(row,"sous_categorie_de_produit","sous-catégorie de produit"))
-        codes={gtin(v) for v in re.findall(r"(?<!\d)(?:\d{14}|\d{13}|\d{12}|\d{8})(?!\d)",str(raw))}
+        brand=simple(pick(row,"marque_produit","marque","nom de la marque du produit","brand"))
+        category=simple(pick(row,"categorie_produit","categorie_de_produit","catégorie de produit","categorie","category"))
+        subcategory=simple(pick(row,"sous_categorie_produit","sous_categorie_de_produit","sous-catégorie de produit"))
+        codes={gtin(raw)} # dedicated GTIN field only; never interpret lot numbers as UPCs
         for code in sorted(c for c in codes if c):
             report["valid_barcodes"]+=1;seen.add(code)
-            if not (name and brand and category):continue
-            save({"gtin14":code,"name":name,"brand":brand,"category":category,"subcategory":subcategory,"recall_reference":simple(pick(row,"reference_fiche","référence fiche","id")),"publication_date":simple(pick(row,"date_de_publication","date publication")),"license":"Open Licence 2.0","source":urls[source],"review":"historical_recall_identity_only_never_current_formulation"})
+            if not (name and brand and category):counts["missing_identity_fields"]+=1;continue
+            save({"gtin14":code,"name":name,"brand":brand,"category":category,"subcategory":subcategory,"recall_reference":simple(pick(row,"numero_fiche","reference_fiche","référence fiche","id")),"publication_date":simple(pick(row,"date_publication","date_de_publication","date publication")),"license":"Open Licence 2.0","source":urls[source],"review":"historical_recall_identity_only_never_current_formulation"})
         return
     raw=pick(row,"gtin","gtin14","code","barcode","upc","ean")
     code=gtin(raw)
