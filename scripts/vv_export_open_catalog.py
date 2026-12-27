@@ -32,6 +32,10 @@ TABLES = {
         "code,name,brand,product_type,label_language,source_url,source_date,country",
         ("code",),
     ),
+    "vv_live_open_evidence": (
+        "code,name,brand,product_type,source_url,ingredients_text,label_language,label_observed_at,source_modified_at,allergens_tags,traces_tags,analysis_tags,photo_url,photo_license,photo_observed_at,screen_status,screen_reasons,screen_warnings,screen_version,screened_at,conflict,conflict_reason,conflicting_label,conflict_at,created_at,updated_at",
+        ("code",),
+    ),
     "vv_catalog_identity_photo": (
         "code,identity_name,identity_brand,identity_source_url,photo_url,photo_source,photo_license",
         ("code",),
