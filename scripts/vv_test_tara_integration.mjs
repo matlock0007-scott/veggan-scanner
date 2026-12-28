@@ -282,6 +282,17 @@ assert(getEl("vvAlternativesNote").textContent.includes("Search incomplete")&&ge
 finishSlow({rows:[],more:false});sandbox.setTimeout=prevTimeout;sandbox.clearTimeout=prevClear;
 run("request=prevCookieRequest;vvGeneralSource=prevCookieSource;vvRenderAlt=prevCookieRender;vvWatchAlternative=prevCookieWatch;vvGeneralRecent.clear();localStorage.clear();barcode='';");
 
+// All allergen warnings and filter notices belong inside a single vertical body block,
+// never as sibling flex columns beside the product title and photograph.
+sandbox.altSafetyBody=makeStubEl("alternative-body");
+sandbox.altSafetyRow={name:"Oatmeal Raisin Cookies",ingredients:"Wheat flour, rolled oats, soy lecithin, raisins, sugar, salt."};
+sandbox.altSafetyFilters={allergen:["peanut"],diet:[]};
+run("vvAltAppendSafety(altSafetyBody,altSafetyRow,altSafetyFilters)");
+assert(sandbox.altSafetyBody.children.length===1&&sandbox.altSafetyBody.children[0].className==="vvAlternativeSafety","Alternative warnings stay grouped in the product body");
+const safetyChildren=sandbox.altSafetyBody.children[0].children.map(el=>el.textContent);
+assert(safetyChildren.some(v=>v.includes("Contains Wheat"))&&safetyChildren.some(v=>v.includes("Contains Soy"))&&safetyChildren.some(v=>v.includes("Contains Gluten")),"Wheat, soy and gluten warnings remain visible");
+assert(safetyChildren.some(v=>v.includes("Not a verified free-from claim")),"Allergen filter notice remains grouped with warnings");
+
 const cases=[
  ["orange soda","soft drink","orange soda",true],["orange pop","soft drink","orange soft drink",true],["orange soda","soft drink","orange juice",false],["orange soda","soft drink","orange soda candy",false],["orange soda","soft drink","lemon soda",false],
  ["potato chips","chips","sea salt potato chips",true],["potato chips","chips","corn chips",false],["potato chips","chips","potato chip seasoning",false],
