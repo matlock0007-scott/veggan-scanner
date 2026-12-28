@@ -264,6 +264,22 @@ await run("vvFindAlternatives()");
 assert(getEl("vvAlternativesQuery").value==="oatmeal raisin cookies","Live search recovers type before querying");
 assert(getEl("vvAlternativesNote").textContent.includes("1 matching products found"),"Local exact cookie result survives external 429");
 assert(getEl("vvAlternativesResults").children.some(el=>el.textContent==="Oatmeal Raisin Cookies"),"Matching vegan cookie renders during source outage");
+// A stalled provider must not leave the search spinning or discard completed local batches.
+const prevTimeout=sandbox.setTimeout,prevClear=sandbox.clearTimeout;
+sandbox.setTimeout=(fn,ms)=>ms===18000?setTimeout(fn,25):0;
+sandbox.clearTimeout=id=>{if(id)clearTimeout(id);};
+let finishSlow;
+sandbox.slowCookieSource=()=>new Promise(resolve=>{finishSlow=resolve;});
+run("vvGeneralRecent.clear();localStorage.clear();vvGeneralSource=(...args)=>args[0]==='text'||args[0]==='category'?slowCookieSource():prevCookieSource(...args);$('vvAlternativesQuery').value='oatmeal raisin cookies';$('vvAlternativesRegion').value='us'");
+await run("vvFindAlternatives()");
+assert(getEl("vvAlternativesNote").textContent.includes("1 matching products found")&&getEl("vvAlternativesNote").textContent.includes("Some sources were unavailable"),"Deadline preserves matching local result and labels partial search");
+const completedNote=getEl("vvAlternativesNote").textContent;
+finishSlow({rows:[],more:false}); await Promise.resolve(); await Promise.resolve();
+assert(getEl("vvAlternativesNote").textContent===completedNote,"Late provider cannot overwrite final search status");
+run("vvGeneralRecent.clear();localStorage.clear();$('vvAlternativesRegion').value='world'");
+await run("vvFindAlternatives()");
+assert(getEl("vvAlternativesNote").textContent.includes("Search incomplete")&&getEl("vvAlternativesResults").children.length===0,"Deadline distinguishes incomplete international search from confirmed absence");
+finishSlow({rows:[],more:false});sandbox.setTimeout=prevTimeout;sandbox.clearTimeout=prevClear;
 run("request=prevCookieRequest;vvGeneralSource=prevCookieSource;vvRenderAlt=prevCookieRender;vvWatchAlternative=prevCookieWatch;vvGeneralRecent.clear();localStorage.clear();barcode='';");
 
 const cases=[

@@ -1,0 +1,5 @@
+# Bounded alternatives search follow-up — 2026-12-28
+Live browser test of UPC 787692834624 confirmed multiple pages of exact US oatmeal raisin cookie alternatives after the prior repair. International providers were still searching after 25 seconds without approved matches. Owner's device subsequently showed a relevant Cybele's cookie but the searching note remained visible.
+- Added an 18-second provider search deadline, retaining already ingredient-screened and conflict-checked results, reporting incomplete searches honestly and preventing late provider results from overwriting the finalized panel.
+- No changes to barcode scanner, homepage, ingredient classifier, photo rules, or market/variant filters.
+- Integration tests confirm stalled provider preserves local results, late provider cannot overwrite final status, and international search with no local result reports incomplete rather than a definitive no-match. Existing integration and classifier tests passed. Live deployment verification required.

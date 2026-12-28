@@ -1123,7 +1123,7 @@ async function vvFindAlternatives(mode="scanned"){
  note.textContent=all.length?all.length+' matching products found in searched records; showing up to 10 per page. Ingredient screening is not certification; check current packaging. Products without ingredient lists require verification. Results are independent of advertising.'+(unavailable?' Some sources were unavailable; showing confirmed matches only. Try again to check remaining sources.':''):(unavailable?'Search incomplete: one or more search sources did not respond. No matching vegan products confirmed yet; try again later.':(region==='world'&&general&&vvAltQualifierWords(term,type).length?'No close matching products with confirmed non-US market information found in available databases.':'No matching products found in available databases.'))+(region==='us'?' Try Outside the US for more results.':'');}
 
  try{
-   const active=()=>serial===(isOther?vvOtherSerial:vvAlternativeSerial);
+   let searchClosed=false;const isCurrent=()=>serial===(isOther?vvOtherSerial:vvAlternativeSerial);const active=()=>!searchClosed&&isCurrent();
    // Completed snapshots are reused briefly; a partial result must never be treated as complete.
    
    if(cached.length){try{cached=await vvExcludeCloudConflicts(cached);if(!active())return;rows=cached.slice();if(saved?.complete&&Date.now()-saved.time<300000&&cached.length===saved.rows.filter(vvAltEligible).length){render(true);return;}}catch{cached=[];rows=[];}render(false);}
@@ -1163,7 +1163,7 @@ async function vvFindAlternatives(mode="scanned"){
     for(const q of bulkTerms){const key=[...new Set(vvAltWords(q))].sort().join(' ');if(key&&!distinctBulk.has(key))distinctBulk.set(key,q);}
     for(const q of distinctBulk.values())for(const kind of ['bulk-off','bulk-usda'])plan.push({kind,q,page:1,market:''});
    const combine=vvCombineAltBatches;
-   const batches=Array(plan.length).fill(null),failed=new Set();
+   const batches=Array(plan.length).fill(null),failed=new Set(),completed=new Set();
    const run=async(i)=>{const q=plan[i];try{
      let first;
      try{first=await vvGeneralSource(q.kind,q.q,region,q.page,q.market);}
@@ -1179,9 +1179,13 @@ async function vvFindAlternatives(mode="scanned"){
      // Search the complete matching Supabase result set, not a fixed 200-product sample.
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
      if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=(q.kind==='cloud'||vvBulkKind(q.kind))?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...await vvExcludeCloudConflicts(next.rows));if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
-   }catch(e){failed.add(i);}};
-   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'||vvBulkKind(q.kind)?i:-1).filter(i=>i>=0).sort((a,b)=>Number(vvBulkKind(plan[b].kind))-Number(vvBulkKind(plan[a].kind))),externalJobs=plan.map((q,i)=>q.kind!=='cloud'&&!vvBulkKind(q.kind)?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;await Promise.all([...Array.from({length:Math.min(1,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(4,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
-   if(!active())return;
+   }catch(e){failed.add(i);}finally{if(active())completed.add(i);}};
+   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'||vvBulkKind(q.kind)?i:-1).filter(i=>i>=0).sort((a,b)=>Number(vvBulkKind(plan[b].kind))-Number(vvBulkKind(plan[a].kind))),externalJobs=plan.map((q,i)=>q.kind!=='cloud'&&!vvBulkKind(q.kind)?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;const work=Promise.all([...Array.from({length:Math.min(1,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(4,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
+   // Bound the whole search session; slow providers must not keep the product page spinning.
+   let deadline;await Promise.race([work,new Promise(resolve=>{deadline=setTimeout(resolve,18000);})]);clearTimeout(deadline);
+   if(!isCurrent())return;
+   searchClosed=true;
+   for(let i=0;i<plan.length;i++)if(!completed.has(i))failed.add(i);
    unavailable=failed.size>0;
    // Fresh successful rows take precedence, and previously confirmed matches survive a partial response.
    rows=combine([...batches.filter(Boolean),...(unavailable?cached:[])]);
