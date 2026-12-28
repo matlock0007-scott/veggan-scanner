@@ -1,0 +1,8 @@
+# Alternatives reliability repair — 2026-12-28
+
+Owner-reported scanned product: Lenny and Larry's Oatmeal Raisin, UPC 787692834624.
+- Confirmed database identity: same UPC and brand in OFF imported catalog, named Protein Cookie, category cookies. Guarded update changed only products.product_name to Oatmeal Raisin Protein Cookie and updated_at; Vegan status and ingredients unchanged.
+- Root cause in app: short flavor-only name "oatmeal raisin" was recognized as breakfast cereal, preventing category discovery and exact cookie matches. Corrected search now resolves missing type from same-barcode, same-brand catalog name/category consensus, preserving qualifiers, and rejects conflicting evidence. Applies to all scanned alternative searches, both market buttons, not a barcode hardcode.
+- Deduplicated order-independent bulk query phrases, prioritized local catalog requests, and serialized external search queries per provider to reduce throttling. Cached result namespace changed.
+- 16 USDA oatmeal raisin cookie candidates passed the actual client ingredient/type screening from a read-only catalog sample; none of the 13 examined international oat/raisin cookie records passed. No inventory, current package or certification guarantee. Anonymous SQL retrieval verified; real browser/device and GitHub Pages test pending.
+- Integration tests cover category recovery for cookies, milk, ice cream and iced tea; conflict, wrong barcode and brand controls; exact flavor and ready-to-eat cookie type; simulated external 429 while local matching results render. Existing scanner and homepage markup unchanged.

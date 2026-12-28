@@ -555,6 +555,44 @@ function vvAlternativeTerm(name){
  if(iceCream){if(/\bcherry garcia\b/.test(n))return 'cherry ice cream';return /\b(?:ice cream|gelato|frozen dessert)\b/.test(n)?n.slice(0,80).trim(): 'ice cream';}
  return n.slice(0,80).trim();
 }
+// Exact-barcode category recovery for abbreviated labels (e.g. a flavor alone).
+// Only use imported evidence when the barcode, brand, name type and explicit category agree.
+// An explicit product type on the scanned label always takes precedence.
+function vvAltIsAmbiguousLabel(term){return /^(?:chocolate|vanilla|original|classic|caramel|cinnamon|strawberry|raspberry|cherry|orange|lemon|oatmeal)(?:\s+(?:raisin|raisins|chip|chips|spice|flavor|flavour))?$/.test(vvAltNormalized(term));}
+function vvAltCatalogTypeHint(term,code,brand,rows){
+ const current=vvTypeInfo(term),currentType=vvPrimaryType(term,current);
+ if(current.meal||currentType==='angel hair pasta'||['still water','sparkling water'].includes(current.legacy))return '';
+ if((current.known||current.rule)&&vvAltMatches(term,currentType)&&!vvAltIsAmbiguousLabel(term))return '';
+ const types=new Set();
+ for(const row of rows){
+  if(!sameBarcode(row.code,code)||!clean(brand)||!vvSameBrand(row,brand)||!vvSameBrand({brand},row.brand))continue;
+  const category=clean(row.category).replace(/^en:/,'').replace(/-/g,' ');
+  const label=clean(row.name);
+  if(!category||!label||vvGenericIdentity(label))continue;
+  let categoryTerm=vvAltNormalized(category),cat=vvTypeInfo(categoryTerm);
+  if(!(cat.known||cat.rule)){categoryTerm=vvAltWords(categoryTerm).join(' ');cat=vvTypeInfo(categoryTerm);}
+  const named=vvTypeInfo(label);
+  if(!(cat.known||cat.rule)||!(named.known||named.rule))continue;
+  const categoryType=vvPrimaryType(categoryTerm,cat),nameType=vvPrimaryType(label,named);
+  if(categoryType===nameType&&categoryType!==currentType)types.add(categoryType);
+  else if(categoryType===nameType)types.add(currentType);
+ }
+ if(types.size!==1)return '';
+ const hint=[...types][0];
+ return hint===currentType?'':hint;
+}
+async function vvAltResolveScannedTerm(term,code,brand){
+ if(!vvGs1Key(code)||!clean(brand))return term;
+ const current=vvTypeInfo(term),type=vvPrimaryType(term,current);
+ if(current.meal||type==='angel hair pasta'||['still water','sparkling water'].includes(current.legacy)||((current.known||current.rule)&&vvAltMatches(term,type)&&!vvAltIsAmbiguousLabel(term)))return term;
+ const codes=variants(code);
+ const batches=await Promise.race([Promise.allSettled(['vv_bulk_off','vv_bulk_usda'].map(table=>request('/rest/v1/'+table+'?select=code,name,brand,category&code=in.('+codes.join(',')+')&limit=100'))),new Promise(resolve=>setTimeout(()=>resolve([]),2500))]);
+ const rows=batches.flatMap(b=>b.status==='fulfilled'&&Array.isArray(b.value)&&b.value.length<100?b.value:[]);
+ const scanned=vvScannedCategoryRecord;
+ if(scanned&&sameBarcode(scanned.code,code))for(const category of vvSpecificTags(scanned.categories_tags))rows.push({code:scanned.code,name:scanned.product_name_en||scanned.product_name,brand:scanned.brands,category});
+ const hint=vvAltCatalogTypeHint(term,code,brand,rows);
+ return hint?clean(term+' '+hint).slice(0,80):term;
+}
 function vvAltMeal(name){const n=vvAltNormalized(name);return /\b(?:dumplings?|pot pies?|shepherd(?:s)? pie|casseroles?|lasag(?:na|ne)|mac(?:aroni)? and cheese|pasta|spaghetti|ravioli|noodle bowls?|rice bowls?|burritos?|enchiladas?|fried rice|stews?|curr(?:y|ies)|dinners?|entrees?|ready meals?|frozen meals?|meal bowls?|(?:chicken|beef|turkey|vegetable|protein|grain|buddha|burrito) bowls?|chicken (?:and|with) (?:rice|noodles?|pasta|vegetables?|potatoes)|pizza)\b/.test(n);}
 function vvAltIsRecipeComponent(name){return /\b(?:pre measured|premeasured|recipe cards?|recipe mixes?|spice(?:s| packets?| blends?)?|seasonings?|seasoning packets?|meal kits?|cooking kits?|dry mixes?|sauce mixes?)\b/.test(vvAltNormalized(name));}
 function vvAltPrepared(name){return vvAltMeal(name)&&!vvAltIsRecipeComponent(name)&&!/\b(?:wrappers?|skins?|seasoning|sauce|gravy|broth|stock|mix|flour|dough|crust|topping)\b/.test(vvAltNormalized(name).replace(/\b(?:with|in) (?:[a-z]+ ){0,3}(?:sauce|gravy|broth)\b/g,''));}
@@ -994,9 +1032,9 @@ function vvCombineAltBatches(batches){
 }
 function vvSpecificWords(value){const n=vvAltNormalized(value).replace(/\bmacadamia nuts?\b/g,'macadamia').replace(/\b(?:oat meal|rolled oats?|oats?)\b/g,'oatmeal').replace(/\bchocolate flavou?red\b/g,'chocolate');const ignore=new Set(['organic','natural','premium','original','classic','traditional','signature','delicious','fresh','family','pack','product','style','flavor','flavour','flavored','flavoured','protein','high','extra','complete','fortified','enriched','gluten','free','non','gmo','new','size','count','mini','jumbo','single','serving','nutritional','nutrition','value','brand']);return [...new Set(vvAltWords(n).filter(w=>w.length>1&&!/^\d+$/.test(w)&&!ignore.has(w)))];}
 function vvAltQualifierWords(term,type){const base=new Set(vvSpecificWords(type));const aliases={'soft drink':['soda','soft','drink','beverage','carbonated'],'salad dressing':['salad','dressing','vinaigrette'],'cookies':['cookie','biscuit'],'snack bar':['snack','bar'],'fruit preserves':['fruit','preserve','jam','jelly','marmalade']};for(const w of aliases[type]||[])base.add(w);return vvSpecificWords(term).filter(w=>!base.has(w));}
-function vvStrictAlternativeMatch(a,term,type){if(!vvExactProductType(a?.name,term,type))return false;const qualifiers=vvAltQualifierWords(term,type);const words=new Set(vvSpecificWords(a.name));if(!qualifiers.every(w=>words.has(w)))return false;const n=vvAltNormalized(a.name);if(type==='cookies'&&/\b(?:cookie (?:dough|mix|butter|spread|flavou?r|crumbs?|protein bars?)|bars?|ice cream|cereal)\b/.test(n))return false;return true;}
+function vvStrictAlternativeMatch(a,term,type){if(!vvExactProductType(a?.name,term,type))return false;const qualifiers=vvAltQualifierWords(term,type);const words=new Set(vvSpecificWords(a.name));if(!qualifiers.every(w=>words.has(w)))return false;const n=vvAltNormalized(a.name);if(type==='cookies'&&/\b(?:cookie (?:dough|mix|kit|butter|spread|flavou?r|crumbs?|protein bars?)|bars?|ice cream|cereal)\b/.test(n))return false;return true;}
 function vvStrictGroups(groups,term,type,brand){const seen=new Set(),pool=[...groups.exact,...groups.related].filter(a=>{const k=vvCanonical(a.code);if(seen.has(k)||!vvStrictAlternativeMatch(a,term,type))return false;seen.add(k);return true;});const base=vvAltOrderedGroups({exact:pool,related:[],other:[],fallback:[]},term,type,brand);if(!vvAltQualifierWords(term,type).length)return base;return {sameBrand:pool.filter(a=>vvSameBrand(a,brand)),exact:pool.filter(a=>!vvSameBrand(a,brand)),related:[],other:[],fallback:[]};}
-function vvStrictQueries(term,type){const q=vvAltQualifierWords(term,type);if(!q.length)return [];return [...new Set([q.join(' ')+' '+vvAltWords(type).join(' '),vvAltWords(type).join(' ')+' '+q.join(' '),q.join(' ')+' '+type].map(vvAltNormalized))];}
+function vvStrictQueries(term,type){const q=vvAltQualifierWords(term,type);if(!q.length)return [];const extra=type==='cookies'&&q.includes('oatmeal')?[q.map(w=>w==='oatmeal'?'oat':w).join(' ')+' cookie']:[];return [...new Set([q.join(' ')+' '+vvAltWords(type).join(' '),vvAltWords(type).join(' ')+' '+q.join(' '),q.join(' ')+' '+type,...extra].map(vvAltNormalized))];}
 function vvAltOrderedGroups(groups,term,type,brand){
  const words=vvAltQualifierWords(term,type);const full=vvAltWords(term).filter(w=>!['organic','natural','premium','original','classic','mix','flavor','flavour'].includes(w));
  const hits=(a,ws)=>{const n=new Set(vvAltWords(a.name));return ws.filter(w=>n.has(w)).length;};
@@ -1032,11 +1070,18 @@ function vvWorldSpecificQueries(term,type){
 }
 async function vvFindAlternatives(mode="scanned"){
  const isOther=mode==='other';const queryEl=$(isOther?'vvOtherQuery':'vvAlternativesQuery'),regionEl=$(isOther?'vvOtherRegion':'vvAlternativesRegion'),searchEl=$(isOther?'vvOtherSearch':'vvAlternativesSearch');
- const term=vvAltNormalized(queryEl.value).slice(0,80).trim(),note=$(isOther?'vvOtherNote':'vvAlternativesNote'),results=$(isOther?'vvOtherResults':'vvAlternativesResults'),serial=isOther?++vvOtherSerial:++vvAlternativeSerial;
+ let term=vvAltNormalized(queryEl.value).slice(0,80).trim();const note=$(isOther?'vvOtherNote':'vvAlternativesNote'),results=$(isOther?'vvOtherResults':'vvAlternativesResults'),serial=isOther?++vvOtherSerial:++vvAlternativeSerial;
  results.replaceChildren();if(!term){note.textContent='Enter a product name or type to find alternatives.';searchEl.disabled=false;return;}
  const filterId=isOther?"vvOtherFilters":"vvScanFilters",selectedFilters=vvPSSelectedFilters(filterId);
  $(filterId).open=false;vvPSFilterSummary(filterId);
  note.textContent='Searching for vegan alternatives…';
+ // Imported exact-barcode evidence is available even when OFF's live API is throttled.
+ if(!isOther){
+  const code=barcode,brand=$('brand').value;
+  term=await vvAltResolveScannedTerm(term,code,brand).catch(()=>term);
+  if(serial!==vvAlternativeSerial||!sameBarcode(code,barcode))return;
+  queryEl.value=term;
+ }
  const pastaShapeSearch=vvAlternativeCategory(term)==='angel hair pasta';
  const waterKind=vvAlternativeCategory(term),waterSearch=waterKind==='sparkling water'||waterKind==='still water';
  const general=!waterSearch&&!pastaShapeSearch,info=general?vvTypeInfo(term):null;let dynamicTags=[];
@@ -1044,7 +1089,7 @@ async function vvFindAlternatives(mode="scanned"){
  if(general&&!isOther&&!info.rule&&!info.known&&!info.meal&&/^(?:(?:original|classic|traditional|special|signature|natural) )?(?:sauce|dressing|spread|condiment)$/.test(term)){const full=vvTypeInfo($('brand').value+' '+$('productName').value);if(full.rule)Object.assign(info,full);}
  const meal=general?info.meal:!pastaShapeSearch&&vvAltMeal(term);let unavailable=false,rows=[];
  const region=regionEl.value;
- const cacheKey=(region==='world'?'vv-alt-world-v16-photo:':'vv-alt-stable-v14-photo:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
+ const cacheKey=(region==='world'?'vv-alt-world-v17-type:':'vv-alt-stable-v15-type:')+region+':'+(isOther?'other:':'scanned:')+vvCanonical(barcode)+':'+term;
  let cached=[],saved=null;
  try{saved=JSON.parse(localStorage.getItem(cacheKey)||'null');if(saved&&Array.isArray(saved.rows)&&Date.now()-(saved.originTime||saved.time)<86400000){cached=saved.rows.filter(vvAltEligible);if(general){dynamicTags=vvSpecificTags(saved.tags);const savedRule=vvTypeRules.find(r=>r[1]===saved.rule);if(savedRule&&!info.rule&&!info.known&&!info.meal)info.rule=savedRule;}}}catch{}
  if(cached.length){rows=cached.slice();note.textContent='Showing saved matches while checking for more…';}
@@ -1075,7 +1120,7 @@ async function vvFindAlternatives(mode="scanned"){
  const next=document.createElement('button');next.type='button';next.className='secondary';next.textContent='Next 10';next.disabled=currentPage>=pages-1;next.onclick=()=>{currentPage++;render(true);};nav.append(prev,indicator,jump,next);results.append(nav);}
  cardMemo=nextCards;}
  if(!final){note.textContent=all.length?'Showing available matches; checking remaining sources…':'Searching for vegan alternatives…';return;}
- note.textContent=all.length?all.length+' matching products found in searched records; showing up to 10 per page. Ingredient screening is not certification; check current packaging. Products without ingredient lists require verification. Results are independent of advertising.'+(unavailable?' Some sources were unavailable; showing confirmed matches only. Try again to check remaining sources.':''):(unavailable?'Search incomplete: a database is unavailable or temporarily rate limited. No matches confirmed yet; try again later.':(region==='world'&&general&&vvAltQualifierWords(term,type).length?'No close matching products with confirmed non-US market information found in available databases.':'No matching products found in available databases.'))+(region==='us'?' Try Outside the US for more results.':'');}
+ note.textContent=all.length?all.length+' matching products found in searched records; showing up to 10 per page. Ingredient screening is not certification; check current packaging. Products without ingredient lists require verification. Results are independent of advertising.'+(unavailable?' Some sources were unavailable; showing confirmed matches only. Try again to check remaining sources.':''):(unavailable?'Search incomplete: one or more search sources did not respond. No matching vegan products confirmed yet; try again later.':(region==='world'&&general&&vvAltQualifierWords(term,type).length?'No close matching products with confirmed non-US market information found in available databases.':'No matching products found in available databases.'))+(region==='us'?' Try Outside the US for more results.':'');}
 
  try{
    const active=()=>serial===(isOther?vvOtherSerial:vvAlternativeSerial);
@@ -1111,7 +1156,12 @@ async function vvFindAlternatives(mode="scanned"){
    }else for(const q of [...new Set(externalTerms)].slice(0,6))plan.push({kind:'text',q,page:1,market:''});
    if(tag&&!specific)plan.push({kind:'category',q:tag,page:1,market:region==='us'?'united-states':''});
    // Add both imported catalogs without replacing the existing query or relevance rules.
-   for(const q of [...new Set(focusedCloud.map(vvAltNormalized).filter(Boolean))])for(const kind of ['bulk-off','bulk-usda'])plan.push({kind,q,page:1,market:''});
+   // Bulk searches already match independent words across name and brand. Avoid
+    // redundant reordered phrases and brand-only requests for specific variants.
+    const bulkTerms=specific?[term,...strictQueries]:focusedCloud;
+    const distinctBulk=new Map();
+    for(const q of bulkTerms){const key=[...new Set(vvAltWords(q))].sort().join(' ');if(key&&!distinctBulk.has(key))distinctBulk.set(key,q);}
+    for(const q of distinctBulk.values())for(const kind of ['bulk-off','bulk-usda'])plan.push({kind,q,page:1,market:''});
    const combine=vvCombineAltBatches;
    const batches=Array(plan.length).fill(null),failed=new Set();
    const run=async(i)=>{const q=plan[i];try{
@@ -1130,7 +1180,7 @@ async function vvFindAlternatives(mode="scanned"){
      // Supabase applies the name predicate to the full indexed catalog; pages only transport matches.
      if(first.more){let page=2,more=true;const found=batches[i].slice();const pageLimit=(q.kind==='cloud'||vvBulkKind(q.kind))?250:8;while(more&&page<=pageLimit){const next=await vvGeneralSource(q.kind,q.q,region,page,q.market);if(!active())return;found.push(...await vvExcludeCloudConflicts(next.rows));if(!active())return;batches[i]=found.slice();rows=combine([...batches.filter(Boolean),cached]);scheduleRender();more=next.more;page++;}if(more)failed.add(i);}
    }catch(e){failed.add(i);}};
-   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'||vvBulkKind(q.kind)?i:-1).filter(i=>i>=0),externalJobs=plan.map((q,i)=>q.kind!=='cloud'&&!vvBulkKind(q.kind)?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;await Promise.all([...Array.from({length:Math.min(3,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(4,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
+   const cloudJobs=plan.map((q,i)=>q.kind==='cloud'||vvBulkKind(q.kind)?i:-1).filter(i=>i>=0).sort((a,b)=>Number(vvBulkKind(plan[b].kind))-Number(vvBulkKind(plan[a].kind))),externalJobs=plan.map((q,i)=>q.kind!=='cloud'&&!vvBulkKind(q.kind)?i:-1).filter(i=>i>=0);let cursor=0,externalCursor=0;await Promise.all([...Array.from({length:Math.min(1,externalJobs.length)},async()=>{while(active()&&externalCursor<externalJobs.length)await run(externalJobs[externalCursor++]);}),...Array.from({length:Math.min(4,cloudJobs.length)},async()=>{while(active()&&cursor<cloudJobs.length)await run(cloudJobs[cursor++]);})]);
    if(!active())return;
    unavailable=failed.size>0;
    // Fresh successful rows take precedence, and previously confirmed matches survive a partial response.
@@ -4178,7 +4228,7 @@ function vvExactProductType(name,query,type=""){
  if(matches("shampoo"))return has(n,"shampoo")&&!reject(/\b(?:conditioner only|shampoo bar holder|shampoo bottle|shampoo dispenser)\b/);
  if(matches("dog food","cat food","dog treat","cat treat"))return has(n,q.includes("dog")?"dog":"cat")&&has(n,q.includes("treat")?"treat":"food");
  if(matches("egg replacer","egg substitute","egg replacement","eggs")||q==="egg")return /\b(?:egg|eggs)\b/.test(n)&&!reject(/\b(?:eggplant|egg noodle|egg roll|egg salad|egg free cookie|egg free cake|egg flavou?ring)\b/);
- if(matches("cookies","cookie"))return has(n,"cookie")&&!reject(/\b(?:cookie dough|cookie mix|cookie butter|cookie spread|cookie flavou?r|cookie crumb|bar|ice cream|cereal)\b/);
+ if(matches("cookies","cookie"))return has(n,"cookie")&&!reject(/\b(?:cookie dough|cookie mix|cookie kit|cookie butter|cookie spread|cookie flavou?r|cookie crumb|bar|ice cream|cereal)\b/);
  if(matches("angel hair pasta"))return /\b(?:angel hair|capellini|capelli d angelo|thin spaghetti|spaghettini)\b/.test(n)&&!reject(/\b(?:sauce|dinner|meal|kit)\b/);
  if(matches("ice cream"))return /\b(?:ice cream|gelato|frozen dessert)\b/.test(n)&&!reject(/\b(?:ice cream cone|ice cream topping|ice cream syrup|ice cream flavou?ring|ice cream maker)\b/);
  if(matches("energy drink"))return /\b(?:energy drink|energy beverage)\b/.test(n)&&!reject(/\b(?:energy bar|powder|mix|shot)\b/);

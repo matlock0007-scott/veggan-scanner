@@ -230,6 +230,42 @@ const run = (expr) => vm.runInContext(expr, ctx);
 
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);console.log("PASS "+msg);};
 
+// Alternative search: recover missing product type from exact barcode and matching brand.
+sandbox.hintRows=[{code:"00787692834624",name:"Protein Cookie",brand:"Lenny & Larry's",category:"cookies"}];
+sandbox.hintBrand="Lenny and Larry's";
+run("barcode='787692834624'");
+assert(run("vvAltCatalogTypeHint('oatmeal raisin',barcode,hintBrand,hintRows)")==="cookies","Flavor-only oatmeal raisin label recovers cookie type");
+assert(run("vvAltCatalogTypeHint('oatmeal raisin',barcode,'Other Brand',hintRows)")==="","Different brand cannot supply product type");
+assert(run("vvAltCatalogTypeHint('oatmeal raisin','4006381333931',hintBrand,hintRows)")==="","Different barcode cannot supply product type");
+assert(run("vvAltCatalogTypeHint('oatmeal raisin cookies',barcode,hintBrand,hintRows)")==="","Explicit cookie type is preserved");
+for(const [term,name,category,expected] of [["original","Almond Milk","en:plant-based-milks","milk"],["vanilla","Vanilla Ice Cream","ice cream","ice cream"],["raspberry","Raspberry Iced Tea","iced tea","iced tea"]]){
+ sandbox.hintTerm=term;sandbox.hintRows=[{code:"00787692834624",name,brand:"Example",category}];
+ assert(run("vvAltCatalogTypeHint(hintTerm,barcode,'Example',hintRows)")===expected,"Exact barcode recovers abbreviated "+expected+" label");
+}
+sandbox.hintRows=[{code:"00787692834624",name:"Protein Cookie",brand:"Example",category:"cookies"},{code:"00787692834624",name:"Instant Oatmeal",brand:"Example",category:"breakfast cereal"}];
+assert(run("vvAltCatalogTypeHint('oatmeal raisin',barcode,'Example',hintRows)")==="","Conflicting category evidence is held");
+for(const [name,want] of [["Oatmeal Raisin Cookies",true],["Oat Raisin Cookies",true],["Oatmeal Raisin Cookie Dough",false],["Oatmeal Raisin Cookie Kit",false],["Oatmeal Raisin Granola Bar",false],["Chocolate Chip Cookies",false]]){
+ sandbox.cookieCandidate={name};assert(run("vvStrictAlternativeMatch(cookieCandidate,'oatmeal raisin cookies','cookies')")===want,"Oatmeal raisin exact product type: "+name);
+}
+// Simulated source outage: the real alternatives pipeline must still return safe local rows.
+sandbox.hintRows=[{code:"00787692834624",name:"Protein Cookie",brand:"Lenny & Larry's",category:"cookies"}];
+sandbox.cookieFixture={code:"00019962153846",name:"Oatmeal Raisin Cookies",brand:"Example",category:"cookies",ingredients:"Unbleached wheat flour, oatmeal, sugar, brown sugar, palm oil, raisins, cinnamon, salt, baking soda.",country:"en:united-states",url:"https://fdc.nal.usda.gov/food-details/2428676/nutrients",image:"",product_type:"food",label_language:"en"};
+sandbox.cookieRequests=[];
+sandbox.cookieRequest=async path=>{
+ sandbox.cookieRequests.push(path);
+ if(path.includes("select=code,name,brand,category&code=in."))return path.includes("vv_bulk_off")?sandbox.hintRows:[];
+ if(path.startsWith("/rest/v1/vv_bulk_usda?"))return [sandbox.cookieFixture];
+ if(path.startsWith("/rest/v1/vv_bulk_off?")||path.startsWith("/rest/v1/products?"))return [];
+ throw Error("unexpected search request "+path);
+};
+sandbox.cookieRender=a=>{const el=makeStubEl("cookie-card");el.textContent=a.name;return el;};
+run("var prevCookieRequest=request,prevCookieSource=vvGeneralSource,prevCookieRender=vvRenderAlt,prevCookieWatch=vvWatchAlternative;request=cookieRequest;vvGeneralSource=(...args)=>args[0]==='text'||args[0]==='category'?Promise.reject(Object.assign(Error('rate limited'),{status:429})):prevCookieSource(...args);vvRenderAlt=cookieRender;vvWatchAlternative=()=>{};barcode='787692834624';$('brand').value=hintBrand;$('productName').value='Oatmeal Raisin';$('vvAlternativesQuery').value='oatmeal raisin';$('vvAlternativesRegion').value='us'");
+await run("vvFindAlternatives()");
+assert(getEl("vvAlternativesQuery").value==="oatmeal raisin cookies","Live search recovers type before querying");
+assert(getEl("vvAlternativesNote").textContent.includes("1 matching products found"),"Local exact cookie result survives external 429");
+assert(getEl("vvAlternativesResults").children.some(el=>el.textContent==="Oatmeal Raisin Cookies"),"Matching vegan cookie renders during source outage");
+run("request=prevCookieRequest;vvGeneralSource=prevCookieSource;vvRenderAlt=prevCookieRender;vvWatchAlternative=prevCookieWatch;vvGeneralRecent.clear();localStorage.clear();barcode='';");
+
 const cases=[
  ["orange soda","soft drink","orange soda",true],["orange pop","soft drink","orange soft drink",true],["orange soda","soft drink","orange juice",false],["orange soda","soft drink","orange soda candy",false],["orange soda","soft drink","lemon soda",false],
  ["potato chips","chips","sea salt potato chips",true],["potato chips","chips","corn chips",false],["potato chips","chips","potato chip seasoning",false],
