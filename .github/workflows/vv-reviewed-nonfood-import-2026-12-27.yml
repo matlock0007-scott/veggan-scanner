@@ -1,4 +1,4 @@
-name: Verified Vegan reviewed nonfood identity batch (Dec 27)
+name: Verified Vegan reviewed nonfood identity batch phase 2 (Dec 27)
 on:
   push:
     branches: [vv-reviewed-nonfood-batch-2026-12-27]
@@ -58,15 +58,15 @@ jobs:
               if x['code'] in seen:continue
               seen.add(x['code']); unique.append(x)
           unique.sort(key=lambda x:(x['product_type'],x['code']))
-          selected=[x for x in unique if x['product_type']=='beauty'][:850]+[x for x in unique if x['product_type']=='petfood'][:250]
+          selected=unique
           raw=''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in selected).encode()
-          if len(selected)!=1040 or hashlib.sha256(raw).hexdigest()!='2818349186c89df77ed1c4e0ce6fe50234b16ee76728e3e30ad18a4f2653fe60':
+          if len(selected)!=4632 or hashlib.sha256(raw).hexdigest()!='908571f6fee3de21452655d52cafe908ec5e211d904f2da7de59a2e0193c60bb':
               raise ValueError('Reviewed batch changed; abort')
           with open('reviewed-identities.csv','w',encoding='utf-8',newline='') as f:
               w=csv.DictWriter(f,fieldnames=['code','name','brand','product_type','label_language','source_url','source_date']);w.writeheader();w.writerows(selected)
           print('Validated exact reviewed candidate set:',collections.Counter(x['product_type'] for x in selected))
           PY
-      - name: Import at most 1000 new identity-only codes; confirm after commit
+      - name: Import up to 3632 remaining new identity-only codes; confirm after commit
         env:
           VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
         shell: bash
@@ -80,7 +80,7 @@ jobs:
           CREATE TEMP TABLE reviewed(code text PRIMARY KEY,name text,brand text,product_type text,label_language text,source_url text,source_date text) ON COMMIT PRESERVE ROWS;
           \copy reviewed FROM 'reviewed-identities.csv' WITH (FORMAT csv, HEADER true)
           DO $$ BEGIN
-            IF (SELECT count(*) FROM reviewed)<>1040 OR EXISTS(SELECT 1 FROM reviewed
+            IF (SELECT count(*) FROM reviewed)<>4632 OR EXISTS(SELECT 1 FROM reviewed
                 WHERE public.vv_barcode_key(code) IS DISTINCT FROM code
                    OR product_type NOT IN ('beauty','petfood') OR label_language <> 'en'
                    OR length(btrim(name)) NOT BETWEEN 8 AND 300 OR length(btrim(brand)) NOT BETWEEN 2 AND 200
@@ -109,7 +109,7 @@ jobs:
           ), candidates AS (
             SELECT r.* FROM reviewed r WHERE NOT EXISTS(SELECT 1 FROM known k WHERE k.code=r.code)
             ORDER BY r.code
-            LIMIT (SELECT greatest(0,least(1000,5000000-count(*))) FROM known)
+            LIMIT (SELECT greatest(0,least(3632,5000000-count(*))) FROM known)
           ), inserted AS (
             INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date)
             SELECT code,name,brand,product_type,label_language,source_url,source_date FROM candidates
