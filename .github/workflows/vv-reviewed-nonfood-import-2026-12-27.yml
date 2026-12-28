@@ -1,0 +1,148 @@
+name: Verified Vegan reviewed nonfood identity batch (Dec 27)
+on:
+  push:
+    branches: [vv-reviewed-nonfood-batch-2026-12-27]
+    paths:
+      - '.github/workflows/vv-reviewed-nonfood-import-2026-12-27.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  reviewed_identities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve the exact completed publisher preview
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-vegan-universal-catalog-preview
+          run-id: '52170885815'
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: preview
+      - name: Validate the reviewed source and reproduce the screened batch
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, hashlib, json, pathlib, re, collections
+          p=pathlib.Path('preview')
+          expected={
+            'summary.json':'8bd24ee3b2d81e4f9ba91d9e70027cf789180b787cdca40c543b707a2044c686',
+            'beauty-identity-preview.csv':'f80a0f3700058bad3cbd20337d477fdc81c7aa662872fbf9952b949deca73d19',
+            'petfood-identity-preview.csv':'70254b11858a5e35715a082341c4a2bd198141452abf9b3fe7e0af926cea3ad6'}
+          for filename,digest in expected.items():
+              if hashlib.sha256((p/filename).read_bytes()).hexdigest()!=digest:
+                  raise ValueError('Preview content mismatch: '+filename)
+          summary=json.loads((p/'summary.json').read_text())
+          if not summary.get('complete_source_set') or summary.get('partial_candidates_held')!=0:
+              raise ValueError('Incomplete source set')
+          beauty=re.compile(r'\b(shampoo|conditioner|toothpaste|mouthwash|deodorant|antiperspirant|body wash|shower gel|hand wash|hand soap|face wash|face cleanser|facial cleanser|body lotion|hand cream|face cream|mascara|lipstick|lip balm|sunscreen|sun cream|body butter|body moisturiz\w*|moisturis\w*|cleansing gel|cleansing foam|facial toner|shaving gel|shaving cream)\b',re.I)
+          pet=re.compile(r'\b(cat food|dog food|cat treats?|dog treats?|kitten food|puppy food|kibble|wet food|dry food|p[aâ]t[eé]|cat\b|dog\b|kitten\b|puppy\b)\b',re.I)
+          exclude=re.compile(r'\b(holder|dispenser|brush|comb|accessories|toy|empty bottle|refillable bottle|machine|kit|gift set|sample|unknown|test product|lot|assortment)\b',re.I)
+          def valid(s):
+              return bool(re.fullmatch(r'\d{14}',s)) and int(s)!=0 and (sum(int(c)*(3 if i%2==0 else 1) for i,c in enumerate(reversed(s[:-1])))+int(s[-1]))%10==0
+          rows=[]
+          for kind,rx in [('beauty',beauty),('petfood',pet)]:
+              with (p/(kind+'-identity-preview.csv')).open(encoding='utf-8',newline='') as f:
+                  for x in csv.DictReader(f):
+                      code=x['code']; raw=x['source_code']; name=x['name'].strip(); brand=x['brand'].strip(); source=x['source_url']; ing=x['ingredients'].strip(); lang=x['language']
+                      if not valid(code) or raw.zfill(14)!=code or len(raw) not in (8,12,13,14) or source!='https://world.open'+kind+'facts.org/product/'+raw: continue
+                      if not (8<=len(name)<=300 and 2<=len(brand)<=200 and len(ing)>=25 and lang=='en' and rx.search(name) and not exclude.search(name) and re.search(r'[A-Za-z]{2}',brand) and name.casefold()!=brand.casefold()): continue
+                      if code.startswith('00000000') or name.casefold() in ['shampoo','dog food','cat food','conditioner','toothpaste','deodorant','lipstick']: continue
+                      rows.append({'code':code,'name':name,'brand':brand,'product_type':kind,'label_language':'en','source_url':source,'source_date':'2026-12-27'})
+          seen=set(); unique=[]
+          for x in rows:
+              if x['code'] in seen:continue
+              seen.add(x['code']); unique.append(x)
+          unique.sort(key=lambda x:(x['product_type'],x['code']))
+          selected=[x for x in unique if x['product_type']=='beauty'][:850]+[x for x in unique if x['product_type']=='petfood'][:250]
+          raw=''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in selected).encode()
+          if len(selected)!=1040 or hashlib.sha256(raw).hexdigest()!='2818349186c89df77ed1c4e0ce6fe50234b16ee76728e3e30ad18a4f2653fe60':
+              raise ValueError('Reviewed batch changed; abort')
+          with open('reviewed-identities.csv','w',encoding='utf-8',newline='') as f:
+              w=csv.DictWriter(f,fieldnames=['code','name','brand','product_type','label_language','source_url','source_date']);w.writeheader();w.writerows(selected)
+          print('Validated exact reviewed candidate set:',collections.Counter(x['product_type'] for x in selected))
+          PY
+      - name: Import at most 1000 new identity-only codes; confirm after commit
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee import-result.log
+          BEGIN;
+          SET LOCAL lock_timeout='10s';
+          SET LOCAL statement_timeout='5min';
+          CREATE TEMP TABLE reviewed(code text PRIMARY KEY,name text,brand text,product_type text,label_language text,source_url text,source_date text) ON COMMIT PRESERVE ROWS;
+          \copy reviewed FROM 'reviewed-identities.csv' WITH (FORMAT csv, HEADER true)
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM reviewed)<>1040 OR EXISTS(SELECT 1 FROM reviewed
+                WHERE public.vv_barcode_key(code) IS DISTINCT FROM code
+                   OR product_type NOT IN ('beauty','petfood') OR label_language <> 'en'
+                   OR length(btrim(name)) NOT BETWEEN 8 AND 300 OR length(btrim(brand)) NOT BETWEEN 2 AND 200
+                   OR source_date <> '2026-12-27'
+                   OR source_url !~ ('^https://world[.]open'||product_type||'facts[.]org/product/[0-9]{8,14}$')
+                   OR lpad(regexp_replace(source_url,'^.*/',''),14,'0') <> code)
+            THEN RAISE EXCEPTION 'Unsafe or incomplete reviewed batch'; END IF;
+          END $$;
+          LOCK TABLE public.vv_bulk_off,public.vv_bulk_usda,public.vv_catalog_identity IN SHARE ROW EXCLUSIVE MODE;
+          LOCK TABLE public.products,public.vv_product_catalog,public.vv_alternative_catalog,public.vv_live_open_evidence,public.vv_live_usda_evidence IN SHARE MODE;
+          DO $$ BEGIN
+            IF pg_database_size(current_database())>=5368709120 THEN RAISE EXCEPTION '5 GiB capacity guard'; END IF;
+          END $$;
+          CREATE TEMP TABLE added(code text PRIMARY KEY) ON COMMIT PRESERVE ROWS;
+          WITH known AS MATERIALIZED (
+            SELECT DISTINCT lpad(raw,14,'0') AS code FROM (
+              SELECT code AS raw FROM public.vv_catalog_identity
+              UNION ALL SELECT code FROM public.vv_bulk_off
+              UNION ALL SELECT code FROM public.vv_bulk_usda
+              UNION ALL SELECT barcode FROM public.products
+              UNION ALL SELECT barcode FROM public.vv_product_catalog
+              UNION ALL SELECT code FROM public.vv_alternative_catalog
+              UNION ALL SELECT code FROM public.vv_live_open_evidence
+              UNION ALL SELECT code FROM public.vv_live_usda_evidence
+            ) k WHERE raw ~ '^[0-9]{8,14}$'
+          ), candidates AS (
+            SELECT r.* FROM reviewed r WHERE NOT EXISTS(SELECT 1 FROM known k WHERE k.code=r.code)
+            ORDER BY r.code
+            LIMIT (SELECT greatest(0,least(1000,5000000-count(*))) FROM known)
+          ), inserted AS (
+            INSERT INTO public.vv_catalog_identity(code,name,brand,product_type,label_language,source_url,source_date)
+            SELECT code,name,brand,product_type,label_language,source_url,source_date FROM candidates
+            ON CONFLICT(code) DO NOTHING RETURNING code
+          )
+          INSERT INTO added SELECT code FROM inserted;
+          DO $$ BEGIN
+            IF pg_database_size(current_database())>5368709120 THEN RAISE EXCEPTION '5 GiB cap exceeded; transaction rolled back'; END IF;
+          END $$;
+          COMMIT;
+          SELECT 'COMMITTED_IDENTITY_ROWS' AS metric,count(*) AS count FROM added;
+          SELECT 'READBACK_IDENTITY_ROWS' AS metric,count(*) AS count FROM added a JOIN public.vv_catalog_identity i USING(code) JOIN reviewed r USING(code)
+            WHERE i.name=r.name AND i.brand=r.brand AND i.product_type=r.product_type AND i.source_url=r.source_url;
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM added)<>(SELECT count(*) FROM added a JOIN public.vv_catalog_identity i USING(code) JOIN reviewed r USING(code)
+                WHERE i.name=r.name AND i.brand=r.brand AND i.product_type=r.product_type AND i.source_url=r.source_url)
+            THEN RAISE EXCEPTION 'Post-commit readback discrepancy'; END IF;
+          END $$;
+          SELECT i.product_type,count(*) FROM added a JOIN public.vv_catalog_identity i USING(code) GROUP BY i.product_type ORDER BY i.product_type;
+          \copy (SELECT code FROM added ORDER BY code) TO 'added-codes.csv' WITH (FORMAT csv, HEADER true)
+          SQL
+          {
+            echo 'Identity-only rows, no vegan status, photos, or ingredient claims.'
+            echo 'Open Beauty Facts and Open Pet Food Facts: ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/'
+            echo 'Source URLs remain in vv_catalog_identity and in the existing public open-data export.'
+            echo 'Commit/readback metrics:'
+            cat import-result.log
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve the actual committed barcode keys
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-nonfood-committed-keys
+          path: |
+            added-codes.csv
+            import-result.log
+          if-no-files-found: error
