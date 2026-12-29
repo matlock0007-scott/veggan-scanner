@@ -11,6 +11,9 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio)\s+milk\b/gi,'plant beverage')
  .replace(/\b(?:almond|oat|soy|soya|coconut|cashew|pea)\s+(?:cream|creamer|butter|yogurt|yoghurt|cheese)\b/gi,'plant alternative')
  .replace(/\b(?:cocoa|cacao|shea|peanut|almond|cashew|apple|sunflower)\s+butter\b|\b(?:cream of coconut|creamed coconut)\b/gi,'plant fat')
+ .replace(/\b(?:non[ -]dairy|dairy[ -]free|milk[ -]free)\b/gi,' ')
+ .replace(/\b(?:sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)\s+seed\s+butter\b/gi,'plant fat')
+ .replace(/\bjust\s+egg(?=\s*\(\s*water\s*,\s*mung bean protein\b)/gi,'plant alternative')
  .replace(/\bcream of tartar\b/gi,'tartar')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
 
@@ -208,4 +211,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="a68a9b0f9b4d9c9b";
+export const RULE_VERSION="bb5dd571f2487e7b";

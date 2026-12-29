@@ -18,7 +18,13 @@ const TESTS=[
  ['Eggs','_Eggs_.','Not Vegan'],
  ['Duck breast','duck breast','Not Vegan'],
  ['Fresh cauliflower','Cauliflower, mysterystuff','Needs Verification'],
- ['Galettes','Processor Memory RAM storage display','Needs Verification']
+ ['Galettes','Processor Memory RAM storage display','Needs Verification'],
+ ['Plant Butter','Oil, water, lactic acid (non-dairy)','Vegan'],
+ ['Rice Bar','Rice, sunflower seed butter. May contain milk','Vegan'],
+ ['JUST Egg burrito','Just Egg (water, mung bean protein, canola oil), wheat flour','Vegan'],
+ ['JUST Egg burrito','Just Egg (water, mung bean protein, egg whites), wheat flour','Not Vegan'],
+ ['Non-dairy creamer','Non-dairy creamer (water, casein)','Not Vegan'],
+ ['Coral calcium','Coral calcium powder, rice flour','Not Vegan']
 ];
 for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want);
 assert.ok(screen({name:'Drink',ingredients:'Water, vitamin D3'}).warnings.length);
@@ -27,8 +33,11 @@ if(process.argv.includes('--test')){console.log('Catalog screening regressions p
 const url=process.env.VV_DATABASE_URL;
 if(!url)throw Error('Missing configured database connection');
 const limit=3000;
-const PRIOR=VERSION.replace(/-catalog-v2$/,'-catalog-v1');
+
 const q=s=>"'"+String(s).replaceAll("'","''")+"'";
+// Old decisions are unchanged unless the exact new ingredient-context rules may apply.
+const AFFECTED='non[ -]dairy|dairy[ -]free|milk[ -]free|(sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)[[:space:]]+seed[[:space:]]+butter|just[[:space:]]+egg';
+const STALE=`(t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}),false))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).');throw Error('Database step failed, exit '+p.status);}
@@ -43,17 +52,17 @@ for(const table of tables){
  let cursor=null,done=0;
  const h=hash(table),type=table==='vv_alternative_catalog'?"'food'::text as product_type,'en'::text as label_language":"t.product_type,t.label_language";
  while(true){
-  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND (t.screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
+  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
   if(!rows.length)break;
   cursor=rows[rows.length-1];
   const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,...screen(r)}));
   const saved=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
-  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND (t.screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
+  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
   SELECT json_build_object('saved',count(*)) FROM changed; ${sizeGuard} COMMIT;`)[0].saved;
   done+=saved;total+=saved;
   if(done%15000===0||saved!==rows.length||rows.length<limit)console.log(table,'saved this run',done,'batch',saved,'of',rows.length);
  }
- const audit=sql(`SELECT json_build_object('source',${q(table)},'status',coalesce(screen_status,'Unscreened'),'rows',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL GROUP BY screen_status; SELECT json_build_object('source',${q(table)},'remaining',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL AND (screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR screen_evidence_hash IS DISTINCT FROM ${h});`);
+ const audit=sql(`SELECT json_build_object('source',${q(table)},'status',coalesce(screen_status,'Unscreened'),'rows',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL GROUP BY screen_status; SELECT json_build_object('source',${q(table)},'remaining',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL AND (screen_status IS NULL OR ${STALE} OR screen_evidence_hash IS DISTINCT FROM ${h});`);
  console.log(JSON.stringify(audit));if(audit.at(-1).remaining!==0)throw Error('Concurrent or stale labels remain; next hourly run must retry');
 }
 // Pending review records keep their review status; all primary decisions remain authoritative.
