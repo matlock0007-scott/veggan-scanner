@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v1';
+export const VERSION=RULE_VERSION+'-catalog-v2';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -9,7 +9,7 @@ export function category(name=''){
  return '';
 }
 function balanced(s){const a=[];for(const c of s){if('([{'.includes(c))a.push(c);else if(')]}'.includes(c)&&a.pop()!=='([{'.charAt(')]}'.indexOf(c)))return false;}return a.length===0;}
-export function screen(row){
+function baseScreen(row){
  const raw=String(row.ingredients??'').trim(),name=row.name||'', inferred=category(name);
  const type=inferred||row.product_type||'food', lang=row.label_language||'en';
  const pending=(reason)=>({status:'Needs Verification',reasons:[reason],warnings:[]});
@@ -26,4 +26,43 @@ export function screen(row){
  if(/\b(?:may\s+(?:also\s+)?contain|traces?\s+of|shared\s+(?:equipment|facility)|manufactured\s+in\s+a\s+facility|processed\s+in\s+a\s+facility)\b/i.test(raw))warnings.push('Cross-contact or precautionary label statement present; check the original label.');
  if(!['Vegan','Not Vegan','Needs Verification'].includes(r.status))throw new Error('Unexpected classification status');
  return {status:r.status,reasons,warnings:[...new Set(warnings)]};
+}
+
+
+// A second conservative pass only for labels the shared screen could not interpret.
+// Exact plant/mineral foods and explicit animal ingredients; never guess from name alone.
+const exactPlant = new Set((
+'cauliflower|spring onion|spring onions|scallion|scallions|green onion|green onions|parsley|flat leaf parsley|curly parsley|nectarine|nectarines|raisin|raisins|date|dates|medjoul dates|medjool dates|deglet nour dates|sultana|sultanas|currants|grape|grapes|avocado|avocados|peanut|peanuts|pecan|pecans|walnut|walnuts|pistachio|pistachios|hazelnut|hazelnuts|macadamia|macadamias|brazil nuts|bulgur|farro|emmer farro|rye|rye flakes|samphire|jackfruit|apple|apples|banana|bananas|pear|pears|peach|peaches|apricot|apricots|plum|plums|cherry|cherries|strawberry|strawberries|raspberry|raspberries|blackberry|blackberries|blueberry|blueberries|cranberry|cranberries|blackcurrant|blackcurrants|redcurrant|redcurrants|gooseberry|gooseberries|fig|figs|kiwi|kiwifruit|kiwis|pineapple|pineapples|mango|mangoes|papaya|papayas|melon|melons|watermelon|cantaloupe|honeydew melon|orange|oranges|lemon|lemons|lime|limes|grapefruit|mandarin|mandarins|tangerine|tangerines|clementine|clementines|pomegranate|pomegranates|asparagus|artichoke|artichokes|aubergine|aubergines|eggplant|eggplants|zucchini|courgette|courgettes|cucumber|cucumbers|lettuce|spinach|kale|cabbage|red cabbage|white cabbage|savoy cabbage|brussels sprouts|broccoli|broccolini|carrot|carrots|celery|celeriac|parsnip|parsnips|turnip|turnips|radish|radishes|beetroot|beetroots|beet|beets|fennel|leek|leeks|onion|onions|red onion|red onions|garlic|potato|potatoes|sweet potato|sweet potatoes|yam|yams|taro|cassava|manioc|plantain|plantains|pumpkin|squash|butternut squash|okra|green beans|string beans|snap peas|snow peas|sugar snap peas|peas|edamame|chickpeas|garbanzo beans|black beans|kidney beans|pinto beans|lentils|red lentils|green lentils|yellow lentils|mung beans|soybeans|navy beans|white beans|fava beans|broad beans|rice|brown rice|white rice|wild rice|basmati rice|jasmine rice|black rice|oats|oat flakes|wheat|wheat berries|barley|quinoa|millet|buckwheat|amaranth|sorghum|teff|corn|maize|popcorn kernels|sesame seeds|sunflower seeds|pumpkin seeds|flax seeds|chia seeds|hemp seeds|almond|almonds|cashew|cashews|coconut|coconut flakes|coconut chips|cacao|cocoa|cacao powder|cocoa powder|cacao nibs|cocoa nibs|coffee|coffee beans|tea|black tea|green tea|chamomile|peppermint|spearmint|rooibos|hibiscus|basil|oregano|thyme|rosemary|sage|dill|coriander|cilantro|mint|turmeric|ginger|cinnamon|paprika|cumin|cardamom|nutmeg|clove|cloves|black pepper|white pepper|salt|sea salt|water|sugar|cane sugar|sulfur dioxide|sulphur dioxide|carbon dioxide|citric acid|ascorbic acid|sucrose|sacarosa|aceite maravilla|aceite de girasol|huile de tournesol|huile de colza|huile d\'olive|poudre de cacao|poudre de cacao bio|poudre de cacao bio du ghana et de la côte d\'ivoire|cacao en polvo|cauliflower|chou-fleur|chou fleur|coliflor|blumenkohl|cavolfiore|betteraves rouges|betterave rouge|remolacha|rote bete|carottes|carotte|zanahorias|zanahoria|karotten|möhren|pommes de terre|patatas|kartoffeln|tomates|tomate|tomaten|pomodoro|pomodori|courgettes|calabacín|zucchini|poivrons|pimientos|paprika|oignons|oignon|cebollas|cebolla|zwiebeln|ail|ajo|knoblauch|persil|perejil|petersilie|épinards|espinacas|spinat|haricots verts|judías verdes|grüne bohnen|pois chiches|garbanzos|kichererbsen|lentilles|lentejas|linsen|riz|arroz|reis|riso|avena|hafer|flocons d\'avoine|dattes|dattes medjoul|dátiles|datteln|raisins secs|uvas pasas|rosinen|avocats|aguacate|avocado|noix de cajou|anacardos|cashewnüsse|cacahuètes|cacahuetes|erdnüsse|amandes|almendras|mandeln|noix de pécan|nueces pecanas|pecannüsse|砂糖|食塩|白砂糖|水|米|大豆|馬鈴薯|马铃薯|キャベツ|じゃがいも|にんじん|胡萝卜|蘋果|苹果|香蕉'
+).split('|'));
+function normalizedExact(raw){
+ return String(raw||'').normalize('NFKC').toLowerCase().replace(/[_*]+/g,' ').replace(/^\s*(?:ingredients?|ingrédients|ingredientes|zutaten|ingredienti|成分|原材料名|配料)\s*[:：]\s*/i,'').replace(/\s+/g,' ').replace(/[.!。]+$/,'').trim();
+}
+function exactPlantPart(part){
+ let s=part.trim().replace(/^100\s*%\s*/,'').replace(/\s*100\s*%$/,'').replace(/\s*\((?:preservative|antioxidant|conservateur|conservante)\)$/i,'').trim();
+ // Only preparation and provenance descriptors that do not add another ingredient.
+ for(let n=0;n<6;n++)s=s.replace(/^(?:us grown|u\.s\. grown|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze dried|dry roasted|roasted|raw|unsalted|whole|whole grain|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|unblanched|crushed|cut|steamed)\s+/i,'').trim();
+ return exactPlant.has(s);
+}
+const animalExact=/^(?:(?:fresh|frozen|raw|cooked|boneless|skinless|organic|free range|free-range)\s+)*(?:eggs?|duck|duck breast|duck breasts|duck leg|duck legs|goose|goose breast|rabbit|rabbit meat|chicken breast|turkey breast|poultry|turkey|veal|beef|pork|lamb|venison|mutton|fish|salmon|tuna|cod|haddock|trout|shrimp|prawns?|lobster|crab|escalope de dinde|viande de dinde|viande de porc|viande de bœuf|viande de boeuf|viande de poulet|filet de poulet|filet de canard|magret de canard|pechuga de pato|pechuga de pollo|carne de cerdo|carne de res|carne de vacuno|hähnchenbrust|entenbrust|schweinefleisch|rindfleisch|putenbrust|petto di pollo|carne di maiale)(?:\s+\d+(?:[.,]\d+)?\s*%)?$/iu;
+export function screen(row){
+ const current=baseScreen(row);
+ if(current.status!=='Needs Verification'||!current.reasons.includes('The ingredient text or language could not be reliably interpreted.'))return current;
+ const raw=String(row.ingredients||''),n=normalizedExact(raw);
+ if(!n||!balanced(n)||/\.{3}|…|[,;]\s*$/.test(n))return current;
+ if(category(row.name)||row.product_type&&row.product_type!=='food')return current;
+ // Formatting underscores around actual ingredient names are not letters.
+ if(/[_*]/.test(raw)){
+  const clean=raw.replace(/[_*]+/g,' ').trim(),formatted=baseScreen({...row,ingredients:clean});
+  if(formatted.status==='Not Vegan')return formatted;
+ }
+ // Foreign-language cross-contact advice must never be treated as intentional ingredients.
+ const intentional=n.split(/\b(?:may contain|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter)\b/i)[0].trim();
+ const parts=intentional.split(/[,;、，；]/).map(x=>x.trim()).filter(Boolean);
+ if(parts.some(x=>animalExact.test(x)))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
+ // Accept only a fully identified exact list, not one recognizable word among unknowns.
+ if(intentional===n&&parts.length&&parts.every(exactPlantPart)){
+  const issue=vvUntrustedFoodIssue(row.name,raw);
+  if(!issue)return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:[]};
+ }
+ return current;
 }

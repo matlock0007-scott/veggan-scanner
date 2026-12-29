@@ -1667,16 +1667,17 @@ async function vvImportedBarcodeLookup(b){
 // records, manufacturer evidence and cross-source conflicts retain precedence.
 function vvImportedStoredResult(raw,ext){
  if(!ext?._vvImported||ext._vvCatalogConflict||!String(raw||'').trim())return null;
- const label=String(raw).trim(), version='a68a9b0f9b4d9c9b-catalog-v1';
+ const label=String(raw).trim(), versions=['a68a9b0f9b4d9c9b-catalog-v1','a68a9b0f9b4d9c9b-catalog-v2'];
  const records=[ext,...(ext._vvIngredientEvidence||[])].flatMap(p=>p?._vvNutritionRecords||[]);
- const matches=records.filter(r=>r?.screen_version===version&&r.screened_at&&r.screen_evidence_hash&&
+ const matches=records.filter(r=>versions.includes(r?.screen_version)&&r.screened_at&&r.screen_evidence_hash&&
    ['Vegan','Not Vegan','Needs Verification'].includes(r.screen_status)&&sameBarcode(r.code,ext.code)&&
    String(r.ingredients||'').trim()===label&&vvImportedIdentityRelation({brands:r.brand,product_name:r.name},ext)==='match');
  if(!matches.length)return null;
  const statuses=new Set(matches.map(r=>r.screen_status));
  if(statuses.size!==1)return null;
  const saved=matches[0],current=ext._vvType&&ext._vvType!=='food'?vvNonFoodResult(raw,ext):classify(raw);
- if(current.status==='Not Vegan'||saved.screen_status==='Vegan'&&current.status!=='Vegan')return current;
+ const exactPlantRefinement=saved.screen_version.endsWith('-catalog-v2')&&saved.screen_reasons?.includes('Complete declared ingredient list consists solely of identified plant or mineral ingredients.');
+ if(current.status==='Not Vegan'||saved.screen_status==='Vegan'&&current.status!=='Vegan'&&!exactPlantRefinement)return current;
  const strings=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()).slice(0,30):[];
  const reasons=[...new Set(matches.flatMap(r=>strings(r.screen_reasons)))];
  const warnings=[...new Set([...(current.ambiguityWarnings||[]),...matches.flatMap(r=>strings(r.screen_warnings)).filter(w=>!/^Cross-contact or precautionary/.test(w))])];

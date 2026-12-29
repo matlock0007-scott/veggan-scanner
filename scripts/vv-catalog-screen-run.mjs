@@ -11,7 +11,14 @@ const TESTS=[
  ['Drink','Water, sugar,','Needs Verification'],
  ['Cherries','Cherries, water, (preservative','Needs Verification'],
  ['Soap','Water, sodium tallowate','Not Vegan'],
- ['Green beans','Green beans','Vegan']
+ ['Green beans','Green beans','Vegan'],
+ ['Cauliflower','Cauliflower','Vegan'],
+ ['Fresh grapes','Grapes','Vegan'],
+ ['Raisins','GOLDEN RAISINS, SULFUR DIOXIDE (PRESERVATIVE).','Vegan'],
+ ['Eggs','_Eggs_.','Not Vegan'],
+ ['Duck breast','duck breast','Not Vegan'],
+ ['Fresh cauliflower','Cauliflower, mysterystuff','Needs Verification'],
+ ['Galettes','Processor Memory RAM storage display','Needs Verification']
 ];
 for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want);
 assert.ok(screen({name:'Drink',ingredients:'Water, vitamin D3'}).warnings.length);
@@ -20,6 +27,7 @@ if(process.argv.includes('--test')){console.log('Catalog screening regressions p
 const url=process.env.VV_DATABASE_URL;
 if(!url)throw Error('Missing configured database connection');
 const limit=3000;
+const PRIOR=VERSION.replace(/-catalog-v2$/,'-catalog-v1');
 const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
@@ -35,17 +43,17 @@ for(const table of tables){
  let cursor=null,done=0;
  const h=hash(table),type=table==='vv_alternative_catalog'?"'food'::text as product_type,'en'::text as label_language":"t.product_type,t.label_language";
  while(true){
-  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND (t.screen_status IS NULL OR t.screen_version IS DISTINCT FROM ${q(VERSION)} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
+  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND (t.screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
   if(!rows.length)break;
   cursor=rows[rows.length-1];
   const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,...screen(r)}));
   const saved=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
-  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND (t.screen_status IS NULL OR t.screen_version IS DISTINCT FROM ${q(VERSION)} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
+  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND (t.screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
   SELECT json_build_object('saved',count(*)) FROM changed; ${sizeGuard} COMMIT;`)[0].saved;
   done+=saved;total+=saved;
   if(done%15000===0||saved!==rows.length||rows.length<limit)console.log(table,'saved this run',done,'batch',saved,'of',rows.length);
  }
- const audit=sql(`SELECT json_build_object('source',${q(table)},'status',coalesce(screen_status,'Unscreened'),'rows',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL GROUP BY screen_status; SELECT json_build_object('source',${q(table)},'remaining',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL AND (screen_status IS NULL OR screen_version IS DISTINCT FROM ${q(VERSION)} OR screen_evidence_hash IS DISTINCT FROM ${h});`);
+ const audit=sql(`SELECT json_build_object('source',${q(table)},'status',coalesce(screen_status,'Unscreened'),'rows',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL GROUP BY screen_status; SELECT json_build_object('source',${q(table)},'remaining',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL AND (screen_status IS NULL OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT (coalesce(t.screen_version=${q(PRIOR)},false) AND t.screen_status IN ('Vegan','Not Vegan'))) OR screen_evidence_hash IS DISTINCT FROM ${h});`);
  console.log(JSON.stringify(audit));if(audit.at(-1).remaining!==0)throw Error('Concurrent or stale labels remain; next hourly run must retry');
 }
 // Pending review records keep their review status; all primary decisions remain authoritative.
