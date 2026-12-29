@@ -1,0 +1,37 @@
+name: Verified Vegan ingredient classification
+'on':
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/vv-catalog-screen.mjs'
+      - 'scripts/vv-catalog-screen-run.mjs'
+      - 'supabase/functions/vv-live-product-lookup-v1/screen-core.mjs'
+      - '.github/workflows/verified-vegan-ingredient-classification.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '15 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate ingredient screening
+        run: node scripts/vv-catalog-screen-run.mjs --test
+      - name: Persist ingredient classifications
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null || { sudo apt-get update; sudo apt-get install -y postgresql-client; }
+          node scripts/vv-catalog-screen-run.mjs | tee -a "$GITHUB_STEP_SUMMARY"
