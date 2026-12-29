@@ -24,7 +24,14 @@ const TESTS=[
  ['JUST Egg burrito','Just Egg (water, mung bean protein, canola oil), wheat flour','Vegan'],
  ['JUST Egg burrito','Just Egg (water, mung bean protein, egg whites), wheat flour','Not Vegan'],
  ['Non-dairy creamer','Non-dairy creamer (water, casein)','Not Vegan'],
- ['Coral calcium','Coral calcium powder, rice flour','Not Vegan']
+ ['Coral calcium','Coral calcium powder, rice flour','Not Vegan'],
+ ['Rice flour','Rice flour, salt. May contain soy. Contains: milk.','Not Vegan'],
+ ['Rice flour','Rice flour, salt. Contains: soy. Contains: milk.','Not Vegan'],
+ ['Rice flour','Rice flour, salt. Contains: soy, may contain milk.','Vegan'],
+ ['Coconut milk','Coconut-milk, water','Vegan'],
+ ['Coconut milk','Coconut-milk, water, milk','Not Vegan'],
+ ['Rice flour','Rice flour, salt; Contains: soy; Contains: eggs.','Not Vegan'],
+ ['Rice flour','Rice flour, salt. May contain soy. Contains: no milk.','Vegan']
 ];
 for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want);
 assert.ok(screen({name:'Drink',ingredients:'Water, vitamin D3'}).warnings.length);
@@ -37,7 +44,8 @@ const limit=3000;
 const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 // Old decisions are unchanged unless the exact new ingredient-context rules may apply.
 const AFFECTED='non[ -]dairy|dairy[ -]free|milk[ -]free|(sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)[[:space:]]+seed[[:space:]]+butter|just[[:space:]]+egg';
-const STALE=`(t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}),false))`;
+const DECLARATION_AFFECTED='contains[[:space:]]*[: ]|(almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](milk|cream|creamer|cheese|butter|yogurt|yoghurt)';
+const STALE=`(t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}),false))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).');throw Error('Database step failed, exit '+p.status);}

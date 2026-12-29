@@ -14,6 +14,8 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:non[ -]dairy|dairy[ -]free|milk[ -]free)\b/gi,' ')
  .replace(/\b(?:sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)\s+seed\s+butter\b/gi,'plant fat')
  .replace(/\bjust\s+egg(?=\s*\(\s*water\s*,\s*mung bean protein\b)/gi,'plant alternative')
+ .replace(/\b(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower)[-–](?:milk|cream|creamer|cheese|butter|yogurt|yoghurt)\b/gi,'plant alternative')
+ .replace(/\b(?:cocoa|cacao|shea|peanut|almond|cashew|apple|sunflower)[-–]butter\b/gi,'plant fat')
  .replace(/\bcream of tartar\b/gi,'tartar')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
 
@@ -92,7 +94,22 @@ function vvDefiniteCarmine(raw){const declared=vvDrugIngredientSections(raw)===n
 
 function vvAnimalResult(reasons){return {status:'Not Vegan',reasons:[...new Set(reasons)],explanation:'Animal-derived ingredients detected.',caution:'Confirm ingredients belong to this exact product.'};}
 
-function classify(raw){if(vvNestedAdvisoryParts(raw).unbalanced&&/\b(?:may\s+(?:also\s+)?contain|traces?\s+of)\b/i.test(String(raw??'')))return {status:'Needs Verification',reasons:['Incomplete ingredient or precautionary statement boundary.'],explanation:'No reliable complete ingredient determination.',caution:'Check the full current ingredient label.'};const labelBefore=vvBeforeAdvisory(raw),supplementFacts=/\bsupplement\s+facts\b/i.test(labelBefore),other=/\bother\s+ingredients?\s*[:：–-]/i.exec(labelBefore);if(other){const active=stripPlant(labelBefore.slice(0,other.index));if(/\b(?:supplement\s+facts|active\s+ingredients?|\d+(?:\.\d+)?\s*(?:mg|mcg|iu|g)\b)/i.test(active)){const activeAnimal=[...animalRules.filter(([,re])=>re.test(active)).map(([n])=>n),...vvExplicitAdditionalAnimal(active)];if(activeAnimal.length)return vvAnimalResult(activeAnimal);}}
+function vvMandatoryAnimalReasons(raw){
+ const text=String(raw??'').normalize('NFKC'),stack=[],pairs={'(':')','[':']','{':'}','（':'）','【':'】'},depth=new Uint16Array(text.length+1);
+ for(let i=0;i<text.length;i++){depth[i]=stack.length;const c=text[i];if(pairs[c])stack.push(pairs[c]);else if(stack.length&&c===stack.at(-1))stack.pop();}
+ const findings=[];
+ // A distinct sentence or line containing a mandatory declaration is not a
+ // continuation of the preceding "may contain" sentence.
+ const re=/(?:^|[.;\n\r])\s*(contains\s*(?::\s*|\s+))(?!less than\b|\d+(?:[.,]\d+)?\s*%|up to\b)([^.;\n\r]+)/gi;
+ for(const m of text.matchAll(re)){
+  const at=m.index+m[0].indexOf(m[1]);if(depth[at]!==0)continue;
+  const section=vvBeforeAdvisory(m[2]),screened=stripPlant(section);
+  findings.push(...animalRules.filter(([name,rx])=>name==='Carmine or cochineal'?vvDefiniteCarmine(section):rx.test(screened)).map(([name])=>name),...vvExplicitAdditionalAnimal(screened));
+ }
+ return [...new Set(findings)];
+}
+
+function classify(raw){const distinctMandatory=vvMandatoryAnimalReasons(raw);if(distinctMandatory.length)return vvAnimalResult(distinctMandatory);if(vvNestedAdvisoryParts(raw).unbalanced&&/\b(?:may\s+(?:also\s+)?contain|traces?\s+of)\b/i.test(String(raw??'')))return {status:'Needs Verification',reasons:['Incomplete ingredient or precautionary statement boundary.'],explanation:'No reliable complete ingredient determination.',caution:'Check the full current ingredient label.'};const labelBefore=vvBeforeAdvisory(raw),supplementFacts=/\bsupplement\s+facts\b/i.test(labelBefore),other=/\bother\s+ingredients?\s*[:：–-]/i.exec(labelBefore);if(other){const active=stripPlant(labelBefore.slice(0,other.index));if(/\b(?:supplement\s+facts|active\s+ingredients?|\d+(?:\.\d+)?\s*(?:mg|mcg|iu|g)\b)/i.test(active)){const activeAnimal=[...animalRules.filter(([,re])=>re.test(active)).map(([n])=>n),...vvExplicitAdditionalAnimal(active)];if(activeAnimal.length)return vvAnimalResult(activeAnimal);}}
  const mandatoryDeclaration=/\bcontains\s*:\s*(?!less than|\d+%)([^.;\n]+)/i.exec(labelBefore);
  if(mandatoryDeclaration){const declared=stripPlant(mandatoryDeclaration[1]);const declaredAnimals=[...animalRules.filter(([,re])=>re.test(declared)).map(([n])=>n),...vvExplicitAdditionalAnimal(declared)];if(declaredAnimals.length)return vvAnimalResult(declaredAnimals);}
  const drugHeadings=[...labelBefore.matchAll(/\b(inactive|active)\s+ingredients?\b(?:\s*\(per[^)]*\))?\s*[:：–-]?/gi)].map(m=>m[1].toLowerCase());
@@ -144,7 +161,7 @@ const vvSimpleLabelTerms=new Map(Object.entries({
 }));
 
 function vvLabelScreen(raw,language=''){
- if(vvDefiniteCarmine(raw))return '';
+ if(vvDefiniteCarmine(raw)||vvMandatoryAnimalReasons(raw).length)return '';
  const full=String(raw??'').trim();if(!full||full.length>3500||/[,;]\s*$/.test(full)||vvLabelMissing.test(full)||/\.{3}|…|\[\s*(?:illegible|unreadable|unknown)\s*\]/i.test(full))return '';
  const lang=String(language||'').toLowerCase().split(/[-_]/)[0];
  // Cross-contact statements are not ingredients; mandatory allergen declarations are not ignored.
@@ -211,4 +228,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="bb5dd571f2487e7b";
+export const RULE_VERSION="aff06f422f5e53c3";
