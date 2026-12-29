@@ -72,6 +72,27 @@ for(const source of ['products','vv_product_catalog']){
  }
  console.log(JSON.stringify({source,reviewed:done,primaryDecisionsUnchanged:true}));
 }
+// Resolve only generic unresolved primary records with complete screened evidence.
+// Explicit reviewer holds, source disagreements, and all confirmed decisions remain untouched.
+const primaryHash="md5(jsonb_build_array(t.barcode,t.product_name,t.brand,t.ingredients,t.vegan_status,t.vegan_reason)::text)";
+const updated=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
+WITH changed AS (
+ UPDATE public.products t SET vegan_status=r.screen_status,
+ vegan_reason='Ingredient-based screening: '||(SELECT string_agg(x,'; ') FROM jsonb_array_elements_text(r.screen_reasons) x)||
+ CASE WHEN jsonb_array_length(r.screen_warnings)>0 THEN ' Warning: '||(SELECT string_agg(x,'; ') FROM jsonb_array_elements_text(r.screen_warnings) x) ELSE '' END||
+ ' Not manufacturer certification.',updated_at=now()
+ FROM vv_screen_private.review_results r
+ WHERE r.source='products' AND r.barcode=t.barcode AND r.evidence_hash=${primaryHash} AND r.screen_version=${q(VERSION)}
+ AND t.vegan_status='Needs Verification' AND r.screen_status IN ('Vegan','Not Vegan')
+ AND lower(trim(t.vegan_reason)) IN ('ingredients not yet verified','ingredients have not been verified.','no explicitly animal-derived ingredients detected.','complete ingredient list has not been confirmed.')
+ AND NOT EXISTS(SELECT 1 FROM public.vv_live_open_evidence e WHERE e.code=lpad(t.barcode,14,'0') AND (e.conflict OR e.screen_status IN ('Vegan','Not Vegan') AND e.screen_status<>r.screen_status))
+ AND NOT EXISTS(SELECT 1 FROM public.vv_live_usda_evidence e WHERE e.code=lpad(t.barcode,14,'0') AND (e.conflict OR e.screen_status IN ('Vegan','Not Vegan') AND e.screen_status<>r.screen_status))
+ AND NOT EXISTS(SELECT 1 FROM public.vv_bulk_off e WHERE e.code=lpad(t.barcode,14,'0') AND e.screen_status IN ('Vegan','Not Vegan') AND e.screen_status<>r.screen_status)
+ AND NOT EXISTS(SELECT 1 FROM public.vv_bulk_usda e WHERE e.code=lpad(t.barcode,14,'0') AND e.screen_status IN ('Vegan','Not Vegan') AND e.screen_status<>r.screen_status)
+ RETURNING t.vegan_status)
+SELECT json_build_object('primary_generic_resolved',count(*)) FROM changed; ${sizeGuard} COMMIT;`);
+console.log(JSON.stringify(updated));
+
 // Verify actual catalog rows can be read by the scanner's anonymous role.
 const verified=sql(`BEGIN; SET LOCAL ROLE anon; SELECT json_build_object('source','vv_bulk_off','screen_status',screen_status,'readable',screen_status IS NOT NULL) FROM public.vv_bulk_off WHERE screen_status IN ('Vegan','Not Vegan') LIMIT 1; SELECT json_build_object('source','vv_bulk_usda','screen_status',screen_status,'readable',screen_status IS NOT NULL) FROM public.vv_bulk_usda WHERE screen_status IN ('Vegan','Not Vegan') LIMIT 1; ROLLBACK;`);
 assert.equal(verified.length,2);assert.ok(verified.every(r=>r.readable));console.log('Anonymous catalog reads verified',JSON.stringify(verified));
