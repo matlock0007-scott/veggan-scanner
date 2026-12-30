@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ['Grilled veggies zucchini','Grilled zucchini.','Needs Verification'],
+ ["Sonnenblumen Kernbrot","_Roggenvollkornschrot_, Wasser, Sonnenblumenkerne, _Roggenvollkornmehl_, Speisesalz, _Gerstenmalzextrakt_, Zuckerrübensirup, Hefe.","Vegan"],
+ ["Hafer-Drink+Calcium","Trinkwasser, Hafervollkorn (11 %), Sonnenblumenöl, Meerestotalge, Meersalz","Vegan"],
+ ["salsa street burger","agua, aceite vegetal, azúcar, almidón modificado de papa, sal, almidón modificado de maíz, pimentón rojo molido, eneldo","Vegan"],
+ ["Finvalsede havregryn","Havregryn. Kan indeholde spor af hvede og rug.","Vegan"],
+ ["paccheri","Krupica od durum pšenice. Može sadržavati tragove soje i gorušice.","Vegan"],
+ ["Camembert","Französischer Camembert aus pasteurisierter Kuhmilch","Not Vegan"],
+ ["Putenbrustfilet Teilstück","100% Putenfleisch","Not Vegan"],
+ ["Fresh Welsh Milk Semi-Skimmed","Llaeth.","Not Vegan"],
+ ["Basilicum","Basilikum 100%","Vegan"],
+ ["Marion Blackberries / Mûres Marion","Marion blackberries.","Vegan"],
+ ["Good Life Ragi Flour","Ragi","Vegan"],
+ ["Beer","contient du malt d'_orge_.","Needs Verification"],
+ ["Sprite","Sprite","Needs Verification"],
+ ["Falafels","Typical values Energy Fat","Needs Verification"],
+ ["Uncertain","Wasser, Gerstenmalz, unidentified powder","Needs Verification"],
+ ["Pasta","Krupica od durum pšenice. Može sadržavati tragove soje. Sadrži mlijeko.","Needs Verification"],
+
  ['Coconut drink','Coconut milk, water','Vegan'],
  ['Candy','Sugar, gelatin','Not Vegan'],
  ['Oat milk','Oats, water. May contain milk','Vegan'],
@@ -83,6 +101,9 @@ if(process.argv.includes('--test')){
  const result=stored(()=>ordinary,()=>ordinary,(a,b)=>a===b,()=> 'match');
  assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia'))).status,'Not Vegan');
  assert.equal(result.vvImportedAnimalScreen('00012345678905',source(fixture('Not Vegan','Tilapia'))).status,'Not Vegan');
+ assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia','51629d162e4cdfaf-catalog-v9'))).status,'Not Vegan');
+ assert.equal(result.vvImportedAnimalScreen('00012345678905',source(fixture('Not Vegan','Tilapia','51629d162e4cdfaf-catalog-v9'))).status,'Not Vegan');
+ assert.equal(result.vvImportedStoredResult('Water, salt',source(fixture('Vegan','Water, salt','51629d162e4cdfaf-catalog-v9',['Complete ingredient label screened after non-substantive formatting normalization.']))).status,'Vegan');
  assert.equal(result.vvImportedStoredResult('Water, milk (almond)',source(fixture('Vegan','Water, milk (almond)',VERSION,['Complete declared ingredient list consists solely of identified plant or mineral ingredients.']))).status,'Vegan');
  assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia','unknown-catalog-v99'))),null);
  assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia'),fixture('Vegan','Tilapia'))),null);
@@ -101,7 +122,7 @@ const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 const AFFECTED='non[ -]dairy|dairy[ -]free|milk[ -]free|(sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)[[:space:]]+seed[[:space:]]+butter|just[[:space:]]+egg';
 const DECLARATION_AFFECTED='(contient|contiene|enthält|inneholder|innehåller|bevat)[[:space:]]*[:：]|contains[[:space:]]*[: ]|(almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](milk|cream|creamer|cheese|butter|yogurt|yoghurt)';
 const REVERSE_AFFECTED='(milk|cream[ -]cheese|sour[ -]cream|ice[ -]cream|cream|creamer|cheese|butter|yogurt|yoghurt)[[:space:]]*[(]';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(((t.screen_version='51629d162e4cdfaf-catalog-v8' AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(((t.screen_version IN ('51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9') AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).',/statement timeout/i.test(p.stderr||'')?'statement timeout':/lock timeout/i.test(p.stderr||'')?'lock timeout':/safety threshold/i.test(p.stderr||'')?'storage safety threshold':'other SQL error');throw Error('Database step failed, exit '+p.status);}

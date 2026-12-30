@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v9';
+export const VERSION=RULE_VERSION+'-catalog-v10';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -9,8 +9,8 @@ export function category(name=''){
  return '';
 }
 function balanced(s){const a=[];for(const c of s){if('([{'.includes(c))a.push(c);else if(')]}'.includes(c)&&a.pop()!=='([{'.charAt(')]}'.indexOf(c)))return false;}return a.length===0;}
-const catalogAdvisory=/\b(?:may\s+(?:also\s+)?contain|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać)\b/i;
-const catalogDeclaration=/\b(?:contains|ingredients?|contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat)\b/i;
+const catalogAdvisory=/\b(?:may\s+(?:also\s+)?contain|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati)\b/i;
+const catalogDeclaration=/\b(?:contains|ingredients?|contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i;
 function baseScreen(row){
  const raw=String(row.ingredients??'').trim(),name=row.name||'', inferred=category(name);
  const type=inferred||row.product_type||'food', lang=row.label_language||'en';
@@ -18,7 +18,7 @@ function baseScreen(row){
  if(!raw)return pending('No complete ingredient list available.');
  let r=type==='food'?classify(raw):vvNonFoodResult(raw,{_vvType:type});
  if(r.status==='Vegan'){
-  const advisory=catalogAdvisory.exec(raw);if(advisory&&/\b(?:contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat)\b/i.test(raw.slice(advisory.index+advisory[0].length)))return pending('Ingredient declarations after a precautionary statement require complete label review.');
+  const advisory=catalogAdvisory.exec(raw);if(advisory&&/\b(?:contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i.test(raw.slice(advisory.index+advisory[0].length)))return pending('Ingredient declarations after a precautionary statement require complete label review.');
   if(/\bunidentified\s+(?:ingredient|powder|substance)\b/i.test(raw))return pending('Ingredient list contains an unidentified ingredient; obtain the full reliable label.');
   const issue=type==='food'?vvUntrustedFoodIssue(name,raw):'';
   if(issue)return pending(issue);
@@ -42,6 +42,7 @@ function normalizedExact(raw){
  return String(raw||'').normalize('NFKC').toLowerCase().replace(/[_*]+/g,' ').replace(/^\s*(?:ingredients?|ingrédients|ingredientes|zutaten|ingredienti|成分|原材料名|配料)\s*[:：]\s*/i,'').replace(/\s+/g,' ').replace(/[.!。]+$/,'').trim();
 }
 const additionalExactPlants=new Set([
+ "spelt","saffron","psyllium husk","chili","chilli","chives","pak choi","arugula","baby kale","cauliflower florets","basil leaves","oregano leaves","raisin blanc","raisins blancs","urad dal","toor dal","ragi","ragi flour","green chile","peppers","blue agave","marion blackberries","gerstenmalz","hopfen","basilikum","hartweizengrieß","roggenvollkornschrot","sonnenblumenkerne","roggenvollkornmehl","gerstenmalzextrakt","zuckerrübensirup","hefe","trinkwasser","hafervollkorn","sonnenblumenöl","meersalz","meerestotalge","urkorn emmervollkornmehl","maisgrieß","geröstetes quinoamehl","reisvollkornmehl","chiasamen (salvia hispanica)","rohrohrzucker","traubenzucker","chili","kreuzkümmel","rosmarinextrakt","vann","byggmalt","humle","havregryn","durumhvete","maltet bygg og humle","naturlig mineralvann","fruktose","kullsyre","agua","aceite vegetal","azúcar","almidón modificado de papa","sal","almidón modificado de maíz","pimentón rojo molido","eneldo","huile de riz","graines de sésame","amidon de tapioca modifié","extrait de réglisse","dadels","rozijnen","cashewnoten","amandelen","gevriesdroogde bosbessen","krupica od durum pšenice","drêches issues de malt de céréales biologiques 100% (orge, blé)",
  'oatmeal','mangos','brown flaxseed','flaxseed','linaza','gala apples','sweet golden kiwi','rajma',
  'superior quality durum wheat semolina','grilled red and yellow bell peppers in variable proportions',
  'concentrated grape must','organic concentrated grape must','cooked grape must and wine vinegar',
@@ -55,9 +56,9 @@ const additionalExactPlants=new Set([
  'bamias','eau','acidifiant:acide citrique','acidifiant: acide citrique','blackcurrant leaf','lavender','burdock root','cherry stalk'
 ]);
 function exactPlantPart(part){
- let s=part.trim().replace(/[.!。]+$/,'').trim().replace(/^\d+(?:[.,]\d+)?\s*%\s+/,'').replace(/\s*100\s*%$/,'').replace(/\s*\((?:preservative|antioxidant|conservateur|conservante)\)$/i,'').replace(/\s*\(100\s*%\)$/,'').trim();
+ let s=part.trim().replace(/[.!。]+$/,'').trim().replace(/^\d+(?:[.,]\d+)?\s*%\s+/,'').replace(/\s*100\s*%$/,'').replace(/\s*\((?:preservative|antioxidant|conservateur|conservante)\)$/i,'').replace(/\s*\(\d+(?:[.,]\d+)?\s*%\)$/,'').trim();
  // Only preparation and provenance descriptors that do not add another ingredient.
- for(let n=0;n<6;n++)s=s.replace(/^(?:us grown|u\.s\. grown|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze dried|dry roasted|roasted|raw|unsalted|whole|whole grain|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|unblanched|crushed|cut|steamed)\s+/i,'').trim();
+ for(let n=0;n<6;n++)s=s.replace(/^(?:us grown|u\.s\. grown|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze[ -]dried|dry roasted|roasted|raw|unsalted|whole|whole grain|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|unblanched|crushed|cut|steamed)\s+/i,'').trim();
  const plant=x=>exactPlant.has(x)||additionalExactPlants.has(x);
  return plant(s)||(/^\d+(?:[.,]\d+)?\s*%$/.test(s)?false:plant(s.replace(/\s+\d+(?:[.,]\d+)?\s*%$/,'')));
 }
@@ -84,7 +85,8 @@ export function screen(row){
  if(boundary&&catalogDeclaration.test(n.slice(boundary.index+boundary[0].length)))return current;
  const parts=intentional.replace(/(\d),(\d+\s*%)/g,'$1.$2').split(/[,;、，；]/).map(x=>x.trim().replace(/[.!。]+$/,'').trim()).filter(Boolean);
  const additionalAnimal=/^(?:(?:100\s*%|organic|økologisk)\s+)*(?:honning|merluza(?: y agua)?|bison sirloin|reinkjøtt|helmjølk|skummetmjølkpulver|halfvolle melk|th[oô]n listao|laktóza|albume in polvere(?: \(da allevamento al suolo\))?)$/iu;
- if(parts.some(x=>animalExact.test(x)||additionalAnimal.test(x)))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
+ const explicitForeignAnimal=new Set(["putenfleisch","kuhmilch","französischer camembert aus pasteurisierter kuhmilch","llaeth","lapte de vacă","karmin","truite arc-en-ciel","truite fumée","viande de boeuf","viande de bœuf"]);
+ if(parts.some(x=>animalExact.test(x)||additionalAnimal.test(x)||explicitForeignAnimal.has(x.replace(/^100\s*%\s*/,'').replace(/\s*100\s*%$/,'').trim())))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
  // Accept only a fully identified exact list, not one recognizable word among unknowns.
  if(parts.length&&parts.every(exactPlantPart)&&!advisory.test(intentional)){
   const issue=vvUntrustedFoodIssue(row.name,raw);
