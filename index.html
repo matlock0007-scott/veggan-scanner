@@ -1758,7 +1758,9 @@ function vvImportedCatalogIssues(primary,rows,external){
   if(quality(parseIngredients(raw))){const st=classify(raw).status;statuses.add(st);evidence.push(describe(r)+' ('+st+')');}
   if(vvCertConflict(raw,r.product_name_en||r.product_name,r)){statuses.add('Not Vegan');evidence.push(describe(r)+' (animal-ingredient or allergen evidence)');}
  }
- if(statuses.size>1)issues.add('Ingredient or allergen evidence differs: '+[...new Set(evidence)].join('; ')+'.');
+ // Missing or incomplete evidence is not a contradiction of an explicit animal ingredient.
+ // Keep genuine Vegan versus Not Vegan conflicts under review.
+ if(statuses.has('Not Vegan')&&statuses.has('Vegan'))issues.add('Ingredient or allergen evidence differs: '+[...new Set(evidence)].join('; ')+'.');
  return [...issues];
 }
 // Exact UPC supplemental identity catalog. Source: Arizona WIC Foods Database, updated May 19 2026, pp. 197–198.
