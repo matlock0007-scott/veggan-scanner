@@ -60,9 +60,9 @@ export function screen(row){
  const parts=intentional.split(/[,;、，；]/).map(x=>x.trim()).filter(Boolean);
  if(parts.some(x=>animalExact.test(x)))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
  // Accept only a fully identified exact list, not one recognizable word among unknowns.
- if(intentional===n&&parts.length&&parts.every(exactPlantPart)){
+ if(parts.length&&parts.every(exactPlantPart)&&!/(?:may contain|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter)/i.test(intentional)){
   const issue=vvUntrustedFoodIssue(row.name,raw);
-  if(!issue)return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:[]};
+  if(!issue)return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:intentional!==n?['Precautionary cross-contact statement present; does not change vegan status.']:[]};
  }
  return current;
 }
