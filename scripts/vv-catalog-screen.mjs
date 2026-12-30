@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v7';
+export const VERSION=RULE_VERSION+'-catalog-v8';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -43,7 +43,7 @@ function exactPlantPart(part){
  for(let n=0;n<6;n++)s=s.replace(/^(?:us grown|u\.s\. grown|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze dried|dry roasted|roasted|raw|unsalted|whole|whole grain|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|unblanched|crushed|cut|steamed)\s+/i,'').trim();
  return exactPlant.has(s)||(/^\d+(?:[.,]\d+)?\s*%$/.test(s)?false:exactPlant.has(s.replace(/\s+\d+(?:[.,]\d+)?\s*%$/,'')));
 }
-const animalExact=/^(?:(?:fresh|frozen|raw|cooked|boneless|skinless|organic|free range|free-range)\s+)*(?:eggs?|duck|tilapia|guinea fowl|mackerel|duck breast|duck breasts|duck leg|duck legs|goose|goose breast|rabbit|rabbit meat|chicken breast|turkey breast|poultry|turkey|veal|beef|pork|lamb|venison|mutton|fish|salmon|tuna|cod|haddock|trout|shrimp|prawns?|lobster|crab|escalope de dinde|viande de dinde|viande de porc|viande de bœuf|viande de boeuf|viande de poulet|filet de poulet|filet de canard|magret de canard|pechuga de pato|pechuga de pollo|carne de cerdo|carne de res|carne de vacuno|hähnchenbrust|entenbrust|schweinefleisch|rindfleisch|putenbrust|petto di pollo|carne di maiale)(?:\s+\d+(?:[.,]\d+)?\s*%)?$/iu;
+const animalExact=/^(?:(?:fresh|frozen|raw|cooked|boneless|skinless|organic|free range|free-range)\s+)*(?:eggs?|duck|tilapia|guinea fowl|mackerel|halibut|pollock|hake|sole|flounder|plaice|sea bass|seabass|sea bream|seabream|snapper|grouper|swordfish|catfish|carp|perch|pike|sardine|sardines|anchovy|anchovies|herring|eel|monkfish|mahi mahi|barramundi|arctic char|sturgeon|caviar|roe|scallop|scallops|mussel|mussels|clam|clams|oyster|oysters|squid|octopus|cuttlefish|crayfish|langoustine|abalone|urchin|sea urchin|frog|frog legs|alligator|bison|buffalo|elk|boar|pheasant|quail|partridge|pigeon|squab|duck breast|duck breasts|duck leg|duck legs|goose|goose breast|rabbit|rabbit meat|chicken breast|turkey breast|poultry|turkey|veal|beef|pork|lamb|venison|mutton|fish|salmon|tuna|cod|haddock|trout|shrimp|prawns?|lobster|crab|escalope de dinde|viande de dinde|viande de porc|viande de bœuf|viande de boeuf|viande de poulet|filet de poulet|filet de canard|magret de canard|pechuga de pato|pechuga de pollo|carne de cerdo|carne de res|carne de vacuno|hähnchenbrust|entenbrust|schweinefleisch|rindfleisch|putenbrust|petto di pollo|carne di maiale)(?:\s+\d+(?:[.,]\d+)?\s*%)?$/iu;
 export function screen(row){
  const current=baseScreen(row);
  if(current.status!=='Needs Verification'||!current.reasons.includes('The ingredient text or language could not be reliably interpreted.'))return current;
