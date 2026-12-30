@@ -4615,6 +4615,56 @@ function vvPhotoEnhance(source){
  for(let i=0;i<d.length;i+=4){const y=Math.max(0,Math.min(255,Math.round((.299*d[i]+.587*d[i+1]+.114*d[i+2]-low)*gain)));d[i]=d[i+1]=d[i+2]=y;}
  ctx.putImageData(image,0,0);return canvas;
 }
+// Select the ingredient panel, not whichever text on the package happens to have
+// the highest OCR confidence. Retain explicit allergen declarations and boundaries.
+function vvPhotoIngredientDraft(raw){
+ const text=String(raw??"").replace(/\r/g,"\n").trim();
+ if(!text||text.length>15000)return {text:"",bounded:false,damaged:true};
+ // Drug and supplement panels require the existing complete-section screening.
+ if(/\b(?:supplement facts|drug facts|(?:other|inactive|active)\s+ingredients?)\b/i.test(text))return {text:text.slice(0,3500),bounded:false,damaged:true};
+ const heading=/\bingredients?\s*[:：–-]\s*/i.exec(text);
+ let selected=heading?text.slice(heading.index):text;
+ const boundary=/\b(?:nutrition facts|serving size|distributed\s+(?:by|for)|manufactured\s+(?:by|for)|directions\s*:|customer service|www\.)\b/i.exec(selected);
+ if(boundary){
+  const original=selected;
+  // Keep the actual terminal heading for the completeness check, but discard
+  // nutrient numbers, addresses, claims and directions following that heading.
+  selected=selected.slice(0,boundary.index).trimEnd();
+  const declared=[...original.slice(boundary.index).matchAll(/(?:^|[.;\n])\s*(contains\s*:\s*(?!less than|\d+%)[^.;\n]{1,180})/gi)].map(x=>x[1].trim());
+  const advisory=vvPublicAdvisory(original.slice(boundary.index));
+  if(declared.length)selected=selected.replace(/[.;\s]+$/,"")+". "+declared.join(". ")+".";
+  if(advisory)selected=selected.replace(/[.;\s]+$/,"")+". "+advisory+".";
+  selected=selected.replace(/[.;\s]+$/,"")+". "+boundary[0];
+ }
+ const bounded=!!heading&&vvSIHasBoundedLabel(selected);
+ const panel=parseIngredients(selected);
+ const chars=[...panel],letters=chars.filter(c=>/\p{L}/u.test(c)).length;
+ const noise=!panel||letters<3||letters/Math.max(1,chars.length)<.40||/[|_~^{}<>\uFFFD]/.test(panel)||/(?:\b[a-z]\b[ .-]*){3,}/i.test(panel)||/\b[a-z]*[^aeiouy\W\d_]{6,}[a-z]*\b/i.test(panel);
+ const damaged=noise||/\[\s*(?:unreadable|illegible|unknown)\s*\]|\.{3}|…|[,;]\s*$/i.test(panel)||((panel.match(/\(/g)||[]).length!==(panel.match(/\)/g)||[]).length);
+ return {text:noise?"":selected.trim().slice(0,3500),bounded,damaged};
+}
+function vvPhotoPickIngredient(readings){
+ const choices=readings.map(r=>({...r,...vvPhotoIngredientDraft(r.text),raw:r.text}));
+ const eligible=choices.filter(x=>x.text&&!x.damaged);
+ if(!eligible.length)return {text:"",confidence:0,needsReview:true};
+ const key=x=>clean(parseIngredients(x.text)).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()+"|"+vvMandatoryAnimalReasons(x.text).sort().join("|");
+ const score=x=>(x.bounded?45:0)+x.confidence*35+Math.min(20,parseIngredients(x.text).length/8)+(vvStandaloneAssessment(x.text,{reviewed:true}).status!=="Needs Verification"?15:0);
+ const best=eligible.slice().sort((a,b)=>score(b)-score(a))[0];
+ // Differing readable ingredient lists cannot silently approve either reading.
+ // Compare only the actual panel, rather than marketing/nutrition text.
+ const disagree=eligible.some(x=>x!==best&&x.confidence>=.75&&key(x)!==key(best));
+ const agree=eligible.some(x=>x!==best&&x.confidence>=.85&&best.confidence>=.85&&key(x)===key(best)&&x.family!==best.family);
+ return {...best,needsReview:!best.bounded||disagree||!agree||best.dewarped,confidence:best.confidence};
+}
+function vvPhotoPickPackage(readings){
+ const choices=readings.map(r=>({...r,query:vvPhotoPackageQuery(r)})).filter(r=>r.query);
+ if(!choices.length)return {text:"",confidence:0,needsReview:true};
+ const key=x=>vvPSCanonical(x.query).split(" ").filter(Boolean).sort().join(" ");
+ const best=choices.slice().sort((a,b)=>b.confidence-a.confidence)[0];
+ const disagree=choices.some(x=>x!==best&&key(x)!==key(best));
+ const confirmed=!disagree&&best.confidence>=.88&&choices.some(x=>x!==best&&x.family!==best.family&&x.confidence>=.88&&key(x)===key(best));
+ return {...best,needsReview:disagree,confirmed};
+}
 async function vvPhotoRecognizeOne(canvas,language,progress,validRun,ingredientMode=false){
  await vvPhotoLoadLibrary();if(!validRun())throw Error("Cancelled");
  let worker=null;
@@ -4622,49 +4672,55 @@ async function vvPhotoRecognizeOne(canvas,language,progress,validRun,ingredientM
   const init=Tesseract.createWorker(vvPhotoOCRLanguage(language),1,{logger:m=>{if(validRun()&&m.status==="recognizing text")progress("Reading photo… "+Math.round(Math.max(0,Math.min(1,Number(m.progress)||0))*100)+"%");}});
   try{worker=await vvPhotoDeadline(init,90000);}catch(error){void init.then(w=>w.terminate()).catch(()=>{});throw error;}
   if(!validRun())throw Error("Cancelled");
-  await worker.setParameters({tessedit_pageseg_mode:"11"});
-  const result=await vvPhotoDeadline(worker.recognize(canvas),90000);
-  const normalize=r=>{const text=String(r?.data?.text||"").trim(),confidence=Number(r?.data?.confidence);return {text,confidence:Number.isFinite(confidence)?Math.max(0,Math.min(100,confidence))/100:0};};
-  let best=normalize(result);
-  if(validRun()&&best.confidence<.65){
-   try{const rotated=vvPhotoRotateCanvas(canvas);const second=normalize(await vvPhotoDeadline(worker.recognize(rotated),30000));if(second.confidence>best.confidence)best=second;}catch{}
-  }
-  if(validRun()&&best.confidence<.8){
-   try{const enhanced=vvPhotoEnhance(canvas);if(enhanced){progress("Trying a contrast-enhanced reading…");const second=normalize(await vvPhotoDeadline(worker.recognize(enhanced),45000));if(second.text&&second.confidence>best.confidence&&second.text.length>=best.text.length*.7)best=second;}}catch{/* Keep the original reading for manual review. */}
-  }
-  if(ingredientMode===true&&validRun()){
-   let geo=null;try{geo=vvLabelGeometry(canvas);}catch{}
-   if(geo||!vvSIHasBoundedLabel(best.text)||best.confidence<.88){
-   let curved=null;
-   try{
-    curved=vvFlattenLabel(canvas,geo,1.04);
-    progress("Trying to straighten the curved label…");await worker.setParameters({tessedit_pageseg_mode:"6"});
-    const second=normalize(await vvPhotoDeadline(worker.recognize(curved),30000));
-    // A warped reading can improve an editable draft, never establish automatic completeness on its own.
-    if(second.text&&second.confidence>=.70){
-     const comparable=t=>clean(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
-     const differs=comparable(best.text)!==comparable(second.text);
-     if(second.text.length>=best.text.length*.75&&second.confidence>=best.confidence+.03)best={...second,dewarped:true};
-     else if(differs)best={...best,needsReview:true};
+  const readings=[],started=Date.now();
+  const pass=async(image,mode,family,dewarped=false)=>{
+   if(!validRun()||Date.now()-started>65000)return;
+   await worker.setParameters({tessedit_pageseg_mode:mode,preserve_interword_spaces:"1",user_defined_dpi:"300"});
+   const r=await vvPhotoDeadline(worker.recognize(image),Math.min(25000,Math.max(1000,65000-(Date.now()-started))));
+   const confidence=Number(r?.data?.confidence);
+   readings.push({text:String(r?.data?.text||"").trim(),confidence:Number.isFinite(confidence)?Math.max(0,Math.min(100,confidence))/100:0,family,dewarped});
+  };
+  const tryPass=async(image,mode,family,dewarped=false,temporary=false)=>{
+   try{await pass(image,mode,family,dewarped);}
+   catch(e){if(/timed out/i.test(String(e?.message)))throw e;}
+   finally{if(temporary&&image)image.width=image.height=1;}
+  };
+  const pick=()=>ingredientMode===true?vvPhotoPickIngredient(readings):vvPhotoPickPackage(readings);
+  try{
+   // Dense ingredient blocks and sparse front-package typography need different segmentation.
+   await tryPass(canvas,ingredientMode===true?"6":"11","original");
+   if(!validRun())throw Error("Cancelled");
+   const initial=pick();
+   if(!initial.text||initial.confidence<.80){
+    for(let quarter=1;quarter<=3;quarter++){
+     const rotated=vvPhotoRotateCanvas(canvas,quarter);
+     await tryPass(rotated,ingredientMode===true?"6":"11","rotation-"+quarter,false,true);
+     if(pick().text&&pick().confidence>=.85)break;
     }
-   }catch{}finally{if(curved)curved.width=curved.height=1;}
    }
-  }
-  if(ingredientMode==="package"&&validRun()){
-   try{
-    progress("Checking the product name and variety…");await worker.setParameters({tessedit_pageseg_mode:"6"});
-    const second=normalize(await vvPhotoDeadline(worker.recognize(canvas),30000));
-    const a=vvPhotoPackageQuery(best),b=vvPhotoPackageQuery(second);
-    const words=t=>vvPSCanonical(t).split(" ").filter(Boolean).sort().join(" ");
-    if(a&&b&&words(a)!==words(b))best={...best,needsReview:true};
-    else if(!a&&b&&second.confidence>=.88)best={...second,needsReview:true};
-    else if(a&&b&&second.confidence>best.confidence)best=second;
-   }catch{}
-  }
-  return best;
+   if(validRun()){
+    progress(ingredientMode===true?"Checking the ingredient panel…":"Checking product name and variety…");
+    const best=pick(),quarter=/^rotation-(\d)$/.exec(best.family||"")?.[1];
+    const oriented=quarter?vvPhotoRotateCanvas(canvas,Number(quarter)):canvas;
+    try{
+     await tryPass(oriented,ingredientMode===true?"11":"6","second");
+     if(validRun()&&pick().confidence<.86){
+      const enhanced=vvPhotoEnhance(oriented);
+      if(enhanced)await tryPass(enhanced,ingredientMode===true?"6":"11","contrast",false,true);
+     }
+     if(ingredientMode===true&&validRun()&&(!pick().bounded||pick().needsReview)){
+      let geo=null;try{geo=vvLabelGeometry(oriented);}catch{}
+      if(geo||!pick().bounded){
+       let curved=null;try{curved=vvFlattenLabel(oriented,geo,1.04);progress("Straightening the curved label…");await tryPass(curved,"6","curve",true,true);}finally{if(curved)curved.width=curved.height=1;}
+      }
+     }
+    }finally{if(oriented!==canvas)oriented.width=oriented.height=1;}
+   }
+  }catch(e){if(!validRun())throw e;if(!readings.length)throw e;}
+  return pick();
  }finally{if(worker)try{await worker.terminate();}catch{}}
 }
-function vvPhotoRotateCanvas(canvas){const rotated=document.createElement("canvas");rotated.width=canvas.height;rotated.height=canvas.width;const ctx=rotated.getContext("2d",{alpha:false});ctx.translate(rotated.width,0);ctx.rotate(Math.PI/2);ctx.drawImage(canvas,0,0);return rotated;}
+function vvPhotoRotateCanvas(canvas,quarter=1){const n=((quarter%4)+4)%4,rotated=document.createElement("canvas");rotated.width=n%2?canvas.height:canvas.width;rotated.height=n%2?canvas.width:canvas.height;const ctx=rotated.getContext("2d",{alpha:false});ctx.translate(rotated.width/2,rotated.height/2);ctx.rotate(n*Math.PI/2);ctx.drawImage(canvas,-canvas.width/2,-canvas.height/2);return rotated;}
 function vvPhotoThumbnail(canvas,remove,rotate){
  const item=document.createElement("div"),img=document.createElement("img");img.alt="Your label photo";img.src=canvas.toDataURL("image/jpeg",.65);
  const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent="Remove";button.onclick=remove;item.append(img,button);if(rotate){const turn=document.createElement("button");turn.type="button";turn.className="secondary";turn.textContent="Rotate 90°";turn.onclick=rotate;item.append(turn);}return item;
@@ -4700,12 +4756,13 @@ function vvSIHasBoundedLabel(raw){
 function vvSIAdvisories(raw,photoTexts=[]){
  const advisory=vvPublicAdvisory(raw,...photoTexts);const declarations=[raw,...photoTexts].flatMap(x=>{const m=/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(x));return m?["Contains: "+m[1].trim()]:[]});return [...new Set([advisory,...declarations].filter(Boolean))].join(" | ");
 }
-function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0,photoTexts=[],autoComplete=false}={}){
+function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0,photoTexts=[],autoComplete=false,conflicting=false}={}){
  raw=String(raw??"").trim();
  const pending=reason=>({status:"Needs Verification",explanation:reason,ambiguityWarnings:[],warnings:vvSIAdvisories(raw,photoTexts)});
  if(!raw)return pending("No readable ingredient list yet. Take a clearer photo or enter the label.");
  if(raw.length>3500)return pending("The label text is too long to screen reliably. Remove unrelated package text.");
  if(!reviewed&&confidence<.8)return pending("The photo could not be read reliably. Check the text or take a clearer photo.");
+ if(!reviewed&&conflicting)return pending("The photo readings did not establish a complete, consistent list. Compare the draft with the package.");
  const nonFood=['petfood','cosmetics','household'].includes(category);
  const sources=[raw,...photoTexts];
  for(const source of sources){
@@ -4729,7 +4786,7 @@ function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0
 function vvSIShowResult(){
  const raw=$("vvSIText").value,reviewed=$("vvSIComplete").checked;
  const edited=raw!==vvSITextSnapshot;
- const r=vvStandaloneAssessment(raw,{category:$("vvSICategory").value,reviewed,confidence:edited?0:vvSICurrentConfidence,photoTexts:edited?[]:vvSIShots.map(x=>x.text),autoComplete:!edited&&vvSIAutoComplete});
+ const r=vvStandaloneAssessment(raw,{category:$("vvSICategory").value,reviewed,confidence:edited?0:vvSICurrentConfidence,photoTexts:edited?[]:vvSIShots.map(x=>x.text),autoComplete:!edited&&vvSIAutoComplete,conflicting:!edited&&vvSIShots.some(x=>x.needsReview)});
  const result=$("vvSIResult");result.hidden=!raw.trim()&&!vvSIShots.length;result.textContent=r.status+" — "+(r.status==="Not Vegan"&&r.reasons?.length?r.reasons.join(", "):r.explanation);
  if(r.status==="Vegan"&&!reviewed)result.textContent+=" (Automatic photo screening — confirm the text matches the package.)";
  result.style.color=r.status==="Vegan"?"#11612c":r.status==="Not Vegan"?"#a11c22":"#694b0b";
@@ -4758,7 +4815,7 @@ function vvSIClearAll(){
 }
 function vvPhotoPackageQuery(result){
  const raw=String(result?.text||"").trim();if(!raw||result.confidence<.80||result.needsReview)return "";
- const lines=raw.split(/\n/).map(x=>x.trim()).filter(x=>x.length>0&&!/^(?:net\s*(?:wt|weight)|nutrition facts|serving size|ingredients?\s*:|\d+(?:\.\d+)?\s*(?:g|mg|oz|ml|kg|lb)\s*(?:protein|fiber|fibre|net carbs|per serving)?\s*$|\d+\s*%\s*(?:plant[ -]based|vegan|organic)\s*$|(?:high protein|gluten[ -]free|plant[ -]based|vegan|non[ -]gmo)\s*$)/i.test(x));
+ const lines=raw.split(/\n/).map(x=>x.trim()).filter(x=>x.length>0&&!/^(?:net\s*(?:wt\.?|weight)\b.*|nutrition facts\b.*|serving size\b.*|ingredients?\s*:.*|\d+(?:\.\d+)?\s*(?:g|mg|oz|ml|kg|lb)\s*(?:(?:of\s+)?(?:protein|fiber|fibre|net carbs|per serving)(?:\s+per serving)?)?\s*$|\d+\s*%\s*(?:plant[ -]based|vegan|organic)\s*$|(?:high protein|gluten[ -]free|plant[ -]based|vegan|non[ -]gmo)\s*$)/i.test(x));
  const good=lines.filter(x=>{const chars=[...x],letters=chars.filter(c=>/\p{L}/u.test(c)).length;return letters>=3&&letters/chars.length>=.60&&!/[|_~^{}<>\[\]\\]/.test(x)&&!/(?:\b\p{L}\b[ .-]*){3,}/u.test(x)&&!/(?:([a-z])\1{3,}|\b[^aeiouy\W\d_]{6,}\b)/i.test(x);});
  if(!good.length||good.length!==lines.length||good.length>6)return "";
  const candidate=good.join(" ").replace(/\s+/g," ").trim();
@@ -4774,6 +4831,7 @@ async function vvPhotoReadFile(file){
   $("vvPhotoText").value=result.confidence>=.65?result.text:"";
   const candidate=vvPhotoPackageQuery(result);$("vvPhotoQuery").value=candidate;
   $("vvPhotoStatus").textContent=candidate?"Check the exact brand, product name and variety before searching. Results are name matches, not confirmation of the pictured variant.":"Package text could not be read reliably or two readings disagreed. Try a closer, upright photo or enter the exact product name and variety, including the shape/flavor.";
+  if(candidate&&result.confirmed&&vvPSCanonical(candidate).split(" ").filter(Boolean).length>=3){$("vvPhotoStatus").textContent="Two readings agree. Searching the catalog for the visible name and variety…";$("vvPSQuery").value=candidate;void vvPSSearch();}
  }catch(e){if(valid())$("vvPhotoStatus").textContent=String(e?.message||"Photo could not be read. Enter the product name.");}
  finally{if(valid()){vvPhotoBusy=false;for(const id of ["vvPhotoCamera","vvPhotoUpload","vvPhotoLanguage","vvPhotoSearch"])$(id).disabled=false;}}
 }
