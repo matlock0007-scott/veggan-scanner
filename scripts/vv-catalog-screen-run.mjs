@@ -50,11 +50,25 @@ const TESTS=[
  ['Cheesecake','Cashews, cheese (cashew), eggs, sugar','Not Vegan'],
  ['Coconut milk','Coconut-milk, water, milk','Not Vegan'],
  ['Rice flour','Rice flour, salt; Contains: soy; Contains: eggs.','Not Vegan'],
- ['Rice flour','Rice flour, salt. May contain soy. Contains: no milk.','Vegan']
+ ['Rice flour','Rice flour, salt. May contain soy. Contains: no milk.','Vegan'],
+ ['Cannelloni','Superior quality durum _wheat_ semolina. May contain traces of eggs, soybeans and mustard.','Vegan'],
+ ['Honey','Honning','Not Vegan'],
+ ['Fish','Merluza y agua.','Not Vegan'],
+ ['Bison','BISON SIRLOIN.','Not Vegan'],
+ ['Beans','Rajma','Vegan'],
+ ['Organic mango chunks','Organic mangos.','Vegan'],
+ ['Chips','68% Aardappelen, 31% zonnebloemolie, zout','Vegan'],
+ ['Placeholder','undefined','Needs Verification'],
+ ['No label','No visible en la imagen','Needs Verification'],
+ ['Unknown food','Oatmeal, unidentified powder','Needs Verification'],
+ ['Wine','Contains sulphites','Needs Verification'],
+ ['Pasta','Superior quality durum _wheat_ semolina. May contain traces of eggs. Contains: milk.','Not Vegan'],
+ ['Pasta','Superior quality durum _wheat_ semolina. May contain traces of eggs. Contient: honning.','Needs Verification']
 ];
-for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want);
+for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want, name+' — '+ingredients);
 assert.ok(screen({name:'Drink',ingredients:'Water, vitamin D3'}).warnings.length);
 assert.ok(screen({name:'Oat milk',ingredients:'Oats, water. May contain milk'}).warnings.length);
+assert.ok(screen({name:'Cannelloni',ingredients:'Superior quality durum _wheat_ semolina. May contain traces of eggs, soybeans and mustard.'}).warnings.length);
 if(process.argv.includes('--test')){
  const app=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const marker=app.match(/const vvCurrentCatalogScreenVersion='([^']+)';/);
@@ -85,9 +99,9 @@ const limit=3000;
 const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 // Old decisions are unchanged unless the exact new ingredient-context rules may apply.
 const AFFECTED='non[ -]dairy|dairy[ -]free|milk[ -]free|(sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)[[:space:]]+seed[[:space:]]+butter|just[[:space:]]+egg';
-const DECLARATION_AFFECTED='contains[[:space:]]*[: ]|(almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](milk|cream|creamer|cheese|butter|yogurt|yoghurt)';
+const DECLARATION_AFFECTED='(contient|contiene|enthält|inneholder|innehåller|bevat)[[:space:]]*[:：]|contains[[:space:]]*[: ]|(almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](milk|cream|creamer|cheese|butter|yogurt|yoghurt)';
 const REVERSE_AFFECTED='(milk|cream[ -]cheese|sour[ -]cream|ice[ -]cream|cream|creamer|cheese|butter|yogurt|yoghurt)[[:space:]]*[(]';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}),false))))`;
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(((t.screen_version='51629d162e4cdfaf-catalog-v8' AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).',/statement timeout/i.test(p.stderr||'')?'statement timeout':/lock timeout/i.test(p.stderr||'')?'lock timeout':/safety threshold/i.test(p.stderr||'')?'storage safety threshold':'other SQL error');throw Error('Database step failed, exit '+p.status);}
