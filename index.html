@@ -3025,6 +3025,35 @@ $('startCamera').onclick=async()=>{
   }
   if(scanner!==owner||recognized)return;
   vvReadAmazonFrame(owner,opts,onCode,()=>recognized);
+  // Independent native Code 128 fallback; never changes the live decoder or camera.
+  if(typeof window.BarcodeDetector==='function'){
+   void (async()=>{
+    try{
+     const supported=await window.BarcodeDetector.getSupportedFormats();
+     if(!supported.includes('code_128'))return;
+     const detector=new window.BarcodeDetector({formats:['code_128']});
+     const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+     if(!ctx)return;
+     const active=()=>scanner===owner&&!recognized;
+     async function tick(){
+      if(!active())return;
+      try{
+       const video=$('reader').querySelector('video');
+       if(video?.readyState>=2&&video.videoWidth&&video.videoHeight&&!document.hidden){
+        const w=video.videoWidth,h=video.videoHeight,cw=Math.round(w*.88),ch=Math.round(h*.55);
+        canvas.width=cw;canvas.height=ch;
+        ctx.drawImage(video,(w-cw)/2,(h-ch)/2,cw,ch,0,0,cw,ch);
+        const hits=await detector.detect(canvas);
+        const codes=[...new Set(hits.map(x=>x.rawValue).filter(x=>vvAmazonLabel(x)))];
+        if(active()&&codes.length===1){await onCode(codes[0]);}
+       }
+      }catch{}
+      if(active())setTimeout(tick,850);
+     }
+     if(active())setTimeout(tick,500);
+    }catch{}
+   })();
+  }
   $('cameraNotice').textContent='Point the rear camera at the barcode. Hold steady and move slightly closer or farther until it reads.';
   // Recenter after the live camera preview has established its height.
   requestAnimationFrame(()=>{if(scanner && $('cameraBox').style.display!=='none')$('reader').scrollIntoView({behavior:'smooth',block:'center'});});
