@@ -3455,6 +3455,27 @@ function enhancedImage(source,mode){
  }
  g.putImageData(d,0,0);return c;
 }
+// Photo-only cleanup. Never use these heuristics on stored ingredient lists.
+function vvOCRTrimPackageText(raw){
+ const text=String(raw??'').replace(/\r/g,'\n').trim();
+ // Hard section headings can appear on the same OCR line. Softer packaging
+ // copy must start a separate line/sentence and never proves completeness.
+ const hard=/\b(?:nutrition\s+facts|serving\s+size|(?:proudly\s+)?d[i1l]str[i1l]but(?:ed|ion)\s+(?:by|for)|manufactur(?:ed|er)\s+(?:by|for)|directions\s*:|customer\s+service|www\.|https?:\/\/)/gi;
+ const soft=/(?:^|[.\n;])\s*(net\s+(?:wt\.?|weight|contents?)\s*[:.]?\s*\d|(?:keep|must be kept)\s+(?:refrigerated|frozen)|refrigerate\s+after\s+opening|shake\s+well|(?:please\s+)?recycle\b|(?:bottled|packed|packaged)\s+(?:by|for|in)\b|store\s+in\s+(?:a\s+)?cool\b|best\s+(?:before|by)\b|use\s+by\b|certified\s+organic\s+by\b|product\s+of\b|sealed\s+for\s+your\s+protection\b|for\s+(?:questions|more\s+information)\b|scan\s+me\b)/gi;
+ const atTop=i=>{let stack=[];const pairs={'(':')','[':']','{':'}','（':'）','【':'】'};for(const c of text.slice(0,i)){if(pairs[c])stack.push(pairs[c]);else if(stack.at(-1)===c)stack.pop();}return !stack.length;};
+ const matches=[...text.matchAll(hard)].map(m=>({index:m.index,heading:m[0],hard:true})).concat([...text.matchAll(soft)].map(m=>({index:m.index+m[0].indexOf(m[1]),heading:m[1],hard:false}))).filter(m=>atTop(m.index)).sort((a,b)=>a.index-b.index);
+ const boundary=matches[0];
+ if(!boundary)return {text,boundary:null,soft:false};
+ const head=text.slice(0,boundary.index).trimEnd(),tail=text.slice(boundary.index);
+ // Keep complete explicit allergy statements, even when printed below the
+ // nutrition panel. Do not copy the surrounding address/marketing text.
+ const statements=[...tail.matchAll(/(?:^|[.;\n])\s*((?:contains\s*:(?!\s*(?:less than\b|\d+(?:[.,]\d+)?\s*%))\s*|may\s+(?:also\s+)?contain\b\s*:?|(?:made|manufactured|processed|packaged|produced)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant)\b)[^.;\n]{1,180})/gi)].map(m=>m[1].trim());
+ // If the last visible ingredient ends in a separator or there is no
+ // ingredient text, hold the result instead of treating the cut as complete.
+ const continuation=tail.split(/\n/).slice(1).some(line=>/^\s*(?:[,;]|(?:and|or)\s+|(?:milk|whey|egg(?:s)?|gelatin|honey|lard|butter|water|salt|sugar|flour|rice|oats?|oil|yeast)\s*(?:[,;]|$))/i.test(line));
+ const incomplete=!head||/[,;:\-]\s*$/.test(head)||continuation;
+ return {text:head+(statements.length?(head?'\n':'')+statements.join('\n'):''),boundary:boundary.heading,soft:!boundary.hard||incomplete};
+}
 function extractIngredientOCR(raw,selected){
  const original=String(raw||'').replace(/\r/g,'\n');
  const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\s*[:\-]?\s*/i.exec(original);
@@ -3692,12 +3713,15 @@ function vvOcrDamaged(text){
 }
 function vvOcrCandidate(data,selected,pass){
  const raw=String(data?.text||''),confidence=Number(data?.confidence)||0;
- const heading=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\b/i.test(raw);
- let original=repairLabelOCR(extractIngredientOCR(raw,selected));
+ const headingMatch=/\b(?:other\s+|inactive\s+|active\s+)?ingr\s*edients?\b/i.exec(raw),heading=!!headingMatch;
+ const special=/\b(?:supplement facts|drug facts|(?:other|inactive|active)\s+ingredients?)\b/i.test(raw);
+ const cleanup=special?{text:raw,soft:false}:vvOCRTrimPackageText(heading?raw.slice(headingMatch.index):raw);
+ const label=cleanup.text;
+ let original=repairLabelOCR(extractIngredientOCR(label,selected));
  // A photo that contains a Supplement Facts or active/inactive ingredient panel must retain both sections, not just its excipients.
  if(/\bsupplement\s+facts\b/i.test(raw)||/^\s*other\s+ingredients?\s*[:：]/i.test(raw)||/\bactive\s+ingredients?\b/i.test(raw)&&/\binactive\s+ingredients?\b/i.test(raw))original=clean(raw).slice(0,3500);
- const mandatory=/\bcontains\s*:\s*(?!less than|\d+%)([^.;\n]{1,180})/i.exec(vvBeforeAdvisory(raw));
- const advisory=vvPublicAdvisory(raw);
+ const mandatory=/\bcontains\s*:\s*(?!less than|\d+%)([^.;\n]{1,180})/i.exec(vvBeforeAdvisory(label));
+ const advisory=vvPublicAdvisory(label);
  if(original&&mandatory&&!/\bcontains\s*:/i.test(original))original=original.replace(/\.$/,'')+'. Contains: '+mandatory[1].trim();
  if(original&&advisory&&!vvPublicAdvisory(original))original=original.replace(/\.$/,'')+'. '+advisory.slice(0,250);
 
@@ -3710,7 +3734,7 @@ function vvOcrCandidate(data,selected,pass){
  const q=ocrQuality(draft,confidence);
  const lines=raw.split(/\n/).filter(l=>/[a-z]{2,}/i.test(l)).length;
  const badWords=(Array.isArray(data?.words)?data.words:[]).filter(w=>/[a-z]{2}/i.test(w.text||'')&&Number(w.confidence)<55&&key.includes(w.text.toLowerCase().replace(/[,.;]+$/,''))).length;
- const damaged=original!==draft||/^\s*other\s+ingredients?\s*[:：]/i.test(raw)||vvOcrDamaged(parseIngredients(draft))||!quality(parseIngredients(draft))||draft.length>=3500||/\bsupplement\s+facts\b/i.test(raw)&&!/\bother\s+ingredients?\s*[:：]/i.test(raw);
+ const damaged=cleanup.soft||original!==draft||/^\s*other\s+ingredients?\s*[:：]/i.test(raw)||vvOcrDamaged(parseIngredients(draft))||!quality(parseIngredients(draft))||draft.length>=3500||/\bsupplement\s+facts\b/i.test(raw)&&!/\bother\s+ingredients?\s*[:：]/i.test(raw);
  const missing=pass.lines>0&&lines<pass.lines;
  const safe=pass.family!=='edges'&&!damaged&&!missing&&!badWords&&q.reliable&&confidence>=84;
  const noise=(draft.match(/[|_=“”©®~@]/g)||[]).length;
@@ -4742,20 +4766,14 @@ function vvPhotoIngredientDraft(raw){
  // Drug and supplement panels require the existing complete-section screening.
  if(/\b(?:supplement facts|drug facts|(?:other|inactive|active)\s+ingredients?)\b/i.test(text))return {text:text.slice(0,3500),bounded:false,damaged:true};
  const heading=/\bingredients?\s*[:：–-]\s*/i.exec(text);
- let selected=heading?text.slice(heading.index):text;
- const boundary=/\b(?:nutrition facts|serving size|distributed\s+(?:by|for)|manufactured\s+(?:by|for)|directions\s*:|customer service|www\.)\b/i.exec(selected);
- if(boundary){
-  const original=selected;
-  // Keep the actual terminal heading for the completeness check, but discard
-  // nutrient numbers, addresses, claims and directions following that heading.
-  selected=selected.slice(0,boundary.index).trimEnd();
-  const declared=[...original.slice(boundary.index).matchAll(/(?:^|[.;\n])\s*(contains\s*:\s*(?!less than|\d+%)[^.;\n]{1,180})/gi)].map(x=>x[1].trim());
-  const advisory=vvPublicAdvisory(original.slice(boundary.index));
-  if(declared.length)selected=selected.replace(/[.;\s]+$/,"")+". "+declared.join(". ")+".";
-  if(advisory)selected=selected.replace(/[.;\s]+$/,"")+". "+advisory+".";
-  selected=selected.replace(/[.;\s]+$/,"")+". "+boundary[0];
- }
- const bounded=!!heading&&vvSIHasBoundedLabel(selected);
+ const cleanup=vvOCRTrimPackageText(heading?text.slice(heading.index):text);
+ let selected=cleanup.text;
+ // Normalize the heading punctuation for the existing parser; do not change
+ // the ingredient names, punctuation inside the list, or allergen statements.
+ if(heading)selected=selected.replace(/^ingredients?\s*[:：–-]\s*/i,"Ingredients: ");
+ // A separate hard section or a distinct allergen statement may establish a
+ // boundary. New packaging-only boundaries always require human review.
+ const bounded=!!heading&&!cleanup.soft&&vvSIHasBoundedLabel(selected+(cleanup.boundary?"\n"+cleanup.boundary:""));
  const panel=parseIngredients(selected);
  const chars=[...panel],letters=chars.filter(c=>/\p{L}/u.test(c)).length;
  const noise=!panel||letters<3||letters/Math.max(1,chars.length)<.40||/[|_~^{}<>\uFFFD]/.test(panel)||/(?:\b[a-z]\b[ .-]*){3,}/i.test(panel)||/\b[a-z]*[^aeiouy\W\d_]{6,}[a-z]*\b/i.test(panel);
@@ -4772,7 +4790,7 @@ function vvPhotoPickIngredient(readings){
  // Differing readable ingredient lists cannot silently approve either reading.
  // Compare only the actual panel, rather than marketing/nutrition text.
  const disagree=eligible.some(x=>x!==best&&x.confidence>=.75&&key(x)!==key(best));
- const agree=eligible.some(x=>x!==best&&x.confidence>=.85&&best.confidence>=.85&&key(x)===key(best)&&x.family!==best.family);
+ const agree=eligible.some(x=>x!==best&&x.bounded&&best.bounded&&x.confidence>=.85&&best.confidence>=.85&&key(x)===key(best)&&x.family!==best.family);
  return {...best,needsReview:!best.bounded||disagree||!agree||best.dewarped,confidence:best.confidence};
 }
 function vvPhotoPickPackage(readings){
@@ -4866,7 +4884,7 @@ function vvSICombine(){
  $("vvSIText").value=combined;$("vvSIComplete").checked=false;vvSITextSnapshot=combined;
  vvSICurrentConfidence=vvSIShots.length?Math.min(...vvSIShots.map(x=>x.confidence||0)):0;
  // A heading or OCR confidence alone does not prove the whole label was captured.
- vvSIAutoComplete=vvSIShots.length===1&&!vvSIShots[0].dewarped&&!vvSIShots[0].needsReview&&vvSICurrentConfidence>=.90&&vvSIHasBoundedLabel(combined);
+ vvSIAutoComplete=vvSIShots.length===1&&!vvSIShots[0].dewarped&&!vvSIShots[0].needsReview&&vvSICurrentConfidence>=.90&&(vvSIShots[0].bounded===true||vvSIHasBoundedLabel(combined));
  vvSIRenderShots();vvSIShowResult();
 }
 function vvSIHasBoundedLabel(raw){
@@ -4875,7 +4893,7 @@ function vvSIHasBoundedLabel(raw){
 function vvSIAdvisories(raw,photoTexts=[]){
  const advisory=vvPublicAdvisory(raw,...photoTexts);const declarations=[raw,...photoTexts].flatMap(x=>{const m=/\bcontains\s*:\s*([^.;\n]+)/i.exec(vvBeforeAdvisory(x));return m?["Contains: "+m[1].trim()]:[]});return [...new Set([advisory,...declarations].filter(Boolean))].join(" | ");
 }
-function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0,photoTexts=[],autoComplete=false,conflicting=false}={}){
+function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0,photoTexts=[],autoComplete=false,photoBounded=false,conflicting=false}={}){
  raw=String(raw??"").trim();
  const pending=reason=>({status:"Needs Verification",explanation:reason,ambiguityWarnings:[],warnings:vvSIAdvisories(raw,photoTexts)});
  if(!raw)return pending("No readable ingredient list yet. Take a clearer photo or enter the label.");
@@ -4889,7 +4907,7 @@ function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0
   const result=nonFood?vvNonFoodResult(source,{_vvType:category}):(declared&&classify(declared[1]).status==="Not Vegan"?classify(declared[1]):classify(source));
   if(result.status==="Not Vegan")return {...result,warnings:vvSIAdvisories(raw,photoTexts),ambiguityWarnings:[]};
  }
- if(!reviewed&&!(autoComplete&&confidence>=.90&&category==="food"&&vvSIHasBoundedLabel(raw)))return pending("Check that the entire ingredient list was captured and correct the recognized text. Add overlapping photos if needed.");
+ if(!reviewed&&!(autoComplete&&confidence>=.90&&category==="food"&&(photoBounded||vvSIHasBoundedLabel(raw))))return pending("Check that the entire ingredient list was captured and correct the recognized text. Add overlapping photos if needed.");
  const t=parseIngredients(raw),nativeParts=t.replace(/^\s*(?:ingrédients|zutaten|ingredientes|ingredienti|成分|原材料名|配料)\s*[:：]\s*/i,"").replace(/[。.;；]+$/,"").split(/[,;、，；]/).map(x=>x.trim().toLowerCase()).filter(Boolean);
  const translated=nativeParts.length>0&&nativeParts.every(s=>vvSimpleLabelTerms.has(s));
  if((!quality(t)&&!translated)||/\[\s*(?:unreadable|illegible|unknown)\s*\]|\.\.\.|…|[,;]\s*$/i.test(raw))return pending("The ingredient list is incomplete or unreadable.");
@@ -4905,7 +4923,7 @@ function vvStandaloneAssessment(raw,{category="food",reviewed=false,confidence=0
 function vvSIShowResult(){
  const raw=$("vvSIText").value,reviewed=$("vvSIComplete").checked;
  const edited=raw!==vvSITextSnapshot;
- const r=vvStandaloneAssessment(raw,{category:$("vvSICategory").value,reviewed,confidence:edited?0:vvSICurrentConfidence,photoTexts:edited?[]:vvSIShots.map(x=>x.text),autoComplete:!edited&&vvSIAutoComplete,conflicting:!edited&&vvSIShots.some(x=>x.needsReview)});
+ const r=vvStandaloneAssessment(raw,{category:$("vvSICategory").value,reviewed,confidence:edited?0:vvSICurrentConfidence,photoTexts:edited?[]:vvSIShots.map(x=>x.text),autoComplete:!edited&&vvSIAutoComplete,photoBounded:!edited&&vvSIShots.length===1&&vvSIShots[0].bounded===true,conflicting:!edited&&vvSIShots.some(x=>x.needsReview)});
  const result=$("vvSIResult");result.hidden=!raw.trim()&&!vvSIShots.length;result.textContent=r.status+" — "+(r.status==="Not Vegan"&&r.reasons?.length?r.reasons.join(", "):r.explanation);
  if(r.status==="Vegan"&&!reviewed)result.textContent+=" (Automatic photo screening — confirm the text matches the package.)";
  result.style.color=r.status==="Vegan"?"#11612c":r.status==="Not Vegan"?"#a11c22":"#694b0b";
