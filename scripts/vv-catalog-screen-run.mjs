@@ -29,6 +29,17 @@ const TESTS=[
  ['Rice flour','Rice flour, salt. Contains: soy. Contains: milk.','Not Vegan'],
  ['Rice flour','Rice flour, salt. Contains: soy, may contain milk.','Vegan'],
  ['Coconut milk','Coconut-milk, water','Vegan'],
+ ['Drink','Water, milk (almond), salt','Vegan'],
+ ['Drink','Ingredients: water, milk (oat), salt','Vegan'],
+ ['Cheesecake','Cashews, cheese (cashew), sugar, wheat flour','Vegan'],
+ ['Cheesecake','Cashews, sour cream (cashew), sugar, wheat flour','Vegan'],
+ ['Cheesecake','Cashews, sugar, coconut cream, wheat flour','Vegan'],
+ ['Cheesecake','Cream cheese, sugar, eggs, wheat flour','Not Vegan'],
+ ['Drink','Water, milk (almond, whey), salt','Not Vegan'],
+ ['Drink','Water, milk (almond), whey, salt','Not Vegan'],
+ ['Drink','Water, cow milk (almond), salt','Not Vegan'],
+ ['Drink','Water, milk (almond). Contains: milk','Not Vegan'],
+ ['Cheesecake','Cashews, cheese (cashew), eggs, sugar','Not Vegan'],
  ['Coconut milk','Coconut-milk, water, milk','Not Vegan'],
  ['Rice flour','Rice flour, salt; Contains: soy; Contains: eggs.','Not Vegan'],
  ['Rice flour','Rice flour, salt. May contain soy. Contains: no milk.','Vegan']
@@ -45,7 +56,8 @@ const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 // Old decisions are unchanged unless the exact new ingredient-context rules may apply.
 const AFFECTED='non[ -]dairy|dairy[ -]free|milk[ -]free|(sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)[[:space:]]+seed[[:space:]]+butter|just[[:space:]]+egg';
 const DECLARATION_AFFECTED='contains[[:space:]]*[: ]|(almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](milk|cream|creamer|cheese|butter|yogurt|yoghurt)';
-const STALE=`(t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}),false))`;
+const REVERSE_AFFECTED='(milk|cream[ -]cheese|sour[ -]cream|ice[ -]cream|cream|creamer|cheese|butter|yogurt|yoghurt)[[:space:]]*[(]';
+const STALE=`(t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce((t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}),false))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).',/statement timeout/i.test(p.stderr||'')?'statement timeout':/lock timeout/i.test(p.stderr||'')?'lock timeout':/safety threshold/i.test(p.stderr||'')?'storage safety threshold':'other SQL error');throw Error('Database step failed, exit '+p.status);}
