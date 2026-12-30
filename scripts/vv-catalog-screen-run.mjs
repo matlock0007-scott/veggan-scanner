@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["HORMEL, ALWAYS TENDER, EXTRA LEAN PORK CENTER CUT LOIN FILET, HONEY MUSTARD","**SOLUTION INGREDIENTS: WATER, HONEY MUSTARD MARINADE (WATER, HONEY, SPICES, BROWN SUGAR, VINEGAR, MUSTARD, HIGH FRUCTOSE CORN SYRUP, SALT, CORN SYRUP VINEGAR, WINE, APPLE CIDER VINEGAR, CONCENTRATED LEMON JUICE, CITRIC ACID), POTASSIUM LACTATE, SUGAR, PARTIALLY HYDROGENATED SOYBEAN OIL, SODIUM PHOSPHATES, SODIUM BICARBONATE, SALT, SODIUM DIACETATE. ***SAUCE INGREDIENTS: WATER, CORN STARCH, XANTHAN GUM, GLUTEN FREE.","Not Vegan"],
+ ["PRE-CUT CHICKEN BREAST CHUNKS WITH RIB MEAT","BROTH INGREDIENTS: WATER, DEHYDRATED CHICKEN BROTH. SOLUTION INGREDIENTS: WATER, SALT, SODIUM PHOSPHATES.","Not Vegan"],
+ ["EAT WELL EMBRACE LIFE, ZESTY SRIRACHA CARROT HUMMUS WITH CRACKERS","CARROT HUMMUS INGREDIENTS: NON-GMO WHITE BEANS, CARROTS, FAT FREE PASTEURIZED MILK WITH LIVE & ACTIVE CULTURES, HONEY, SOYBEAN AND/OR CANOLA AND/OR OLIVE OIL, TAHINI(GROUND SESAME), WATER, DIJON MUSTARD (MUSTARD SEEDS, WATER, VINEGAR, SALT, CITRIC ACID, POTASSIUM METABISULFITE), SRIRACHA SAUCE (CHILI, SUGAR, SALT, GARLIC, VINEGAR, POTASSIUM SORBATE, SODIUM BISULPHATE & XANTHAN GUM), SALT, GARLIC, SPICES, CITRIC ACID, XANTHAN GUM, POTASSIUM SORBATE TO MAINTAIN FRESHNESS., CRACKER INGREDIENTS: UNBLEACHED WHEAT FLOUR, FILTERED WATER, SESAME SEEDS, ORGANIC CANE JUICE, SUNFLOWER OIL, BARLEY FLAKES, DURUM SEMOLINA, SEA SALT, POPPY SEEDS.","Not Vegan"],
+ ["ROASTED & SALTED CASHEWS AND CHOCOLATE COVERED CASHEWS, ROASTED & SALTED, CHOCOLATE","CHOCOLATE COVERED CASHEWS INGREDIENTS: CHOCOLATE COVERED CASHEWS (MILK CHOCOLATE [SUGAR, COCOA BUTTER, MILK, CHOCOLATE LIQUOR, SOY LECITHIN (AN EMULSIFIER), VANILLA], CASHEWS, GUM ARABIC, CORN SYRUP, SUGAR, CERTIFIED CONFECTIONER'S GLAZE [FOOD GRADE LAC RESIN])., ROASTED & SALTED CASHEWS INGREDIENTS: CASHEWS, VEGETABLE OIL (PEANUT, COTTONSEED, SOYBEAN AND/OR SUNFLOWER SEED), SEA SALT.","Not Vegan"],
  ['Grilled veggies zucchini','Grilled zucchini.','Needs Verification'],
  ["Sonnenblumen Kernbrot","_Roggenvollkornschrot_, Wasser, Sonnenblumenkerne, _Roggenvollkornmehl_, Speisesalz, _Gerstenmalzextrakt_, Zuckerrübensirup, Hefe.","Vegan"],
  ["Hafer-Drink+Calcium","Trinkwasser, Hafervollkorn (11 %), Sonnenblumenöl, Meerestotalge, Meersalz","Vegan"],
@@ -132,6 +136,30 @@ const tables=['vv_bulk_off','vv_bulk_usda','vv_alternative_catalog'];
 const hash=(table,alias='t')=>`md5(jsonb_build_array(${['code','country','name','brand','category','ingredients','url',...(table==='vv_alternative_catalog'?[]:['product_type','label_language','source_date'])].map(c=>alias+'.'+c).join(',')})::text)`;
 const sizeGuard="DO $$ BEGIN IF pg_database_size(current_database())>=4.5*1024*1024*1024 THEN RAISE EXCEPTION 'Catalog screening safety threshold reached'; END IF; END $$;";
 const fields="code text,country text,hash text,status text,reasons jsonb,warnings jsonb";
+// Reconcile reviewed exact-GTIN component-only labels before screening; do not infer on unmatched formulations.
+// The original partial component and the USDA evidence URL remain in reasons for traceability.
+const componentRepairs=sql(`BEGIN; SET LOCAL lock_timeout='1s'; SET LOCAL statement_timeout='90s'; ${sizeGuard}
+WITH reviewed(code,country,off_name,off_brand,partial_label,usda_name,usda_brand,full_label,evidence_url) AS (VALUES ('00208293912066','en:united-states','Hormel, always tender, extra lean pork center cut loin filet, honey mustard','Hormel','water, corn starch, xanthan gum, gluten free.','HORMEL, ALWAYS TENDER, EXTRA LEAN PORK CENTER CUT LOIN FILET, HONEY MUSTARD','HORMEL','**SOLUTION INGREDIENTS: WATER, HONEY MUSTARD MARINADE (WATER, HONEY, SPICES, BROWN SUGAR, VINEGAR, MUSTARD, HIGH FRUCTOSE CORN SYRUP, SALT, CORN SYRUP VINEGAR, WINE, APPLE CIDER VINEGAR, CONCENTRATED LEMON JUICE, CITRIC ACID), POTASSIUM LACTATE, SUGAR, PARTIALLY HYDROGENATED SOYBEAN OIL, SODIUM PHOSPHATES, SODIUM BICARBONATE, SALT, SODIUM DIACETATE. ***SAUCE INGREDIENTS: WATER, CORN STARCH, XANTHAN GUM, GLUTEN FREE.','https://fdc.nal.usda.gov/food-details/361455/nutrients'),
+('00713733496582','en:united-states','Pre-Cut Chicken Breast Chunks With Rib Meat','Meijer','water, salt, sodium phosphates.','PRE-CUT CHICKEN BREAST CHUNKS WITH RIB MEAT','MEIJER','BROTH INGREDIENTS: WATER, DEHYDRATED CHICKEN BROTH. SOLUTION INGREDIENTS: WATER, SALT, SODIUM PHOSPHATES.','https://fdc.nal.usda.gov/food-details/2638546/nutrients'),
+('00855432004320','en:united-states','Eat well embrace life, zesty sriracha carrot hummus with crackers','Eat Well Embrace Life','unbleached wheat flour, filtered water, sesame seeds, organic cane juice, sunflower oil, barley flakes, durum semolina, sea salt, poppy seeds.','EAT WELL EMBRACE LIFE, ZESTY SRIRACHA CARROT HUMMUS WITH CRACKERS','EAT WELL EMBRACE LIFE','CARROT HUMMUS INGREDIENTS: NON-GMO WHITE BEANS, CARROTS, FAT FREE PASTEURIZED MILK WITH LIVE & ACTIVE CULTURES, HONEY, SOYBEAN AND/OR CANOLA AND/OR OLIVE OIL, TAHINI(GROUND SESAME), WATER, DIJON MUSTARD (MUSTARD SEEDS, WATER, VINEGAR, SALT, CITRIC ACID, POTASSIUM METABISULFITE), SRIRACHA SAUCE (CHILI, SUGAR, SALT, GARLIC, VINEGAR, POTASSIUM SORBATE, SODIUM BISULPHATE & XANTHAN GUM), SALT, GARLIC, SPICES, CITRIC ACID, XANTHAN GUM, POTASSIUM SORBATE TO MAINTAIN FRESHNESS., CRACKER INGREDIENTS: UNBLEACHED WHEAT FLOUR, FILTERED WATER, SESAME SEEDS, ORGANIC CANE JUICE, SUNFLOWER OIL, BARLEY FLAKES, DURUM SEMOLINA, SEA SALT, POPPY SEEDS.','https://fdc.nal.usda.gov/food-details/2010382/nutrients'),
+('00886926468779','en:united-states','Meijer, cashews and chocolate covered cashews','Meijer,  Meijer  Inc.','cashews, vegetable oil (peanut, cottonseed, soybean and/or sunflower seed), sea salt.','ROASTED & SALTED CASHEWS AND CHOCOLATE COVERED CASHEWS, ROASTED & SALTED, CHOCOLATE','MEIJER','CHOCOLATE COVERED CASHEWS INGREDIENTS: CHOCOLATE COVERED CASHEWS (MILK CHOCOLATE [SUGAR, COCOA BUTTER, MILK, CHOCOLATE LIQUOR, SOY LECITHIN (AN EMULSIFIER), VANILLA], CASHEWS, GUM ARABIC, CORN SYRUP, SUGAR, CERTIFIED CONFECTIONER''S GLAZE [FOOD GRADE LAC RESIN])., ROASTED & SALTED CASHEWS INGREDIENTS: CASHEWS, VEGETABLE OIL (PEANUT, COTTONSEED, SOYBEAN AND/OR SUNFLOWER SEED), SEA SALT.','https://fdc.nal.usda.gov/food-details/2628997/nutrients')),
+eligible AS (
+ SELECT o.code,o.country,r.full_label,r.evidence_url,u.screen_reasons,u.screen_warnings,o.ingredients AS original_label
+ FROM reviewed r
+ JOIN public.vv_bulk_off o ON o.code=r.code AND o.country=r.country AND o.name=r.off_name AND o.brand=r.off_brand AND o.ingredients=r.partial_label
+ JOIN public.vv_bulk_usda u ON u.code=r.code AND u.country=r.country AND u.name=r.usda_name AND u.brand=r.usda_brand AND u.ingredients=r.full_label AND u.url=r.evidence_url
+ WHERE o.screen_status IN ('Vegan','Needs Verification') AND u.screen_status='Not Vegan'
+ FOR UPDATE OF o SKIP LOCKED
+), changed AS (
+ UPDATE public.vv_bulk_off o SET ingredients=e.full_label,screen_status='Not Vegan',
+ screen_reasons=coalesce(e.screen_reasons,'[]'::jsonb)||jsonb_build_array('Exact UPC and matching product identity; completed partial component label using USDA source: '||e.evidence_url,'Original imported partial component: '||e.original_label),
+ screen_warnings=coalesce(e.screen_warnings,'[]'::jsonb),
+ screen_version='51629d162e4cdfaf-catalog-v10',screened_at=now(),
+ screen_evidence_hash=md5(jsonb_build_array(o.code,o.country,o.name,o.brand,o.category,e.full_label,o.url,o.product_type,o.label_language,o.source_date)::text)
+ FROM eligible e WHERE o.code=e.code AND o.country=e.country RETURNING o.code
+) SELECT json_build_object('reconciled_components',count(*)) FROM changed;
+${sizeGuard} COMMIT;`);
+console.log('Exact-source component reconciliation',JSON.stringify(componentRepairs));
 let total=0;
 for(const table of tables){
  let cursor=null,done=0;
