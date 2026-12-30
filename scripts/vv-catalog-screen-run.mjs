@@ -72,12 +72,12 @@ for(const table of tables){
  let cursor=null,done=0;
  const h=hash(table),type=table==='vv_alternative_catalog'?"'food'::text as product_type,'en'::text as label_language":"t.product_type,t.label_language";
  while(true){
-  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
+  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
   if(!rows.length)break;
   cursor=rows[rows.length-1];
   const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,...screen(r)}));
   const saved=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
-  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
+  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
   SELECT json_build_object('saved',count(*)) FROM changed; ${sizeGuard} COMMIT;`)[0].saved;
   done+=saved;total+=saved;
   if(done%15000===0||saved!==rows.length||rows.length<limit)console.log(table,'saved this run',done,'batch',saved,'of',rows.length);
