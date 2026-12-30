@@ -244,7 +244,7 @@ button,summary{touch-action:manipulation}
 #vvLeaderboardSection>.steps,#vvLeaderboardSection #vvSponsorApply{margin-bottom:14px}
 #vvPSFallback{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}#vvPSFallback[hidden]{display:none!important}#vvPSFallback a,#vvPSFallback button{flex:1;min-width:145px;text-align:center}
 .vvSearchFilters{margin-top:8px;width:100%;box-sizing:border-box}.vvSearchFilters summary{background:#e1efe5;color:#146840;border:1px solid #a9c2b2;box-sizing:border-box;font-weight:500}.vvSearchFilters summary strong{color:#c00000;font-weight:700}</style><meta name="vv-build" content="2026-12-25-tara-integrated-v1"></head><body><header><div class="vvHeaderLayout"><a class="vvHeaderAction" id="vvRewardsJump" href="#vvLeaderboardSection">🏆 Prizes</a><button class="vvHeaderAction" id="vvFavoritesToggle" type="button" aria-expanded="false" aria-controls="vvFavoritesPanel">❤️ My Favorites</button><div class="vvHeaderBrand"><h1 class="vvLogo"><span aria-hidden="true">🌱</span><span>Verified Vegan</span></h1><p data-i="tagline">Vegans, Know What's in Your Products!</p><p data-i="mission">Free scanning • Independent results</p><div class="vvAnimalLine"><span aria-hidden="true">❤️</span><span>FOR THE ANIMALS</span><span aria-hidden="true" style="filter:brightness(0) saturate(100%) invert(68%) sepia(99%) saturate(1635%) hue-rotate(350deg) brightness(103%) contrast(101%)">🐾</span></div></div><div class="vvAlwaysLeft"><svg class="vvArc" viewBox="0 0 112 34" role="img" aria-label="“ALWAYS"><defs><path id="vvAlwaysArc" d="M 4,29 Q 56,-2 108,29"/></defs><text text-anchor="middle" fill="currentColor" font-size="19" font-weight="900" letter-spacing=".1"><textPath href="#vvAlwaysArc" startOffset="50%">“ALWAYS</textPath></text></svg></div><div class="language"><label data-i="language" for="language">Language</label><select aria-label="Language" id="language"><option value="en">English</option><option value="es">Español</option><option value="hy">Հայերեն</option><option value="zh">中文</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="ar">العربية</option><option value="pt">Português</option><option value="it">Italiano</option><option value="de">Deutsch</option><option value="fr">Français</option></select></div><div class="vvAlwaysRight"><svg class="vvArc" viewBox="0 0 112 34" role="img" aria-label="FREE”"><defs><path id="vvFreeArc" d="M 4,29 Q 56,-2 108,29"/></defs><text text-anchor="middle" fill="currentColor" font-size="19" font-weight="900" letter-spacing=".1"><textPath href="#vvFreeArc" startOffset="50%">FREE”</textPath></text></svg></div></div></header><main><div class="banner"><span class="vvOrangePaw" aria-hidden="true">🐾</span> EVERY SCAN COUNTS. EVERY ANIMAL MATTERS. 💚<p class="small" data-i="bannerSub">Together, we're building a kinder world for animals.</p></div>
-<section id="vvFavoritesSection" hidden><div id="vvFavoritesPanel" hidden><h2>My Favorites</h2><p class="small muted">Saved on this device. No account required. Check the current package before buying.</p><div id="vvFavoritesList"></div><button class="secondary" id="vvFavoritesClose" type="button">Close Favorites</button></div></section><section><div id="scannerView"><h2 data-i="scanTitle">📷 Scan Any Product Barcode</h2><button data-i="scan" id="startCamera">📷 Scan Barcode</button><p id="cameraNotice" role="status" aria-live="polite" style="display:none;color:#126c42;font-weight:600;padding:10px;background:#e4f5e9;border-radius:10px"></p><div id="cameraBox"><div id="reader"></div><button class="secondary" data-i="stop" id="stopCamera">Stop Camera</button></div><div id="vvPSFilterTabs"><button type="button" data-i="vvManualShort" id="manualToggle" aria-expanded="false" aria-controls="manualEntry">Can't Scan? Enter Barcode Manually</button><div id="manualEntry" style="display:none"><label data-i="barcodeLabel" for="barcode">UPC / EAN barcode</label><input data-p="barcodePlaceholder" id="barcode" inputmode="numeric" placeholder="Enter barcode number"/><button data-i="lookup" id="lookup">Look Up Product</button></div></div><div id="vvCompactScanTabs"><button type="button" data-i="vvMoreScanOptions" id="vvMoreScanToggle" aria-expanded="false" aria-controls="vvMoreScanPanel">More Scan Options</button></div><div id="vvMoreScanPanel" hidden>
+<section id="vvFavoritesSection" hidden><div id="vvFavoritesPanel" hidden><h2>My Favorites</h2><p class="small muted">Saved on this device. No account required. Check the current package before buying.</p><div id="vvFavoritesList"></div><button class="secondary" id="vvFavoritesClose" type="button">Close Favorites</button></div></section><section><div id="scannerView"><h2 data-i="scanTitle">📷 Scan Any Product Barcode</h2><button data-i="scan" id="startCamera">📷 Scan Barcode</button><p id="cameraNotice" role="status" aria-live="polite" style="display:none;color:#126c42;font-weight:600;padding:10px;background:#e4f5e9;border-radius:10px"></p><div id="cameraBox"><div id="reader"></div><button class="secondary" data-i="stop" id="stopCamera">Stop Camera</button></div><div id="vvPSFilterTabs"><button type="button" data-i="vvManualShort" id="manualToggle" aria-expanded="false" aria-controls="manualEntry">Can't Scan? Enter Barcode Manually</button><div id="manualEntry" style="display:none"><label data-i="barcodeLabel" for="barcode">UPC / EAN barcode</label><input data-p="barcodePlaceholder" id="barcode" inputmode="text" autocapitalize="characters" placeholder="Enter UPC, EAN or Amazon label"/><button data-i="lookup" id="lookup">Look Up Product</button></div></div><div id="vvCompactScanTabs"><button type="button" data-i="vvMoreScanOptions" id="vvMoreScanToggle" aria-expanded="false" aria-controls="vvMoreScanPanel">More Scan Options</button></div><div id="vvMoreScanPanel" hidden>
  <details id="vvStandaloneIng"><summary><strong data-i="vvStandaloneScanLabel">📸 Scan Ingredients</strong></summary>
   <p>Photograph the full ingredient list. Reading starts automatically. For curved packaging, add up to four overlapping photos.</p>
   <p class="small"><strong style="color:#a11c22">Free. No account required.</strong> Photos are read on your device, not uploaded.</p>
@@ -2505,7 +2505,8 @@ const vvAmazonVerified=Object.freeze({
 });
 function vvAmazonLabel(raw){
  const text=String(raw??'').trim().toUpperCase();
- if(/^[XB][A-Z0-9]{9}$/.test(text)||/^LPN[A-Z0-9]{6,22}$/.test(text))return text;
+ const compact=text.replace(/[\s-]/g,'');
+ if(/^[XB][A-Z0-9]{9}$/.test(compact)||/^LPN[A-Z0-9]{6,22}$/.test(compact))return compact;
  const printed=/^(?:ASIN|FNSKU)\s*[:# -]\s*([A-Z0-9]{10})$/.exec(text);
  if(printed)return printed[1];
  if(/^HTTPS:\/\//.test(text))try{
@@ -2579,7 +2580,7 @@ function vvAmazonPair(label,candidate=''){
  const add=(tag,txt)=>{const el=document.createElement(tag);el.textContent=txt;dialog.append(el);return el;};
  add('h2','Amazon label '+label);
  if(label.startsWith('LPN'))add('p','This Amazon returns label refers to one item. Confirm the package before linking it.');
- add('p','Enter the UPC or EAN printed by the manufacturer on this exact package. Match the size, strength and variety before saving.');
+ add('p','Amazon inventory label recognized. It is not a universal product barcode. Enter the manufacturer UPC or EAN if available; otherwise use Scan Ingredients or the product material label to check vegan status. Match the exact item before saving.');
  if(/^[A-Z0-9]{10}$/.test(label)&&!label.startsWith('X')&&!label.startsWith('LPN')){
   const a=add('a','View the item on Amazon');a.href='https://www.amazon.com/dp/'+label;a.target='_blank';a.rel='noopener noreferrer';
  }
@@ -2787,11 +2788,21 @@ async function vvIOSReadOriginalFrame(video,opts,current){
   if(!vvIOSFileDecoder){
    let host=document.getElementById('vvIOSOriginalFrameReader');
    if(!host){host=document.createElement('div');host.id='vvIOSOriginalFrameReader';host.hidden=true;host.style.display='none';host.setAttribute('aria-hidden','true');document.body.appendChild(host);}
-   vvIOSFileDecoder=new Html5Qrcode(host.id,opts);
+   vvIOSFileDecoder=new Html5Qrcode(host.id,{...opts,useBarCodeDetectorIfSupported:false,experimentalFeatures:{useBarCodeDetectorIfSupported:false}});
   }
   if(typeof vvIOSFileDecoder.scanFileV2!=='function')return null;
-  const result=await vvIOSFileDecoder.scanFileV2(new File([blob],'barcode.png',{type:'image/png'}),false);
-  return current()?result?.decodedText||null:null;
+  const decode=async file=>{try{const result=await vvIOSFileDecoder.scanFileV2(file,false);return result?.decodedText||null;}catch{return null;}};
+  const first=await decode(new File([blob],'barcode.png',{type:'image/png'}));
+  if(first&&vvAcceptScan(first)&&current())return first;
+  if(!current())return null;
+  // Retry the center region at original camera resolution for dense inventory labels.
+  const crop=document.createElement('canvas');crop.width=Math.round(video.videoWidth*.8);crop.height=Math.round(video.videoHeight*.65);
+  const ctx=crop.getContext('2d');if(!ctx)return null;
+  ctx.drawImage(video,(video.videoWidth-crop.width)/2,(video.videoHeight-crop.height)/2,crop.width,crop.height,0,0,crop.width,crop.height);
+  const detail=await new Promise(resolve=>crop.toBlob(resolve,'image/png'));
+  if(!detail||!current())return null;
+  const second=await decode(new File([detail],'barcode-detail.png',{type:'image/png'}));
+  return current()&&second&&vvAcceptScan(second)?second:null;
  }catch{return null;}
  finally{
   try{vvIOSFileDecoder?.clear();}catch{}
