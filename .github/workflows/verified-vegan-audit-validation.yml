@@ -89,5 +89,6 @@ jobs:
           node scripts/vv_test_live_identity_persistence.mjs
           node scripts/vv_test_live_open_evidence.mjs
           node scripts/vv_test_live_usda_evidence.mjs
+          node scripts/vv_test_live_tavily_guard.mjs
           node scripts/vv_test_nested_advisory.mjs
           node scripts/vv_test_identity_photos.cjs
