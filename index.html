@@ -1690,7 +1690,7 @@ async function vvImportedBarcodeLookup(b){
 // records, manufacturer evidence and cross-source conflicts retain precedence.
 function vvImportedStoredResult(raw,ext){
  if(!ext?._vvImported||ext._vvCatalogConflict||!String(raw||'').trim())return null;
- const label=String(raw).trim(), versions=['a68a9b0f9b4d9c9b-catalog-v1','a68a9b0f9b4d9c9b-catalog-v2','bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4'];
+ const label=String(raw).trim(), versions=['a68a9b0f9b4d9c9b-catalog-v1','a68a9b0f9b4d9c9b-catalog-v2','bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4','36bfd1b9213d6672-catalog-v8'];
  const records=[ext,...(ext._vvIngredientEvidence||[])].flatMap(p=>p?._vvNutritionRecords||[]);
  const contextChanged=/non[ -]dairy|dairy[ -]free|milk[ -]free|(?:sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)\s+seed\s+butter|just\s+egg/i.test(label);
  const declarationChanged=/\bcontains\s*[: ]|(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](?:milk|cream|creamer|cheese|butter|yogurt|yoghurt)/i.test(label);
