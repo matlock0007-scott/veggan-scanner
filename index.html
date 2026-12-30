@@ -2798,7 +2798,7 @@ async function vvIOSReadOriginalFrame(video,opts,current){
  vvIOSFileBusy=true;
  try{
   const canvas=document.createElement('canvas');
-  const scale=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+  const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
   const context=canvas.getContext('2d');if(!context)return null;
   context.drawImage(video,0,0,canvas.width,canvas.height);
@@ -2821,12 +2821,7 @@ async function vvIOSReadOriginalFrame(video,opts,current){
   const detail=await new Promise(resolve=>crop.toBlob(resolve,'image/png'));
   if(!detail||!current())return null;
   const second=await decode(new File([detail],'barcode-detail.png',{type:'image/png'}));
-  if(current()&&second&&vvAcceptScan(second))return second;
-  if(!current())return null;
-  const zoom=document.createElement('canvas');const cw=Math.max(1,Math.round(video.videoWidth*.65)),ch=Math.max(1,Math.round(video.videoHeight*.35));zoom.width=cw*2;zoom.height=ch*2;
-  const z=zoom.getContext('2d');if(!z)return null;z.filter='grayscale(1) contrast(1.35)';z.drawImage(video,(video.videoWidth-cw)/2,(video.videoHeight-ch)/2,cw,ch,0,0,zoom.width,zoom.height);
-  const enlarged=await new Promise(resolve=>zoom.toBlob(resolve,'image/png'));if(!enlarged||!current())return null;
-  const third=await decode(new File([enlarged],'barcode-zoom.png',{type:'image/png'}));return current()&&third&&vvAcceptScan(third)?third:null;
+  return current()&&second&&vvAcceptScan(second)?second:null;
  }catch{return null;}
  finally{
   try{vvIOSFileDecoder?.clear();}catch{}
@@ -3016,20 +3011,19 @@ $('startCamera').onclick=async()=>{
   await loadScript('https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',()=>!!window.Html5Qrcode);
   await stopCamera();$('cameraBox').style.display='block';
   const formats=window.Html5QrcodeSupportedFormats;
-  const opts={verbose:false,useBarCodeDetectorIfSupported:false,experimentalFeatures:{useBarCodeDetectorIfSupported:false}};
+  const opts={verbose:false};
   if(formats)opts.formatsToSupport=[formats.UPC_A,formats.UPC_E,formats.EAN_13,formats.EAN_8,formats.CODE_128,formats.CODE_39,formats.ITF].filter(v=>v!==undefined);
   scanner=new Html5Qrcode('reader',opts);
   let recognized=false;
   const owner=scanner;
   const onCode=async code=>{if(recognized||scanner!==owner||!vvAcceptScan(code))return;recognized=true;await lookup(code,'camera');};
   const config={fps:15,qrbox:(w,h)=>({width:Math.max(180,Math.min(340,Math.floor(w*.88))),height:Math.max(100,Math.min(170,Math.floor(h*.52))) }),aspectRatio:1.777778,disableFlip:false};
-  try{await scanner.start({facingMode:'environment'},{...config,videoConstraints:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}},onCode,()=>{});}
+  try{await scanner.start({facingMode:'environment'},config,onCode,()=>{});}
   catch(firstError){
    try{const cams=await Html5Qrcode.getCameras();const rear=cams.find(c=>/back|rear|environment/i.test(c.label))||cams[cams.length-1];if(!rear)throw firstError;await scanner.start(rear.id,config,onCode,()=>{});}
    catch(secondError){throw Error('Unable to start camera: '+secondError.message);}
   }
   if(scanner!==owner||recognized)return;
-  void vvIOSFocus($('reader').querySelector('video')?.srcObject?.getVideoTracks?.()[0],()=>scanner===owner&&!recognized);
   vvReadAmazonFrame(owner,opts,onCode,()=>recognized);
   $('cameraNotice').textContent='Point the rear camera at the barcode. Hold steady and move slightly closer or farther until it reads.';
   // Recenter after the live camera preview has established its height.
