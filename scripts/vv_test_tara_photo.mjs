@@ -257,3 +257,29 @@ run("vvSIClearAll()");assert(run("vvSIShots.length")===0&&getEl("vvSIText").valu
 let resolve;sandbox.deferred=()=>new Promise(r=>{resolve=r});run("vvPhotoRecognize=deferred");
 const inflight=run("vvSIReadFiles([testFile])");for(let i=0;i<10&&!resolve;i++)await Promise.resolve();run("vvSIClearAll()");resolve({text:"Ingredients: milk",confidence:.99});await inflight;assert(run("vvSIShots.length")===0,"Stale OCR completion cannot restore cleared photos");
 getEl("vvPhotoLanguage").value="eng";run('vvPhotoRecognize=async ()=>({text:"Beyond Meat\\nBeyond Burger",confidence:.93})');await run("vvPhotoReadFile(testFile)");assert(getEl("vvPhotoQuery").value==="Beyond Meat Beyond Burger","Photo product OCR proposes editable query without a vegan verdict");run("vvPhotoClearAll()");assert(getEl("vvPhotoQuery").value==="","Photo search clear resets query");
+
+
+// Real selection functions: confidence is not a substitute for a bounded label.
+sandbox.readings=[
+ {text:"NUTRITION FACTS\nCalories 450\nSodium 200 mg",confidence:.99,family:"original"},
+ {text:"ABC BRAND\nIngredients: organic apple cider vinegar, water.\nNutrition Facts\nCalories 0\nSodium 0 mg",confidence:.91,family:"second"},
+ {text:"Ingredients: organic apple cider vinegar, water.\nNutrition Facts\nCalories 0",confidence:.92,family:"contrast"}
+];
+let pick=run("vvPhotoPickIngredient(readings)");
+assert(pick.bounded&&!pick.needsReview&&pick.text.includes("organic apple cider vinegar")&&!pick.text.includes("Calories"),"Select readable complete ingredients over high-confidence nutrition text");
+sandbox.readings=[{text:"Ingredients: water, oats, salt. Nutrition Facts",confidence:.95,family:"original"},{text:"Ingredients: water, whey, salt. Nutrition Facts",confidence:.96,family:"second"}];
+pick=run("vvPhotoPickIngredient(readings)");assert(pick.needsReview,"Disagreement about an animal ingredient holds the result");
+sandbox.raw=pick.text;assert(run('vvStandaloneAssessment(raw,{confidence:.96,conflicting:true,autoComplete:true})').status==="Needs Verification","Disagreeing OCR cannot assign a vegan or not-vegan verdict");
+sandbox.raw="Ingredients: water, oats, salt.\nNutrition Facts\nCalories 10\nContains: milk";
+assert(run("vvPhotoIngredientDraft(raw)").text.includes("Contains: milk"),"Preserve mandatory dairy declaration appearing below nutrition heading");
+sandbox.raw="Ingredients: water, oats, salt. May contain milk.\nNutrition Facts\nCalories 10";
+assert(run("vvPhotoIngredientDraft(raw)").text.includes("May contain milk"),"Preserve advisory without treating it as an ingredient");
+sandbox.readings=[{text:"### | _ JJJJ RXRTZZW",confidence:.99,family:"original"}];
+assert(!run("vvPhotoPickIngredient(readings)").text,"Garbled OCR never fills ingredient draft");
+sandbox.readings=[{text:"KAIZEN\nPROTEIN PASTA\nLUMACHE\nNET WT. 8 OZ (227 G)\n20g protein",confidence:.94,family:"original"},{text:"KAIZEN\nPROTEIN PASTA\nLUMACHE\n20g protein",confidence:.93,family:"second"}];
+pick=run("vvPhotoPickPackage(readings)");assert(pick.confirmed&&pick.query==="KAIZEN PROTEIN PASTA LUMACHE","Ignore weights and nutrition claims without discarding the exact pasta shape");
+sandbox.readings.push({text:"KAIZEN\nPROTEIN PASTA\nCAVATAPPI",confidence:.95,family:"contrast"});
+assert(run("vvPhotoPickPackage(readings)").needsReview,"Different pasta shapes never trigger an automatic lookup");
+run('vvPhotoRecognize=async()=>({text:"KAIZEN\\nPROTEIN PASTA\\nLUMACHE",confidence:.95,confirmed:true});vvPSSearch=async()=>{$("vvPhotoStatus").textContent="mock exact catalog lookup";}');
+await run("vvPhotoReadFile(testFile)");assert(getEl("vvPSQuery").value==="KAIZEN PROTEIN PASTA LUMACHE"&&getEl("vvPhotoStatus").textContent==="mock exact catalog lookup","Two matching package readings automatically route to the existing catalog search");
+run("vvPhotoClearAll()");
