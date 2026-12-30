@@ -3036,6 +3036,41 @@ $('startCamera').onclick=async()=>{
   }
   if(scanner!==owner||recognized)return;
   vvReadAmazonFrame(owner,opts,onCode,()=>recognized);
+  // Optional small-label zoom: never automatically change the working camera.
+  void (async()=>{
+   const active=()=>scanner===owner&&!recognized;
+   const video=$('reader').querySelector('video'),track=video?.srcObject?.getVideoTracks?.()[0];
+   if(!track)return;
+   const caps=track.getCapabilities?.()||{},base=track.getSettings?.().zoom;
+   let zoomed=false,busy=false,button;
+   if(typeof base==='number'&&caps.zoom?.max>base){
+    button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Small barcode zoom';
+    $('cameraNotice').after(button);
+    button.onclick=async()=>{if(!active()||busy)return;busy=true;try{const z=zoomed?base:Math.min(caps.zoom.max,Math.max(caps.zoom.min,base*2));await track.applyConstraints({...track.getConstraints(),advanced:[{zoom:z}]});zoomed=!zoomed;button.textContent=zoomed?'Reset barcode zoom':'Small barcode zoom';if(zoomed)$('cameraNotice').textContent='Hold the small barcode farther away until the bars are sharp.';}catch{}finally{busy=false;}};
+    track.addEventListener('ended',()=>button.remove(),{once:true});
+   }
+   try{await loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',()=>!!window.ZXing);}catch{button?.remove();return;}
+   const Z=window.ZXing;if(!active()||!Z){button?.remove();return;}
+   const hints=new Map([[Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128]],[Z.DecodeHintType.TRY_HARDER,true]]);
+   const reader=new Z.MultiFormatReader();reader.setHints(hints);
+   const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});let tick=0;
+   async function read(){
+    if(!active()){button?.remove();return;}
+    try{if(!document.hidden&&video.readyState>=2&&video.videoWidth){
+     const w=video.videoWidth,h=video.videoHeight,sw=Math.round(w*.94),sh=Math.round(h*.30),sy=Math.round(Math.max(0,Math.min(h-sh,(h-sh)/2+[0,-.16,.16][tick++%3]*h)));
+     for(const scale of [1,2]){
+      c.width=sw*scale;c.height=sh*scale;ctx.imageSmoothingEnabled=true;ctx.drawImage(video,(w-sw)/2,sy,sw,sh,0,0,c.width,c.height);
+      const d=ctx.getImageData(0,0,c.width,c.height).data,l=new Uint8ClampedArray(c.width*c.height);let lo=255,hi=0;
+      for(let j=0,k=0;j<l.length;j++,k+=4){const v=(d[k]*77+d[k+1]*150+d[k+2]*29)>>8;l[j]=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}
+      if(hi-lo>16&&hi-lo<235)for(let j=0;j<l.length;j++)l[j]=(l[j]-lo)*255/(hi-lo);
+      for(const B of [Z.GlobalHistogramBinarizer,Z.HybridBinarizer]){try{const v=reader.decodeWithState(new Z.BinaryBitmap(new B(new Z.RGBLuminanceSource(l,c.width,c.height)))).getText();if(active()&&vvAmazonLabel(v)){button?.remove();await onCode(v);return;}}catch{}}
+     }
+    }}catch{}
+    if(active())setTimeout(read,700);else button?.remove();
+   }
+   if(active())setTimeout(read,1800);
+  })().catch(()=>{});
+
   // Independent native Code 128 fallback; never changes the live decoder or camera.
   if(typeof window.BarcodeDetector==='function'){
    void (async()=>{
