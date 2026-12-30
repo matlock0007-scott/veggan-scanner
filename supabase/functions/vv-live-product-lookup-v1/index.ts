@@ -392,6 +392,38 @@ async function serperDiscovery(code:string,key:string,deadline:number,known:Iden
  return {status:outcome,candidates};
 }
 
+
+type TextDiscovery={status:string,candidates:WebCandidate[]};
+async function tavilyDiscovery(code:string,key:string,deadline:number,known:Identity[]=[]):Promise<TextDiscovery>{
+ const k=validGtin(code);if(!k)return {status:"invalid_gtin",candidates:[]};
+ if(deadline-Date.now()<1800)return {status:"time_budget_exceeded",candidates:[]};
+ // Fail closed: every request spends a reservation, even if it times out or is rejected.
+ const claim=await serperRPC("vv_reserve_tavily_monthly_v1",{p_code:k},900);
+ if(!claim)return {status:"budget_unavailable",candidates:[]};
+ if(claim.status!=="reserved")return {status:["monthly_limit","already_attempted","invalid_gtin"].includes(claim.status)?claim.status:"budget_unavailable",candidates:[]};
+ const remaining=deadline-Date.now();
+ if(remaining<500)return {status:"unavailable",candidates:[]};
+ try{
+  const query='"'+code.trim()+'"';
+  const res=await fetch("https://api.tavily.com/search",{method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",max_results:5,include_answer:false,include_raw_content:false,include_images:false,auto_parameters:false}),redirect:"error",signal:AbortSignal.timeout(Math.min(3500,remaining))});
+  if(!res.ok)return {status:[401,403].includes(res.status)?"credential_rejected":[402,429,432].includes(res.status)?"rate_limited":"unavailable",candidates:[]};
+  const data=await res.json();const candidates:WebCandidate[]=[];const seen=new Set<string>();
+  for(const item of Array.isArray(data?.results)?data.results.slice(0,5):[]){
+   const u=serperURL(item?.url);if(!u||seen.has(u.href))continue;
+   if(!serperProductCandidate(u,k,known,String(item.title??""),String(item.content??"")))continue;
+   seen.add(u.href);candidates.push(serperCandidate(u));
+  }
+  return {status:candidates.length?"candidates_unreviewed":"no_matching_candidates",candidates};
+ }catch{return {status:"unavailable",candidates:[]};}
+}
+async function guardedTextDiscovery(code:string,serperKey:string|undefined,tavilyKey:string|undefined,deadline:number,known:Identity[],prior?:TextDiscovery){
+ const serper=prior??(serperKey?await serperDiscovery(code,serperKey,deadline,known):{status:"api_key_required",candidates:[]});
+ if(serper.candidates.length||["not_needed","invalid_gtin","time_budget_exceeded"].includes(serper.status)||!tavilyKey)
+  return {serper,tavily:"not_attempted",status:serper.status,candidates:serper.candidates};
+ const tavily=await tavilyDiscovery(code,tavilyKey,deadline,known);
+ return {serper,tavily:tavily.status,status:tavily.status,candidates:tavily.candidates};
+}
+
 // Only existing allowlisted, structured open data adapters can turn a search
 // pointer into durable product evidence. Never fetch arbitrary search URLs.
 async function recoverSerperOpenEvidence(code:string,candidates:WebCandidate[],known:Identity[],products:any[],statuses:Record<string,string>){
@@ -539,10 +571,13 @@ async function lookup(code:string){
  const known=[...localIds,...products.map(p=>identity(p.brands,p.product_name_en||p.product_name,p._source)).filter(Boolean)] as Identity[];
  const primaryId=known[0]||null;
  const web_candidates:{url:string,title:string,evidence:string,match_type:string}[]=[];
+
  const key=Deno.env.get("TAVILY_API_KEY")?.trim();
  const serperKey=Deno.env.get("SERPER_API_KEY")?.trim();
- if(products.some(p=>serperKey?sourceLabel(p)!==null&&quality(p.ingredients_text_en||p.ingredients_text):String(p.ingredients_text_en||p.ingredients_text||"").trim().length>0)){status.web_search="not_needed";status.serper="not_needed";}
- else if(serperKey){
+ if(products.some(p=>sourceLabel(p)!==null&&quality(p.ingredients_text_en||p.ingredients_text))){
+  status.web_search="not_needed";status.serper="not_needed";status.tavily="not_needed";
+ }
+ else if(serperKey||key){
   const liveIds=products.map(p=>identity(p.brands,p.product_name_en||p.product_name,p._source)).filter(Boolean) as Identity[];
   const webIds=[...liveIds,...localIds];
   if(!webIds.length){
@@ -550,41 +585,24 @@ async function lookup(code:string){
    const savedId=saved?identity(saved.brands,saved.product_name,saved._source):null;
    if(savedId){webIds.push(savedId);known.push(savedId);}
   }
-  const result=await serperDiscovery(code,serperKey,started+5900,webIds);
-  status.serper=result.status;status.web_search=result.status;web_candidates.push(...result.candidates);
+  const result=await guardedTextDiscovery(code,serperKey,key,started+5900,webIds);
+  status.serper=result.serper.status;status.tavily=result.tavily;status.web_search=result.status;web_candidates.push(...result.candidates);
   const runtime=(globalThis as any).EdgeRuntime;
   if(result.status==="time_budget_exceeded"&&runtime?.waitUntil){
-   status.serper="background_discovery";status.web_search="background_discovery";
+   status.web_search="background_discovery";
    runtime.waitUntil((async()=>{
-    const later=await serperDiscovery(code,serperKey,Date.now()+8000,webIds);
+    // Reuse a completed Serper outcome: a slow fallback never spends another Serper credit.
+    const prior=result.serper.status==="time_budget_exceeded"?undefined:result.serper;
+    const later=await guardedTextDiscovery(code,serperKey,key,Date.now()+8000,webIds,prior);
     await recoverSerperOpenEvidence(code,later.candidates,known,products,status);
-    // Let a later scan read durable results rather than an old empty cache.
     cache.delete("full:"+k);
    })().catch(()=>{}));
   }else queueSerperRecovery(code,result.candidates,known,products,status);
  }
- else if(!key){status.web_search="api_key_required";status.serper="api_key_required";}
- else{
-  const remaining=5900-(Date.now()-started);
-  if(remaining<1000){status.web_search="time_budget_exceeded";}
-  else try{
-   const variants=[...new Set([code,k,...[12,13].filter(n=>k.slice(0,14-n).split("").every(c=>c==="0")).map(n=>k.slice(-n))])];
-   const query=primaryId?primaryId.brand+" "+primaryId.name+" ingredients nutrition package label ("+variants.map(v=>'"'+v+'"').join(" OR ")+" OR ingredients)":variants.map(v=>'"'+v+'"').join(" OR ")+" product ingredients nutrition label";
-   const res=await fetch("https://api.tavily.com/search",{method:"POST",headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",max_results:5,include_answer:false,include_raw_content:false,auto_parameters:false}),signal:AbortSignal.timeout(remaining)});
-   if(!res.ok){status.web_search=res.status===401||res.status===403?"credential_rejected":res.status===429?"rate_limited":"unavailable";}
-   else{const data=await res.json();for(const item of Array.isArray(data?.results)?data.results.slice(0,5):[]){
-    if(typeof item.url!=="string"||typeof item.content!=="string")continue;
-    let u:URL;try{u=new URL(item.url);}catch{continue;}if(u.protocol!=="https:"||u.username||u.password)continue;
-    const evidence=item.content.slice(0,4000);const title=String(item.title??"").slice(0,300);
-    const numbers=(title+" "+evidence+" "+u.pathname).match(/\b\d{8,14}\b/g)||[];
-    const exact=numbers.some(n=>canonical(n)===k);
-    const named=!!primaryId&&candidateIdentityMatch(title,primaryId); const related=!!primaryId&&candidateIdentityMatch(title+" "+evidence,primaryId);
-    if(!exact&&!named&&!related)continue;
-    web_candidates.push({url:u.href.slice(0,2000),title,evidence,match_type:exact?"exact_barcode_unreviewed":named?"name_brand_unreviewed":"related_unreviewed"});
-   }status.web_search=web_candidates.length?"candidates_unreviewed":"no_matching_candidates";}
-  }catch{status.web_search="unavailable";}
- }
+ else{status.web_search="api_key_required";status.serper="api_key_required";status.tavily="api_key_required";}
  web_candidates.sort((a,b)=>["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(a.match_type)-["exact_barcode_unreviewed","name_brand_unreviewed","related_unreviewed"].indexOf(b.match_type));
  return {products,status,web_candidates,web_search_identity:primaryId};
 }
 Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda",photoMode=params.get("mode")==="photo";if(!k||((identityMode||enrichMode||usdaMode||photoMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":photoMode?"photo:":"full:")+k;if(validGtin(code))queueSavedPhoto(code);const now=Date.now(),activeCache=photoMode?photoCache:cache,activePending=photoMode?photoPending:pending,activeHits=photoMode?photoHits:hits;const old=activeCache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(activePending.has(cacheKey))return reply(await activePending.get(cacheKey));while(activeHits.length&&activeHits[0]<now-60000)activeHits.shift();if(activeHits.length>=(photoMode?6:12))return reply({error:"Lookup rate limit"},429);activeHits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):photoMode?lookupSerperPhoto(code):lookup(code);activePending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(activeCache.size>=(photoMode?200:500))activeCache.delete(activeCache.keys().next().value!);activeCache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{activePending.delete(cacheKey);}});
+// Exported for offline mocked provider-budget regression tests. No HTTP route is added.
+export {tavilyDiscovery,guardedTextDiscovery};
