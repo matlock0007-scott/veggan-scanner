@@ -3057,7 +3057,7 @@ $('startCamera').onclick=async()=>{
    async function read(){
     if(!active()){button?.remove();return;}
     try{if(!document.hidden&&video.readyState>=2&&video.videoWidth){
-     const w=video.videoWidth,h=video.videoHeight,sw=Math.round(w*.94),sh=Math.round(h*.30),sy=Math.round(Math.max(0,Math.min(h-sh,(h-sh)/2+[0,-.16,.16][tick++%3]*h)));
+     const w=video.videoWidth,h=video.videoHeight,sw=Math.round(w*.94),sh=Math.round(h*.30),sy=Math.round(Math.max(0,Math.min(h-sh,(h-sh)/2+[0,0,-.16,.16][tick++%4]*h)));
      for(const scale of [1,2]){
       c.width=sw*scale;c.height=sh*scale;ctx.imageSmoothingEnabled=true;ctx.drawImage(video,(w-sw)/2,sy,sw,sh,0,0,c.width,c.height);
       const d=ctx.getImageData(0,0,c.width,c.height).data,l=new Uint8ClampedArray(c.width*c.height);let lo=255,hi=0;
@@ -3066,9 +3066,9 @@ $('startCamera').onclick=async()=>{
       for(const B of [Z.GlobalHistogramBinarizer,Z.HybridBinarizer]){try{const v=reader.decodeWithState(new Z.BinaryBitmap(new B(new Z.RGBLuminanceSource(l,c.width,c.height)))).getText();if(active()&&vvAmazonLabel(v)){button?.remove();await onCode(v);return;}}catch{}}
      }
     }}catch{}
-    if(active())setTimeout(read,700);else button?.remove();
+    if(active())setTimeout(read,300);else button?.remove();
    }
-   if(active())setTimeout(read,1800);
+   if(active())setTimeout(read,350);
   })().catch(()=>{});
 
   // Independent native Code 128 fallback; never changes the live decoder or camera.
