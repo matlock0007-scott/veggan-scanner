@@ -2531,7 +2531,7 @@ function vvPairDigits(code){
  return /^[\d -]+$/.test(raw)&&vvGs1Key(digits(raw))?digits(raw):'';
 }
 function vvAcceptScan(code){
- if(vvPairRequest)return !!vvPairDigits(code);
+ if(vvPairRequest)return !!vvPairDigits(code)||!!vvAmazonLabel(code);
  return valid(code)||!!vvAmazonLabel(code)||!!vvBookCode(code);
 }
 async function vvPairScan(label,dialog){
@@ -2552,7 +2552,7 @@ async function vvPairScan(label,dialog){
 function vvClearPair(){vvPairRequest=null;$('vvPairTip')?.remove();}
 async function vvFinishPair(raw){
  const label=vvPairRequest.label,candidate=vvPairDigits(raw);
- if(!candidate){$('cameraNotice').textContent='Use the manufacturer’s UPC or EAN from this exact item.';return;}
+ if(!candidate){const other=vvAmazonLabel(raw);if(other){vvClearPair();return vvAmazonLookup(other,'camera');}$('cameraNotice').textContent='Use the manufacturer’s UPC or EAN from this exact item.';return;}
  vvClearPair();const serial=++lookupSerial;
  await stopCamera();if(serial!==lookupSerial)return;
  $('cameraNotice').style.display='none';vvAmazonPair(label,candidate);
@@ -2572,6 +2572,10 @@ function vvReadAmazonFrame(source,opts,onCode,isDone){
  }
  setTimeout(tick,700);
 }
+// Exact seller-inventory evidence from the photographed package, not a guessed UPC.
+const vvAmazonPackageEvidence=Object.freeze({
+ 'X0059RIUO3':{name:'2 pairs wool-blend knit typing gloves',material:'Wool blend',status:'Not Vegan',reason:'Wool is an animal-derived fiber.'}
+});
 function vvAmazonPair(label,candidate=''){
  ++lookupSerial;
  const dialog=document.createElement('dialog');
@@ -2579,6 +2583,20 @@ function vvAmazonPair(label,candidate=''){
  dialog.style.cssText='width:min(90vw,380px);max-height:88dvh;overflow:auto;padding:20px;box-sizing:border-box;border:1px solid #abcdb6;border-radius:16px;color:#173925;background:white';
  const add=(tag,txt)=>{const el=document.createElement(tag);el.textContent=txt;dialog.append(el);return el;};
  add('h2','Amazon label '+label);
+ const evidence=vvAmazonPackageEvidence[label];
+ if(evidence){
+  add('h3',evidence.name);
+  const result=add('p','🔴 '+evidence.status+' — '+evidence.reason);result.style.cssText='color:#a11c22;font-weight:800;font-size:1.2rem';
+  add('p','Package label evidence: '+evidence.material+'. Check that the current package matches this description.');
+  const done=add('button','Scan Another Product');done.onclick=()=>{dialog.close();$('startCamera').click();};
+  const close=add('button','Close');close.className='secondary';close.onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();return;
+ }
+ add('p','Needs Verification — this inventory identifier alone does not establish the product or its materials.');
+ const materials=add('button','No UPC? Scan ingredients or materials');
+ materials.onclick=()=>{dialog.close();vvClearPair();$('vvMoreScanPanel').hidden=false;$('vvMoreScanToggle').setAttribute('aria-expanded','true');$('vvStandaloneIng').open=true;$('vvStandaloneIng').scrollIntoView({block:'center'});};
+ const identify=add('button','No UPC? Photograph product');identify.className='secondary';
+ identify.onclick=()=>{dialog.close();vvClearPair();$('vvMoreScanPanel').hidden=false;$('vvMoreScanToggle').setAttribute('aria-expanded','true');$('vvStandalonePhotoSearch').open=true;$('vvStandalonePhotoSearch').scrollIntoView({block:'center'});};
  if(label.startsWith('LPN'))add('p','This Amazon returns label refers to one item. Confirm the package before linking it.');
  add('p','Amazon inventory label recognized. It is not a universal product barcode. Enter the manufacturer UPC or EAN if available; otherwise use Scan Ingredients or the product material label to check vegan status. Match the exact item before saving.');
  if(/^[A-Z0-9]{10}$/.test(label)&&!label.startsWith('X')&&!label.startsWith('LPN')){
@@ -2616,6 +2634,7 @@ async function vvAmazonOpen(label,upc,source=true){
 }
 async function vvAmazonLookup(label,source){
  const serial=++lookupSerial;await stopCamera();if(serial!==lookupSerial)return;
+ if(vvAmazonPackageEvidence[label])return vvAmazonPair(label);
  let upc='';try{upc=localStorage.getItem('vvAmazonUPC.v1.'+label)||'';}catch{}
  if(!vvGs1Key(upc))upc=vvAmazonVerified[label]||'';
  if(vvGs1Key(upc))return vvAmazonOpen(label,upc,source);
