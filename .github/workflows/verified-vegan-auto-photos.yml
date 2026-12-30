@@ -173,10 +173,43 @@ jobs:
               if not isinstance(s,str):return set()
               return {norm(x) for x in re.split(r'[,;]',s or '') if norm(x) not in {'','unknown','unbranded','none','n a'}}
           
+          def spelling(s):
+              # Preserve token order, quantities and variants. Only normalize Latin accents
+              # and apostrophes within words, not arbitrary fuzzy similarity.
+              if not isinstance(s,str):return ''
+              s=unicodedata.normalize('NFKC',s).casefold()
+              s=re.sub(r"(?<=\w)['’](?=\w)",'',s)
+              s=re.sub(r"[\u00c0-\u024f]",lambda m: ''.join(c for c in unicodedata.normalize('NFD',m.group()) if not unicodedata.combining(c)),s)
+              return norm(s)
+          
+          def equivalent_brands(s):
+              return {spelling(x) for x in re.split(r'[,;]',s) if norm(x) not in {'','unknown','unbranded','none','n a'}} if isinstance(s,str) else set()
+          
+          def unbranded(s):
+              return s is None or (isinstance(s,str) and not brandset(s))
+          
+          def without_brand_prefix(name,brands):
+              return {name[len(b)+1:] for b in brands if b and name.startswith(b+' ') and name[len(b)+1:]}
+          
           def identity_match_parts(t,r):
-              names={norm(v) for k,v in r.items() if isinstance(v,str) and (k=='product_name' or re.fullmatch(r'product_name_[a-z]{2,3}',k))}
-              target_name=norm(t['name'])
-              return bool(target_name and target_name in names), bool(brandset(t['brand']) & brandset(r.get('brands')))
+              raw_names=[v for k,v in r.items() if isinstance(v,str) and (k=='product_name' or re.fullmatch(r'product_name_[a-z]{2,3}',k))]
+              names={spelling(v) for v in raw_names if spelling(v)}
+              target_name=spelling(t['name'])
+              shared=equivalent_brands(t['brand']) & equivalent_brands(r.get('brands'))
+              name_ok=bool(target_name and target_name in names)
+              if shared and not name_ok:
+                  # Remove only the known matching brand prefix, not variant or size words.
+                  target_variants={target_name} | without_brand_prefix(target_name,shared)
+                  name_ok=bool(target_name and any(target_variants & ({n} | without_brand_prefix(n,shared)) for n in names))
+              # A missing brand is not a contradictory brand. Accept it only for
+              # the exact same OFF-origin identity, with a nonempty matching name.
+              same_origin=(t.get('source') in ('OFF','IDENTITY') and canonical(t.get('code')) and
+                           canonical(t.get('code'))==canonical(r.get('code')) and source_matches(t.get('url'),t['code']))
+              missing_ok=bool(same_origin and name_ok and norm(t['name']) in {norm(v) for v in raw_names} and
+                              (unbranded(t['brand']) or unbranded(r.get('brands'))) and
+                              (isinstance(t['brand'],str) or t['brand'] is None) and
+                              (isinstance(r.get('brands'),str) or r.get('brands') is None))
+              return name_ok, bool(shared) or missing_ok
           def same_identity(t,r):
               return all(identity_match_parts(t,r))
           
@@ -249,7 +282,7 @@ jobs:
               for t in targets:
                   key=canonical(t['code'])
                   if key: target_by_code[key].append(t)
-              matches={}; conflicts=set(); stats=Counter()
+              matches={}; conflicts=set(); stats=Counter(); known_brands={}
               with gzip.open(export,'rt',encoding='utf-8') as f:
                   for line in f:
                       r=json.loads(line); stats['source_rows']+=1
@@ -279,11 +312,24 @@ jobs:
                               if not name_ok:stats[f'{source}_name_mismatch']+=1
                               if not brand_ok:stats[f'{source}_brand_mismatch']+=1
                               conflicts.add(ident);continue
+                          # Do not let missing target metadata conceal incompatible explicit brands
+                          # in multiple source occurrences of the same barcode.
+                          observed=equivalent_brands(r.get('brands'))
+                          if observed:
+                              previous=known_brands.get(ident)
+                              if previous is not None and not (previous & observed):
+                                  stats['explicit_brand_conflicts']+=1;conflicts.add(ident);continue
+                              known_brands[ident]=observed if previous is None else previous & observed
                           source_url='https://world.openfoodfacts.org/product/'+code
                           if t['source'] in ('OFF','IDENTITY') and not source_matches(t['url'],code):
                               stats['provenance_rejections']+=1;conflicts.add(ident);continue
                           # Consistent identity with no front image is not conflicting evidence.
                           if not image or ident in conflicts:continue
+                          original_names={norm(v) for k,v in r.items() if isinstance(v,str) and (k=='product_name' or re.fullmatch(r'product_name_[a-z]{2,3}',k))}
+                          if norm(t['name']) not in original_names:
+                              stats['eligible_name_variant_occurrences']+=1
+                          if not (brandset(t['brand']) & brandset(r.get('brands'))):
+                              stats['eligible_brand_variant_or_missing_occurrences']+=1
                           record={**t,'photo_url':image,'photo_source':source_url,'photo_license':'CC BY-SA (Open Food Facts contributors)'}
                           if ident in matches and matches[ident]!=record: conflicts.add(ident)
                           else: matches[ident]=record
@@ -354,6 +400,19 @@ jobs:
               assert candidate_photo(code,{**b,'lang':[],'selected_images':{'front':{'display':{'en':url}}}})==url
               assert not candidate_photo(code,{**b,'images':{'front_en':{'rev':'1'*5000,'sizes':{'400':{}}}}})
               target={'source':'OFF','code':code,'country':'en:france','name':'Apple juice','brand':'Test','url':'https://world.openfoodfacts.org/product/'+code}
+              assert same_identity({'name':'Café apple juice','brand':"Bragg’s"},{**b,'product_name':'Cafe apple juice','brands':'Braggs'})
+              assert same_identity({'name':'Test Apple juice','brand':'Test'},b)
+              assert same_identity({'name':'Apple juice','brand':'Test'},{**b,'product_name':'Test Apple juice'})
+              assert not same_identity({'name':'Test Orange juice','brand':'Test'},b)
+              assert not same_identity({'name':'Apple juice 500 ml','brand':'Test'},{**b,'product_name':'Apple juice 1 L'})
+              assert not same_identity({'name':'Apple juice','brand':'Other'},b)
+              assert same_identity({**target,'brand':''},b)
+              assert same_identity(target,{**b,'brands':''})
+              assert not same_identity({**target,'source':'USDA','brand':''},b)
+              assert not same_identity({**target,'url':'https://example.com/product/'+code,'brand':''},b)
+              assert not same_identity({**target,'brand':''},{**b,'product_name':'Orange juice'})
+              assert not same_identity({**target,'brand':''},{**b,'code':'4006381333932'})
+              assert not same_identity({**target,'brand':''},{**b,'brands':['Test']})
               good={**b,'image_front_url':url}
               with tempfile.TemporaryDirectory() as folder:
                   source=Path(folder)/'fixture.jsonl.gz'
@@ -365,6 +424,15 @@ jobs:
                       for rows in ([good,bad],[bad,good]):
                           records,stats=screen(rows)
                           assert not records and stats['ambiguous_rows_excluded']==1
+                  # An unknown stored brand must never hide contradictory explicit source brands.
+                  for rows in ([good,{**good,'brands':'Other'}],[{**good,'brands':'Other'},good]):
+                      with gzip.open(source,'wt',encoding='utf-8') as file:
+                          for row in rows:file.write(json.dumps(row)+'\n')
+                      records,stats=read_matches([{**target,'brand':''}],source)
+                      assert not records and stats['explicit_brand_conflicts']==1
+                  with gzip.open(source,'wt',encoding='utf-8') as file:file.write(json.dumps(good)+'\n')
+                  records,stats=read_matches([{**target,'brand':''}],source)
+                  assert len(records)==1 and records[0]['photo_url']==url
                   modern={**b,'images':{'selected':{'front':{'en':nested}}}}
                   records,stats=screen([modern])
                   assert len(records)==1 and records[0]['photo_url']==url
