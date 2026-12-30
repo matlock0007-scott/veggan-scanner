@@ -22,6 +22,14 @@ const selected=[...done].sort((a,b)=>defs.get(a).n.start-defs.get(b).n.start);
 const code=selected.map(x=>defs.get(x).code).join('\n\n');
 const version=require('crypto').createHash('sha256').update(code).digest('hex').slice(0,16);
 const output=('// Generated from the existing app classifier. Do not manually change rules.\n'+code+'\nexport {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};\nexport const RULE_VERSION="'+version+'";\n');
+// Keep the browser's persisted-catalog version coupled to the generated classifier.
+const catalog=fs.readFileSync(path.join(root,'scripts/vv-catalog-screen.mjs'),'utf8');
+const suffix=catalog.match(/export const VERSION=RULE_VERSION\+'(-catalog-v\d+)'/);
+if(!suffix)throw Error('Catalog version suffix unavailable');
+const currentMarker=/const vvCurrentCatalogScreenVersion='[a-f0-9]{16}-catalog-v\d+';/g;
+if((html.match(currentMarker)||[]).length!==1)throw Error('Expected exactly one browser catalog version marker');
+const updatedHtml=html.replace(currentMarker,"const vvCurrentCatalogScreenVersion='"+version+suffix[1]+"';");
+if(process.argv.includes('--check')){if(updatedHtml!==html)throw Error('Browser catalog version is stale; regenerate classifier');}else if(updatedHtml!==html)fs.writeFileSync(path.join(root,'index.html'),updatedHtml);
 const destination=path.join(root,'supabase/functions/vv-live-product-lookup-v1/screen-core.mjs');
 if(process.argv.includes('--check')){if(fs.readFileSync(destination,'utf8')!==output)throw Error('App classifier changed: regenerate screen-core.mjs and rerun tests before edge deployment.');}else fs.writeFileSync(destination,output);
 console.log('Classifier parity version',version);

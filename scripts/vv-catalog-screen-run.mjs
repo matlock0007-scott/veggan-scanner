@@ -1,6 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {screen,VERSION} from './vv-catalog-screen.mjs';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 const TESTS=[
  ['Coconut drink','Coconut milk, water','Vegan'],
@@ -54,7 +55,29 @@ const TESTS=[
 for(const [name,ingredients,want] of TESTS)assert.equal(screen({name,ingredients,product_type:'food',label_language:'en'}).status,want);
 assert.ok(screen({name:'Drink',ingredients:'Water, vitamin D3'}).warnings.length);
 assert.ok(screen({name:'Oat milk',ingredients:'Oats, water. May contain milk'}).warnings.length);
-if(process.argv.includes('--test')){console.log('Catalog screening regressions passed',VERSION);process.exit(0);}
+if(process.argv.includes('--test')){
+ const app=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const marker=app.match(/const vvCurrentCatalogScreenVersion='([^']+)';/);
+ assert.equal(marker?.[1],VERSION,'Customer scanner must recognize the classifier version used by this job');
+ const start=app.indexOf('const vvCurrentCatalogScreenVersion=');
+ const end=app.indexOf('function vvImportedIdentityRelation(',start);
+ assert.ok(start>=0&&end>start);
+ const stored=new Function('classify','vvNonFoodResult','sameBarcode','vvImportedIdentityRelation',app.slice(start,end)+';return {vvImportedStoredResult,vvImportedAnimalScreen};');
+ const ordinary={status:'Needs Verification',ambiguityWarnings:[]};
+ const fixture=(status,ingredients,version=VERSION,reasons=['Saved evidence'])=>({code:'00012345678905',brand:'Fixture',name:'Fixture product',ingredients,screen_status:status,screen_version:version,screened_at:'2026-12-30',screen_evidence_hash:'evidence',screen_reasons:reasons});
+ const source=(...rows)=>({_vvImported:true,code:'00012345678905',_vvNutritionRecords:rows});
+ const result=stored(()=>ordinary,()=>ordinary,(a,b)=>a===b,()=> 'match');
+ assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia'))).status,'Not Vegan');
+ assert.equal(result.vvImportedAnimalScreen('00012345678905',source(fixture('Not Vegan','Tilapia'))).status,'Not Vegan');
+ assert.equal(result.vvImportedStoredResult('Water, milk (almond)',source(fixture('Vegan','Water, milk (almond)',VERSION,['Complete declared ingredient list consists solely of identified plant or mineral ingredients.']))).status,'Vegan');
+ assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia','unknown-catalog-v99'))),null);
+ assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia'),fixture('Vegan','Tilapia'))),null);
+ assert.equal(result.vvImportedStoredResult('New ingredients',source(fixture('Not Vegan','Tilapia'))),null);
+ assert.equal(result.vvImportedStoredResult('Tilapia',{...source(fixture('Not Vegan','Tilapia')),_vvCatalogConflict:true}),null);
+ const animal=stored(()=>({status:'Not Vegan'}),()=>ordinary,(a,b)=>a===b,()=> 'match');
+ assert.equal(animal.vvImportedStoredResult('Milk',source(fixture('Vegan','Milk'))).status,'Not Vegan');
+ console.log('Catalog screening and customer display regressions passed',VERSION);process.exit(0);
+}
 const url=process.env.VV_DATABASE_URL;
 if(!url)throw Error('Missing configured database connection');
 const limit=3000;
