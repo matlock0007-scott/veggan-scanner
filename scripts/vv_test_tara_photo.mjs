@@ -283,3 +283,33 @@ assert(run("vvPhotoPickPackage(readings)").needsReview,"Different pasta shapes n
 run('vvPhotoRecognize=async()=>({text:"KAIZEN\\nPROTEIN PASTA\\nLUMACHE",confidence:.95,confirmed:true});vvPSSearch=async()=>{$("vvPhotoStatus").textContent="mock exact catalog lookup";}');
 await run("vvPhotoReadFile(testFile)");assert(getEl("vvPSQuery").value==="KAIZEN PROTEIN PASTA LUMACHE"&&getEl("vvPhotoStatus").textContent==="mock exact catalog lookup","Two matching package readings automatically route to the existing catalog search");
 run("vvPhotoClearAll()");
+
+// Photo-only packaging clutter cleanup: never truncate real ingredient names.
+const labelCases=[
+ ["BRAGG\nIngredients: organic apple cider vinegar, water.\nNUTRITION FACTS\nCalories 0\nDistributed by Bragg\nNET WT 16 FL OZ","Ingredients: organic apple cider vinegar, water.",true],
+ ["Ingredients: water, oats, salt.\nKeep Refrigerated\nPlease recycle this jar\nNET WT 12 OZ","Ingredients: water, oats, salt.",false],
+ ["Ingredients: water, salt.\nBottled by Example LLC\nwww.example.test","Ingredients: water, salt.",false],
+ ["Ingredients: water, salt.\nNutrition Facts\nCalories 5\nContains: milk\nMay contain eggs\nDistributed by Example","Ingredients: water, salt.\nContains: milk\nMay contain eggs",true],
+ ["Ingredients: water, salt, coconut milk, cocoa butter.\nNutrition Facts\nCalories 10","Ingredients: water, salt, coconut milk, cocoa butter.",true],
+ ["Ingredients: water, salt,\nNutrition Facts\nCalories 10","Ingredients: water, salt,",false],
+ ["Ingredients: water, salt.\nNutrition Facts\nmilk, whey","Ingredients: water, salt.",false],
+ ["Ingredients: water, salt, contains less than 2% of citric acid.\nNutrition Facts","Ingredients: water, salt, contains less than 2% of citric acid.",true],
+ ["Ingredients: water, salt (processed in a facility), citric acid.\nNutrition Facts","Ingredients: water, salt (processed in a facility), citric acid.",true],
+ ["Ingredients: water, salt.\nNutrition Facts\nCalories 5\nContains: less than 2% sodium","Ingredients: water, salt.",true],
+];
+for(const [raw,want,bounded] of labelCases){sandbox.raw=raw;const draft=run("vvPhotoIngredientDraft(raw)");assert(draft.text===want&&draft.bounded===bounded,"Clutter cleanup preserves panel: "+raw.split("\n").slice(0,2).join(" / ")+" (got "+JSON.stringify(draft)+")");}
+sandbox.raw="Ingredients: water, oats, salt.\nNutrition Facts\nCalories 0\nContains: milk";
+let candidate=run("vvOcrCandidate({text:raw,confidence:97},true,{family:'original',variant:0})");
+assert(candidate.draft.includes("Contains: milk")&&!candidate.draft.includes("Calories"),"Barcode correction photo keeps mandatory dairy after nutrition heading");
+sandbox.raw="Ingredients: water, oats, salt.\nKeep Refrigerated\nPlease recycle this jar";
+candidate=run("vvOcrCandidate({text:raw,confidence:97},true,{family:'original',variant:0})");
+assert(!candidate.safe&&!candidate.draft.includes("Refrigerated")&&!candidate.draft.includes("jar"),"Barcode correction photo removes storage/recycling copy but requires review");
+sandbox.readings=[{text:"Ingredients: water, oats, salt.\nNutrition Facts",confidence:.95,family:"original"},{text:"Ingredients: water, oats, salt.\nKeep Refrigerated",confidence:.95,family:"second"}];
+assert(run("vvPhotoPickIngredient(readings)").needsReview,"An unbounded reading cannot corroborate automatic verification");
+sandbox.readings=[{text:"Ingredients: water, oats, salt.\nNutrition Facts\nCalories 5",confidence:.95,family:"original"},{text:"Ingredients: water, oats, salt.\nNutrition Facts\nCalories 5",confidence:.95,family:"second"}];
+sandbox.cleanPick=run("vvPhotoPickIngredient(readings)");
+assert(sandbox.cleanPick.bounded&&!sandbox.cleanPick.needsReview&&!sandbox.cleanPick.text.includes("Nutrition Facts"),"Two complete matching readings retain hidden boundary evidence without displaying nutrition headings");
+run('vvSIClearAll();vvPhotoRecognize=async()=>cleanPick');
+await run("vvSIReadFiles([testFile])");
+assert(getEl("vvSIText").value==="Ingredients: water, oats, salt."&&getEl("vvSIResult").textContent.startsWith("Vegan"),"Clean single-photo result still screens automatically against verified boundary metadata");
+run("vvSIClearAll()");
