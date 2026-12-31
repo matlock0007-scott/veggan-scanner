@@ -369,7 +369,7 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
 function vvOriginWarning(raw){
  const names=String(raw??'').normalize('NFKC');
- const source=/\b(?:rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;
+ const source=/\b(?:natural\s+flavou?rs?|rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;
  const found=[];
  for(const m of names.matchAll(source)){
   const before=names.slice(0,m.index),after=names.slice(m.index+m[0].length);
@@ -1695,22 +1695,22 @@ async function vvImportedBarcodeLookup(b){
 }
 // Read only current, exact-label bulk decisions. Current animal evidence, approved
 // records, manufacturer evidence and cross-source conflicts retain precedence.
-const vvCurrentCatalogScreenVersion='51629d162e4cdfaf-catalog-v10';
+const vvCurrentCatalogScreenVersion='188be4f44963fdb4-catalog-v10';
 function vvImportedStoredResult(raw,ext){
  if(!ext?._vvImported||ext._vvCatalogConflict||!String(raw||'').trim())return null;
- const label=String(raw).trim(), versions=['a68a9b0f9b4d9c9b-catalog-v1','a68a9b0f9b4d9c9b-catalog-v2','bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4','36bfd1b9213d6672-catalog-v8','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion];
+ const label=String(raw).trim(), versions=['a68a9b0f9b4d9c9b-catalog-v1','a68a9b0f9b4d9c9b-catalog-v2','bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4','36bfd1b9213d6672-catalog-v8','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion];
  const records=[ext,...(ext._vvIngredientEvidence||[])].flatMap(p=>p?._vvNutritionRecords||[]);
  const contextChanged=/non[ -]dairy|dairy[ -]free|milk[ -]free|(?:sunflower|pumpkin|sesame|hemp|flax|chia|watermelon)\s+seed\s+butter|just\s+egg/i.test(label);
  const declarationChanged=/\bcontains\s*[: ]|(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower|cocoa|cacao|shea|peanut|apple)[-–](?:milk|cream|creamer|cheese|butter|yogurt|yoghurt)/i.test(label);
- const matches=records.filter(r=>versions.includes(r?.screen_version)&&(!contextChanged||['bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion].includes(r.screen_version))&&(!declarationChanged||['aff06f422f5e53c3-catalog-v4','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion].includes(r.screen_version))&&r.screened_at&&r.screen_evidence_hash&&
+ const matches=records.filter(r=>versions.includes(r?.screen_version)&&(!contextChanged||['bb5dd571f2487e7b-catalog-v3','aff06f422f5e53c3-catalog-v4','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion].includes(r.screen_version))&&(!declarationChanged||['aff06f422f5e53c3-catalog-v4','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion].includes(r.screen_version))&&r.screened_at&&r.screen_evidence_hash&&
    ['Vegan','Not Vegan','Needs Verification'].includes(r.screen_status)&&sameBarcode(r.code,ext.code)&&
    String(r.ingredients||'').trim()===label&&vvImportedIdentityRelation({brands:r.brand,product_name:r.name},ext)==='match');
  if(!matches.length)return null;
  const statuses=new Set(matches.map(r=>r.screen_status));
  if(statuses.size!==1)return null;
  const saved=matches[0],current=ext._vvType&&ext._vvType!=='food'?vvNonFoodResult(raw,ext):classify(raw);
- const exactPlantRefinement=(/-catalog-v[234]$/.test(saved.screen_version)||['51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion].includes(saved.screen_version))&&saved.screen_reasons?.includes('Complete declared ingredient list consists solely of identified plant or mineral ingredients.');
- const normalizedRefinement=['51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion].includes(saved.screen_version)&&saved.screen_reasons?.includes('Complete ingredient label screened after non-substantive formatting normalization.');
+ const exactPlantRefinement=(/-catalog-v[234]$/.test(saved.screen_version)||['51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion].includes(saved.screen_version))&&saved.screen_reasons?.includes('Complete declared ingredient list consists solely of identified plant or mineral ingredients.');
+ const normalizedRefinement=['51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion].includes(saved.screen_version)&&saved.screen_reasons?.includes('Complete ingredient label screened after non-substantive formatting normalization.');
  if(current.status==='Not Vegan'||saved.screen_status==='Vegan'&&current.status!=='Vegan'&&!exactPlantRefinement&&!normalizedRefinement)return current;
  const strings=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()).slice(0,30):[];
  const reasons=[...new Set(matches.flatMap(r=>strings(r.screen_reasons)))];
@@ -1722,7 +1722,7 @@ function vvImportedStoredResult(raw,ext){
 // Preserve reliable exact-barcode animal classification when display text differs.
 function vvImportedAnimalScreen(code,ext){
  if(!ext?._vvImported||ext._vvCatalogConflict)return null;
- const records=(ext._vvNutritionRecords||[]).filter(r=>sameBarcode(r.code,code)&&['36bfd1b9213d6672-catalog-v8','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9',vvCurrentCatalogScreenVersion].includes(r.screen_version)&&r.screened_at&&r.screen_evidence_hash&&String(r.ingredients||'').trim()&&vvImportedIdentityRelation({brands:r.brand,product_name:r.name},ext)==='match');
+ const records=(ext._vvNutritionRecords||[]).filter(r=>sameBarcode(r.code,code)&&['36bfd1b9213d6672-catalog-v8','51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10',vvCurrentCatalogScreenVersion].includes(r.screen_version)&&r.screened_at&&r.screen_evidence_hash&&String(r.ingredients||'').trim()&&vvImportedIdentityRelation({brands:r.brand,product_name:r.name},ext)==='match');
  if(!records.length||records.some(r=>r.screen_status!=='Not Vegan'))return null;
  const reasons=[...new Set(records.flatMap(r=>Array.isArray(r.screen_reasons)?r.screen_reasons:[]))];
  return {status:'Not Vegan',reasons:reasons.length?reasons:['Saved exact-barcode animal-ingredient classification.'],explanation:'Saved exact-barcode ingredient screening; not manufacturer certification.',caution:'Check the current package if its formulation has changed.'};

@@ -422,6 +422,20 @@ for (const [n,label] of misleadingQualifiers)if(typeof label==="string")check(la
 for (const label of ["water, oats, soy lecithin","cream of coconut, sugar","cocoa butter, sugar, milk-free","egg-free, wheat flour, olive oil","vegan butter, palm oil, salt","water, iron, magnesium stearate","vitamin D3 (from lichen), sunflower oil","water, oats, salt. May contain milk.","水、食塩、砂糖","agua, sal, azúcar"])check(label,"Vegan");
 for(const label of ["water, [unreadable], salt","water, oats, salt...","natural","The future of plant protein","water, oats, salt,","water, milk powder","water, oats. Contains: fish.","water, vegan honey","water, plant-based chicken fat","water, vitamin D3 (from sheep wool)"])check(label,"notV");
 for(const [label,has] of [["water, sugar, vitamin D3",true],["water, soy lecithin",false],["water, vitamin D3 (from lichen)",false],["water, mono- and diglycerides",true],["iron, vegetable magnesium stearate",false]]){const r=check(label,"Vegan");if(Boolean(r.ambiguityWarnings?.length)!==has){console.log("FAIL warning",label,r);failures++;}}
+// Natural flavor(s) is an unspecified source, not a declared animal ingredient.
+for (const label of [
+  "Potatoes, vegetable oil (canola, corn, soybean, and/or sunflower oil), sugar, and less than 2% of salt, dextrose, corn maltodextrin, molasses, torula yeast, onion powder, spices, tomato powder, paprika, natural flavors, corn starch, carob powder, paprika extract (color), yeast extract, and garlic powder.",
+  "Water, sugar, natural flavor",
+  "Water, sugar, natural flavours"
+]) {
+  const r=check(label,"Vegan");
+  if(!r.ambiguityWarnings?.some(w=>/^natural flavou?rs?$/i.test(w))) {console.log("FAIL natural flavor warning",label,r);failures++;}
+}
+for (const label of ["Water, sugar, plant-derived natural flavors","Water, sugar, natural flavor (plant-based)"]) {
+  const r=check(label,"Vegan");
+  if(r.ambiguityWarnings?.some(w=>/^natural flavou?rs?$/i.test(w))) {console.log("FAIL qualified natural flavor warning",label,r);failures++;}
+}
+for (const label of ["Water, sugar, natural flavors, milk powder","Water, sugar, natural flavors (animal-derived)"]) check(label,"Not Vegan");
 for (const [cat,a,b] of clearVeganCases)check(b||a,"Vegan");
 for (const [cat,a] of catNotVegan)if(!a.startsWith("Glucosamine, chondroitin"))check(a,"notV");
 const amb=check("Glucosamine, chondroitin sulfate, cellulose","Vegan");if(amb.ambiguityWarnings?.length!==2)throw Error("Missing source ambiguity");

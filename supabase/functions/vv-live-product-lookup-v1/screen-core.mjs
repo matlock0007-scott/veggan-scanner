@@ -24,7 +24,7 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
 
 function vvOriginWarning(raw){
  const names=String(raw??'').normalize('NFKC');
- const source=/\b(?:rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;
+ const source=/\b(?:natural\s+flavou?rs?|rennet|vitamin\s+d3|cholecalciferol|glycerin(?:e)?|glycerol|stearic acid|(?:magnesium|calcium) stearate|mono\s*[-–]?\s*(?:and|&)\s*di\s*[-–]?\s*glycerides?|monoglycerides?|diglycerides?|l[ -]?cysteine|enzymes?|lipase|lecithin|squalene|squalane|fatty acids?|glucosamine|chondroitin|hyaluronic acid|e\s*(?:422|470[ab]?|471|472[a-f]?|481|482|570|572|920))\b/gi;
  const found=[];
  for(const m of names.matchAll(source)){
   const before=names.slice(0,m.index),after=names.slice(m.index+m[0].length);
@@ -231,4 +231,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="51629d162e4cdfaf";
+export const RULE_VERSION="188be4f44963fdb4";
