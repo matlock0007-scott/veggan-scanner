@@ -13,6 +13,8 @@ const catalogAdvisory=/\b(?:may\s+(?:also\s+)?contain|traces? of|peut contenir|p
 const catalogDeclaration=/\b(?:contains|ingredients?|contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i;
 function baseScreen(row){
  const raw=String(row.ingredients??'').trim(),name=row.name||'', inferred=category(name);
+ // Imported language metadata is frequently defaulted to English; use the actual label text.
+ // Keep unreliable or incomplete labels pending rather than guessing a vegan status.
  const type=inferred||row.product_type||'food', lang=row.label_language||'en';
  const pending=(reason)=>({status:'Needs Verification',reasons:[reason],warnings:[]});
  if(!raw)return pending('No complete ingredient list available.');
