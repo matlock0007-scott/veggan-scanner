@@ -29,7 +29,7 @@ function baseScreen(row){
  }
  const reasons=Array.isArray(r.reasons)&&r.reasons.length?r.reasons:[r.explanation||'Ingredient evidence could not support a reliable decision.'];
  const warnings=[...(r.ambiguityWarnings||[])];
- if(/\b(?:may\s+(?:also\s+)?contain|traces?\s+of|shared\s+(?:equipment|facility)|manufactured\s+in\s+a\s+facility|processed\s+in\s+a\s+facility)\b/i.test(raw))warnings.push('Cross-contact or precautionary label statement present; check the original label.');
+ if((catalogAdvisory.test(raw)||/\b(?:shared\s+(?:equipment|facility)|manufactured\s+in\s+a\s+facility|processed\s+in\s+a\s+facility)\b/i.test(raw)))warnings.push('Cross-contact or precautionary label statement present; check the original label.');
  if(!['Vegan','Not Vegan','Needs Verification'].includes(r.status))throw new Error('Unexpected classification status');
  return {status:r.status,reasons,warnings:[...new Set(warnings)]};
 }
