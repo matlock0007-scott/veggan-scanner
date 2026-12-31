@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v13';
+export const VERSION=RULE_VERSION+'-catalog-v14';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -84,6 +84,52 @@ function exactPlantPart(part){
  return plant(s);
 }
 const animalExact=/^(?:(?:fresh|frozen|raw|cooked|boneless|skinless|organic|free range|free-range)\s+)*(?:eggs?|duck|tilapia|guinea fowl|mackerel|halibut|pollock|hake|sole|flounder|plaice|sea bass|seabass|sea bream|seabream|snapper|grouper|swordfish|catfish|carp|perch|pike|sardine|sardines|anchovy|anchovies|herring|eel|monkfish|mahi mahi|barramundi|arctic char|sturgeon|caviar|roe|scallop|scallops|mussel|mussels|clam|clams|oyster|oysters|squid|octopus|cuttlefish|crayfish|langoustine|abalone|urchin|sea urchin|frog|frog legs|alligator|bison|buffalo|elk|boar|pheasant|quail|partridge|pigeon|squab|duck breast|duck breasts|duck leg|duck legs|goose|goose breast|rabbit|rabbit meat|chicken breast|turkey breast|poultry|turkey|veal|beef|pork|lamb|venison|mutton|fish|salmon|tuna|cod|haddock|trout|shrimp|prawns?|lobster|crab|escalope de dinde|viande de dinde|viande de porc|viande de bœuf|viande de boeuf|viande de poulet|filet de poulet|filet de canard|magret de canard|pechuga de pato|pechuga de pollo|carne de cerdo|carne de res|carne de vacuno|hähnchenbrust|entenbrust|schweinefleisch|rindfleisch|putenbrust|petto di pollo|carne di maiale)(?:\s+\d+(?:[.,]\d+)?\s*%)?$/iu;
+
+// Recognize the actual ingredient text, independently of legacy label_language="en".
+// Every newly accepted plant list must be fully recognized. Unknown words, partial
+// allergen notices, and damaged/non-ingredient text are not promoted to Vegan.
+const multilingualPlantTerms=new Set((
+ "jus de cranberry à base de concentré|jus de canneberge concentré|jus de cranberry|canneberge|canneberges|cranberry|vitamine c|concentré de légume et fruit|carotte et cranberry|carotte|quinoa real roja|quinoa roja|dattes|dátiles|amandes|almendras|avena|cacao|huile de palme|sirop de glucose-fructose|farine de blé|pois|poivre|pommes bio|rhubarbe bio|rhubarbe|vinaigre de cidre|huile de tournesol|pomme de terre|sirop de glucose en poudre|graines de courges|graines de courge|graines de tournesol|graines de lin|witte kool|wortel|radijs|rode ui|rode kool|witte bonen|zwarte bonen|tarwebloem|tarwemeel|aardappelzetmeel|maïszetmeel|water|olie|olijfolie|koolzaadolie|citroenzuur|natuurlijk aroma|natürliches orangenaroma|orangensaft aus orangensaftkonzentrat|orangenextrakt|anderen natürlichen aromen|ascorbinsäure e300|citronensäure e330|johannisbrotkernmehl|beta-carotin|brauwasser|gerstenmalz|hopfen|weizenmehl|weizenvollkornmehl|vollkornweizenmehl|maisstärke|kartoffelstärke|reismehl|reisstärke|süßkartoffeln|weisse bohnen|weiße bohnen|pintobohnen|kichererbsen|rote linsen|gelbe linsen|haferflocken|hafermehl|gerstenmehl|dinkelmehl|roggenmehl|vollkornhafer|sonnenblumenkerne|kürbiskerne|leinsamen|mandeln|haselnüsse|cashewnüsse|erdnüsse|walnüsse|sesam|kokosraspeln|kakaomasse|kakaobutter|kakaopulver|schwarzer pfeffer|tellicherry pfeffer|natriumacetat|kaliumcitrat|kaliumcitrate|zitronensäure|milchsäure|glucono-delta-lacton|knoblauchpulver|zwiebelpulver|ingwer|nelken|thymian|schnittlauch|reisfasern|kaliumchlorid|rote beete|paprikapulver|chiliextrakt|rauchsalz|rauch|paprika rot|paprika gelb|paprika grün|passierte tomaten|reisgrieß|agavendicksaft|zitronensaftkonzentrat|zitronensaftpulver|dextrose|maltodextrin|hefeextrakt|zucker|speisesalz|meersalz|kartoffeln|rapsöl|sonnenblumenöl|olivenöl|pflanzenöl|wasser|kohlensäure|kohlendioxid|salz|flores|semillas de girasol|semillas de calabaza|semillas de lino|aceite de oliva|aceite de girasol|aceite de colza|aceite de palma|harina de maíz|harina de trigo integral|harina de avena|harina de arroz|arroz integral|avena integral|almidón de maíz|almidón de patata|azúcar de caña|azucar|sal yodada|sal marina|ajo|cebolla|especias|pimienta|pimentón|vinagre|garbanzos|lentejas|frijoles|nueces|cacahuetes|cacahuate|avellanas|almendras|dátiles|pasas|semillas de chía|semillas de sésamo|mąka pszenna|mąka żytnia|mąka ryżowa|mąka kukurydziana|woda|sól|cukier|olej rzepakowy|olej słonecznikowy|skrobia kukurydziana|skrobia ziemniaczana|marchew|ziemniaki|pomidory|cebula|czosnek|pieprz|ryż|płatki owsiane|soja|mąka z pszenicy durum|kasza manna|pszenica durum|pszenica|sok z cytryny|kwas cytrynowy|pektina|pektyna|guma guar|erytrytol|glikozydy stewiolowe|koncentrat marchwi|difosforany|trifosforany|lecytyna sojowa|sok jabłkowy|maliny|truskawki|borówki|jagody|gulrot|vann|søtpotet|durumhvetemel|kokt couscous|rapsolje|havre|sukker|potetstivelse|maisstivelse|hvetemel|glukose-fruktosesirup|glukosesirup|sirup|rålakris|ammoniumklorid|modifisert maisstivelse|modifisert potetstivelse|kokos|palmekjerne|solsikkeolje|byggmalt|maltet bygg|humle|karbondioksid|melkesyre|sitronsyre|havsalt|salt|brauwasser|orge|malt d'orge|malt d’orge|extrait de houblon|farine de froment|graisse végétale|amidon de froment|sirop de glucose|carbonates d'ammonium et de sodium|l-cystéine|acide malique|acide citrique|acide ascorbique|spiruline|carotte|pomme|citrouille|tomate|radis|carthame|tocopherols|ascorbique"
+).split('|'));
+// Exact animal ingredients in the supported label languages, not substrings of exemptions.
+const multilingualAnimalTerms=new Set(("mleko|białka mleka|białko mleka|mleko w proszku|odtłuszczone mleko w proszku|serwatka|serwatka w proszku|jaja|jajka|białko jaja|żółtko jaja|żelatyna wieprzowa|żelatyna|miód|masło|twaróg|śmietana|yaourt entier aux ferments vivants|yaourt entier|yaourt|lait entier|lait écrémé|lait pasteurisé|poudre de lait|lactosérum|viande de poulet|viande de dinde|graisse de canard|carne de pavo|carne de pollo|carne de cerdo|carne de vacuno|leche entera|leche desnatada|leche en polvo|suero de leche|huevo|huevos|miel|kylling|kyllingkjøtt|melk|melkepulver|melkefett|skummetmelkpulver|egg|honning|svinekjøtt|storfekjøtt|koemelk|melkpoeder|weipoeder|roomboter|boter|eieren|honing|vollmilch|milchpulver|milchfett|süßmolkenpulver|magermilchpulver|kuhmilch|hähnchenfleisch|schweinefleisch|rindfleisch|gelatine|honig|quark|frischkäse|joghurt").split('|'));
+const multiGroups=/^(?:acidifiants?|correcteur[s]? d.acidité|antioxydants?|antioxidants?|colorants?|stabilisants?|gélifiants?|épaississants?|denrées alimentaires colorantes|concentré de légume et fruit|säuerungsmittel|säureregulator|antioxidationsmittel|farbstoffe?|stabilisator|verdickungsmittel|gewürzzubereitung|gewürze|rauchsalz|acidulantes?|acidificantes?|regulador(?:es)? de acidez|antioxidantes?|colorantes?|estabilizantes?|espesantes?|substancje słodzące|substancje zagęszczające|regulatory kwasowości|barwniki|fortykningsmiddel|surhetsregulerende middel|emulgator|emulgatore|emulgatoren|emulsificante|emulsionante|emulgatorer)$/iu;
+const multiAmbiguous=new Map([["l-cystéine","L-cysteine"],["l-cysteine","L-cysteine"],["tocopherols","Tocopherols"],["tocophérols","Tocopherols"],["glycérol","Glycerol"],["glicerina","Glycerin"],["mono - et diglycérides","Mono- and diglycerides"],["mono- und diglyceride","Mono- and diglycerides"],["mono - og diglycerider av fettsyrer","Mono- and diglycerides"],["natürliches aroma","Natural flavor"],["natürliche aromen","Natural flavor"],["arôme","Unspecified flavor"],["arômes","Unspecified flavor"],["aroma","Unspecified flavor"],["aromen","Unspecified flavor"]]);
+function splitMulti(s){
+ const out=[];let depth=0,start=0;
+ for(let i=0;i<s.length;i++){const ch=s[i];if(ch==='(')depth++;else if(ch===')')depth--;else if(!depth&&(/[;,•·]/.test(ch)||ch==='-'&&/\s/.test(s[i-1]||'')&&/\s/.test(s[i+1]||''))){out.push(s.slice(start,i).trim());start=i+1;}}
+ out.push(s.slice(start).trim());return out;
+}
+function multilingualComplete(row,text,advisory){
+ // Reject unsupported declaration/advisory markers instead of dropping text.
+ if(!text||text.length>1800||/[{}\[\]<>]|\\[rn]|\.\.\.|…|\b(?:allergènes|allergeny|allergens?|contient|contains|contiene|enthält|bevat|zawiera|inneholder|indholder|may contain|peut contenir|kann enthalten|kann spuren|może zawierać|může obsahovat|môže obsahovať|free from|without|sans|sin|senza|ohne|zonder|bez|uten|fri for|sans traces|kan spår|kan indeholde|kan inneholde|kan innehålla|nyomokban|tartalmazhat|lahko vsebuje|può contenere|pode conter|pode conter vestígios|trazas|sporen|śladowe ilości|traces|allergie|allergenen|allergia|allergen|não contém|non contiene|ne contient pas|contains no|nicht enthalten)\b/iu.test(text))return null;
+ const source=(advisory?text.replace(/[,;.-]\s*$/,''):text).replace(/(\d),(\d)(?=\d*\s*%)/g,'$1.$2').replace(/(\d)\s*%/g,'$1%').replace(/[.!。]+$/,'').trim();
+ if(!balanced(source))return null;
+ const warnings=new Set();let foreign=false, animal=false;
+ function token(str,depth=0){
+  if(depth>5)return false;
+  let s=str.trim().replace(/^\d+(?:\.\d+)?\s*%\s*/,'').replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/,'').replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();
+  if(!s)return false;
+  // Parenthetical composition is accepted only with a recognized base/group and every subingredient recognized.
+  const par=s.match(/^([^()]+?)\s*\((.+)\)$/s);
+  if(par){const prefix=par[1].trim().replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();if(!multiGroups.test(prefix)&&!multilingualPlantTerms.has(prefix)&&!exactPlantPart(prefix))return false;foreign=true;return splitMulti(par[2]).every(x=>token(x,depth+1));}
+  const colon=s.match(/^([^:]+):\s*(.+)$/s);if(colon){if(!multiGroups.test(colon[1].trim()))return false;foreign=true;return token(colon[2],depth+1);}
+  if(multilingualAnimalTerms.has(s)){animal=true;foreign=true;return true;}
+  if(multiAmbiguous.has(s)||unspecifiedFlavor.test(s)){warnings.add((multiAmbiguous.get(s)||'Natural or unspecified flavoring')+': source unspecified; check manufacturer if needed.');foreign=true;return true;}
+  if(multilingualPlantTerms.has(s)){foreign=true;return true;}
+  return exactPlantPart(s);
+ }
+ const parts=splitMulti(source);
+ if(parts.length===0||parts.some(x=>!x))return null;
+ const ok=parts.map(x=>token(x));
+ // Unknown terms do not invalidate an otherwise unambiguous declared direct animal ingredient;
+ // do not treat fragments of an unknown compound or precautionary notice as animal evidence.
+ if(animal&&foreign)return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.','Exact multilingual ingredient identification.'],warnings:[]};
+ if(!foreign||!ok.every(Boolean)||parts.every(x=>multiAmbiguous.has(x)||unspecifiedFlavor.test(x)||/^sul(?:ph|f)ites?$/i.test(x))||vvUntrustedFoodIssue(row.name,String(row.ingredients||'')))return null;
+ if(advisory)warnings.add('Precautionary cross-contact statement present; does not change vegan status.');
+ return {status:'Vegan',reasons:[warnings.size&&[...warnings].some(x=>x.includes('source unspecified'))?'Complete declared ingredient list contains identified plant or mineral ingredients and unspecified-origin flavorings only.':'Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Exact multilingual parsing; every declared ingredient identified.'],warnings:[...warnings]};
+}
+
 export function screen(row){
  const current=baseScreen(row);
  if(current.status!=='Needs Verification'||!current.reasons.includes('The ingredient text or language could not be reliably interpreted.'))return current;
@@ -127,6 +173,8 @@ export function screen(row){
   ['edamame (soybeans)',false],
   ['organic edamame (green soybeans)',false]
  ]);
+ const multi=multilingualComplete(row,intentional,Boolean(boundary));
+ if(multi)return multi;
  const whole=intentional.replace(/[.!。]+$/,'').trim();
  if(reviewedWhole.has(whole)&&!vvUntrustedFoodIssue(row.name,raw))return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:[...(reviewedWhole.get(whole)?[reviewedWhole.get(whole)]:[]),...(boundary?['Precautionary cross-contact statement present; does not change vegan status.']:[])]};
  const parts=intentional.replace(/(\d),(\d+\s*%)/g,'$1.$2').split(/[,;、，；•·]|\s+[–—-]\s+/).map(x=>x.trim().replace(/[.!。]+$/,'').trim()).filter(Boolean);
