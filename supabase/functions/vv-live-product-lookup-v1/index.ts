@@ -1,4 +1,6 @@
-import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality,RULE_VERSION} from "./screen-core.mjs";
+import {vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,quality} from "./screen-core.mjs";
+import {screen as screenCatalog} from "./catalog-screen.mjs";
+const LIVE_SCREEN_VERSION="6518474a68166328";
 const allowedOrigins=new Set(["https://verifiedvegan.app","https://www.verifiedvegan.app","https://matlock0007-scott.github.io"]);
 function corsFor(req:Request):Record<string,string>{
  const origin=req.headers.get("Origin")||"";
@@ -162,11 +164,11 @@ function screenEvidence(label:{text:string,lang:string}|null, type:string,name:s
  if(!label)return {status:"Needs Verification",reasons:["No complete ingredient list available."],ambiguityWarnings:[]};
  const ext={_vvType:type,...tags};
  try{
-  const r=type==="food"?classify(label.text):vvNonFoodResult(label.text,ext);
+  const screened=type==="food"?screenCatalog({name,ingredients:label.text,product_type:type,label_language:label.lang}):null;
+  const r=screened?{...screened,ambiguityWarnings:screened.warnings}:vvNonFoodResult(label.text,ext);
   if(r.status==="Vegan"){
    const issue=vvExternalIngredientConflict(ext)?"External ingredient or allergen evidence conflicts with the ingredient list.":type==="food"?vvUntrustedFoodIssue(name,label.text):"";
    if(issue)return {status:"Needs Verification",reasons:[issue],ambiguityWarnings:r.ambiguityWarnings||[]};
-   if(type==="food"&&label.lang!=="en"&&!vvLabelScreen(label.text,label.lang))return {status:"Needs Verification",reasons:["The ingredient language could not be reliably interpreted."],ambiguityWarnings:r.ambiguityWarnings||[]};
   }
   return r;
  }catch{return {status:"Needs Verification",reasons:["Ingredient screening could not be completed."],ambiguityWarnings:[]};}
@@ -180,7 +182,7 @@ function openEvidenceRow(p:any,raw:any,code:string){
  const result=screenEvidence(label,id.p_type,id.p_name,tags);
  const safeList=(v:unknown)=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=500&&!/[<>\u0000-\u001f]/.test(x)).slice(0,30):[];
  const time=Number(raw.last_modified_t),modified=Number.isFinite(time)&&time>=946684800&&time*1000<=Date.now()?new Date(time*1000).toISOString():null;
- return {code:id.p_code,name:id.p_name,brand:id.p_brand,product_type:id.p_type,source_url:id.p_source_url,ingredients_text:label?.text||null,label_language:label?.lang||null,photo_url:pic,source_modified_at:modified,allergens_tags:label?tags.allergens_tags:[],traces_tags:label?tags.traces_tags:[],analysis_tags:label?tags.ingredients_analysis_tags:[],screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:RULE_VERSION};
+ return {code:id.p_code,name:id.p_name,brand:id.p_brand,product_type:id.p_type,source_url:id.p_source_url,ingredients_text:label?.text||null,label_language:label?.lang||null,photo_url:pic,source_modified_at:modified,allergens_tags:label?tags.allergens_tags:[],traces_tags:label?tags.traces_tags:[],analysis_tags:label?tags.ingredients_analysis_tags:[],screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:LIVE_SCREEN_VERSION};
 }
 async function archiveSavedPhoto(code:string):Promise<void>{
  const k=validGtin(code),url=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -287,7 +289,7 @@ async function saveUsdaEvidence(f:any,code:string){
  const result=screenEvidence(label,"food",id.name,{allergens_tags:[],traces_tags:[],ingredients_analysis_tags:[]});
  const safeList=(v:unknown)=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=500&&!/[<>\u0000-\u001f]/.test(x)).slice(0,30):[];
  const time=Date.parse(f.modifiedDate||f.publicationDate||"");
- const row={code:validGtin(code),name:id.name,brand:id.brand,fdc_id:String(f.fdcId),ingredients_text:label?.text||null,source_modified_at:Number.isFinite(time)&&time<=Date.now()?new Date(time).toISOString():null,screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:RULE_VERSION};
+ const row={code:validGtin(code),name:id.name,brand:id.brand,fdc_id:String(f.fdcId),ingredients_text:label?.text||null,source_modified_at:Number.isFinite(time)&&time<=Date.now()?new Date(time).toISOString():null,screen_status:result.status,screen_reasons:safeList(result.reasons),screen_warnings:safeList(result.ambiguityWarnings),screen_version:LIVE_SCREEN_VERSION};
  const url=Deno.env.get("SUPABASE_URL"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");if(!url||!service)return "write_unconfigured";
  try{
   const r=await fetch(url+"/rest/v1/rpc/vv_save_live_usda_evidence_v1",{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},body:JSON.stringify({p:row}),signal:AbortSignal.timeout(1900)});
