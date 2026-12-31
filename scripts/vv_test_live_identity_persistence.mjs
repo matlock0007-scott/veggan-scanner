@@ -35,6 +35,7 @@ console.log('PASS: persistence, exact barcode, service-only write, cache reuse, 
 
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {classify,vvUntrustedFoodIssue,vvExternalIngredientConflict} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const fn=html.slice(html.indexOf('async function vvExistingSourceLookup(b)'),html.indexOf('// Non-food labels require a separate conservative screen'));
 let direct=null,local=null,bulk=[],full=[],persistCalls=0,fullCalls=0,identityReads=0;
@@ -43,6 +44,7 @@ const ctx=vm.createContext({
  vvCacheExternalEvidence:async()=>{persistCalls++;return 'saved';},vvOpenPhotoSource:()=>false,
  vvImportedBarcodeLookup:async()=>({matches:bulk,nutritionRows:[],errors:0}),
  externalLookup:async()=>direct,vvPublicImportedIdentity:async()=>{identityReads++;return local;},
+ classify,vvUntrustedFoodIssue,vvExternalIngredientConflict,
  quality:x=>!!x,vvSupplementalIdentityLookup:()=>null,vvNutritionValues:()=>({}),nutritionAmount:x=>x??null,
  vvLiveServerLookup:async()=>{fullCalls++;return full;},vvMergeLiveServer:(base,live)=>base||live[0],
  vvCacheExternalIdentity:async()=>{persistCalls++;return 'saved';},vvAltImage:x=>x||'',
