@@ -146,6 +146,10 @@ if(process.argv.includes('--test')){
  assert.equal(result.vvImportedStoredResult('Tilapia',{...source(fixture('Not Vegan','Tilapia')),_vvCatalogConflict:true}),null);
  const animal=stored(()=>({status:'Not Vegan'}),()=>ordinary,(a,b)=>a===b,()=> 'match');
  assert.equal(animal.vvImportedStoredResult('Milk',source(fixture('Vegan','Milk'))).status,'Not Vegan');
+ assert.equal(screen({name:'Insalatissima Cous Cous',ingredients:'couscous',product_type:'food'}).status,'Needs Verification','Prepared dish component alone must not be treated as a complete ingredient list');
+ assert.equal(screen({name:'Golden Caramel Rooibos',ingredients:'Rooibos, Flavouring (2.8%), Safflowers (1%)',product_type:'food'}).status,'Vegan');
+ assert.equal(screen({name:'Halfvolle melk',ingredients:'Halfvolle MELK*\n*van biologische oorsprong',product_type:'food'}).status,'Not Vegan');
+ assert.equal(screen({name:'Unknown',ingredients:'agua, unidentified powder',product_type:'food'}).status,'Needs Verification');
  console.log('Catalog screening and customer display regressions passed',VERSION);process.exit(0);
 }
 const url=process.env.VV_DATABASE_URL;
@@ -160,7 +164,7 @@ const REVERSE_AFFECTED='(milk|cream[ -]cheese|sour[ -]cream|ice[ -]cream|cream|c
 const NATURAL_FLAVOR_AFFECTED='natural[[:space:]]+flavou?rs?';
 // Re-review unresolved labels only on a classifier version change or changed evidence hash.
  // A current-version unresolved result is a valid completed screening, not an endless retry.
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(t.screen_version IN ('188be4f44963fdb4-catalog-v10','188be4f44963fdb4-catalog-v11') AND t.screen_status IN ('Vegan','Not Vegan'),false) AND NOT coalesce(((t.screen_version IN ('51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10','188be4f44963fdb4-catalog-v10') AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* ${q(NATURAL_FLAVOR_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(t.screen_version IN ('188be4f44963fdb4-catalog-v10','188be4f44963fdb4-catalog-v11','188be4f44963fdb4-catalog-v12') AND t.screen_status IN ('Vegan','Not Vegan'),false) AND NOT coalesce(((t.screen_version IN ('51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10','188be4f44963fdb4-catalog-v10') AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* ${q(NATURAL_FLAVOR_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).',/statement timeout/i.test(p.stderr||'')?'statement timeout':/lock timeout/i.test(p.stderr||'')?'lock timeout':/safety threshold/i.test(p.stderr||'')?'storage safety threshold':'other SQL error');throw Error('Database step failed, exit '+p.status);}
@@ -174,7 +178,7 @@ function sql(statement){
  const tables=['vv_bulk_off','vv_bulk_usda','vv_alternative_catalog'];
 const hash=(table,alias='t')=>`md5(jsonb_build_array(${['code','country','name','brand','category','ingredients','url',...(table==='vv_alternative_catalog'?[]:['product_type','label_language','source_date'])].map(c=>alias+'.'+c).join(',')})::text)`;
 const sizeGuard="DO $$ BEGIN IF pg_database_size(current_database())>=4.5*1024*1024*1024 THEN RAISE EXCEPTION 'Catalog screening safety threshold reached'; END IF; END $$;";
-const fields="code text,country text,hash text,status text,reasons jsonb,warnings jsonb";
+const fields="code text,country text,hash text,previous_status text,status text,reasons jsonb,warnings jsonb";
 // Reconcile reviewed exact-GTIN component-only labels before screening; do not infer on unmatched formulations.
 // The original partial component and the USDA evidence URL remain in reasons for traceability.
 const componentRepairs=sql(`BEGIN; SET LOCAL lock_timeout='1s'; SET LOCAL statement_timeout='90s'; ${sizeGuard}
@@ -199,20 +203,20 @@ eligible AS (
 ) SELECT json_build_object('reconciled_components',count(*)) FROM changed;
 ${sizeGuard} COMMIT;`);
 console.log('Exact-source component reconciliation',JSON.stringify(componentRepairs));
-let total=0;
+let total=0,totalResolved=0;
 for(const table of tables){
- let cursor=null,done=0;
+ let cursor=null,done=0,resolved=0;
  const h=hash(table),type=table==='vv_alternative_catalog'?"'food'::text as product_type,'en'::text as label_language":"t.product_type,t.label_language";
  while(true){
-  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
+  const rows=sql(`SELECT row_to_json(s) FROM (SELECT t.code,t.country,t.name,t.ingredients,t.screen_status AS previous_status,${type},${h} AS hash FROM public.${table} t WHERE nullif(btrim(t.ingredients),'') IS NOT NULL AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM ${h}) ${cursor?`AND (t.code,t.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY t.code,t.country LIMIT ${limit}) s;`);
   if(!rows.length)break;
   cursor=rows[rows.length-1];
-  const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,...screen(r)}));
-  const saved=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
-  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status)
-  SELECT json_build_object('saved',count(*)) FROM changed; ${sizeGuard} COMMIT;`)[0].saved;
-  done+=saved;total+=saved;
-  if(done%15000===0||saved!==rows.length||rows.length<limit)console.log(table,'saved this run',done,'batch',saved,'of',rows.length);
+  const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,previous_status:r.previous_status,...screen(r)}));
+  const written=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
+  WITH changed AS (UPDATE public.${table} t SET screen_status=s.status, screen_reasons=s.reasons,screen_warnings=s.warnings,screen_version=${q(VERSION)},screen_evidence_hash=s.hash,screened_at=now() FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS s(${fields}) WHERE t.code=s.code AND t.country=s.country AND ${h}=s.hash AND coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_status IS NOT DISTINCT FROM s.previous_status AND (t.screen_status IS NULL OR ${STALE} OR t.screen_evidence_hash IS DISTINCT FROM s.hash) RETURNING t.screen_status,s.previous_status)
+  SELECT json_build_object('saved',count(*),'newly_resolved',count(*) FILTER (WHERE previous_status='Needs Verification' AND screen_status IN ('Vegan','Not Vegan'))) FROM changed; ${sizeGuard} COMMIT;`)[0];
+  done+=written.saved;total+=written.saved;resolved+=written.newly_resolved;totalResolved+=written.newly_resolved;
+  console.log(table,'reviewed batch',rows.length,'saved',written.saved,'newly resolved',written.newly_resolved,'cumulative resolved',resolved);
  }
  const audit=sql(`SELECT json_build_object('source',${q(table)},'status',coalesce(screen_status,'Unscreened'),'rows',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL GROUP BY screen_status; SELECT json_build_object('source',${q(table)},'remaining',count(*)) FROM public.${table} t WHERE nullif(btrim(ingredients),'') IS NOT NULL AND (screen_status IS NULL OR ${STALE} OR screen_evidence_hash IS DISTINCT FROM ${h});`);
  console.log(JSON.stringify(audit));if(audit.at(-1).remaining!==0)throw Error('Concurrent or stale labels remain; next hourly run must retry');
@@ -265,4 +269,4 @@ console.log(JSON.stringify({primary_generic_resolved:promoted,eligible:eligible.
 // Verify actual catalog rows can be read by the scanner's anonymous role.
 const verified=sql(`BEGIN; SET LOCAL ROLE anon; SELECT json_build_object('source','vv_bulk_off','screen_status',screen_status,'readable',screen_status IS NOT NULL) FROM public.vv_bulk_off WHERE screen_status IN ('Vegan','Not Vegan') LIMIT 1; SELECT json_build_object('source','vv_bulk_usda','screen_status',screen_status,'readable',screen_status IS NOT NULL) FROM public.vv_bulk_usda WHERE screen_status IN ('Vegan','Not Vegan') LIMIT 1; ROLLBACK;`);
 assert.equal(verified.length,2);assert.ok(verified.every(r=>r.readable));console.log('Anonymous catalog reads verified',JSON.stringify(verified));
-console.log('Total newly saved public source rows:',total);
+console.log('Total newly saved public source rows:',total,'Previously unresolved now classified:',totalResolved);
