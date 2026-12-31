@@ -104,6 +104,11 @@ export function screen(row){
  // Complete saved labels manually reviewed as a whole (including compound ingredients).
  const reviewedWhole = new Map([
   ['wine vinegar, concentrated grape must, coloring (caramel (e-150d))',false],
+  // Reviewed complete multilingual ingredient labels; exact matches only, never name-based.
+  ['maltodextrin¹, 30 % geliermittel: agar-agar e 406',false],
+  ['55% agrumes (40% clémentines de corse, 15% oranges m de corse), sucre de canne, jus de citron concentré, gélifiant: pectines',false],
+  ['sirop de glucose-fructose, sucre, eau, amidon de tapioca modifié, amidon de maïs, gélifiant: carraghénanes; protéine de riz hydrolysée, arôme naturel; colorants: e162','Natural flavor: source unspecified; check manufacturer if needed.'],
+  ['arachides grillées 62%, sirop de glucose, sucre, sucre caramélisé, arôme, sel','Unspecified flavoring: source unspecified; check manufacturer if needed.'],
   
   ['baby lettuces (green romaine, red oak, green oak, tango, lolla rossa, red leaf, red romaine, green leaf)',false],
   ['apple, ascorbic acid (το maintain color)',false],
