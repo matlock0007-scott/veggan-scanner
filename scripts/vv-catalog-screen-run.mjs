@@ -150,7 +150,7 @@ if(process.argv.includes('--test')){
 }
 const url=process.env.VV_DATABASE_URL;
 if(!url)throw Error('Missing configured database connection');
-const limit=3000;
+const limit=10000;
 
 const q=s=>"'"+String(s).replaceAll("'","''")+"'";
 // Old decisions are unchanged unless the exact new ingredient-context rules may apply.
