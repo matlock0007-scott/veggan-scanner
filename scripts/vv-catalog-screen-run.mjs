@@ -210,6 +210,45 @@ eligible AS (
 ) SELECT json_build_object('reconciled_components',count(*)) FROM changed;
 ${sizeGuard} COMMIT;`);
 console.log('Exact-source component reconciliation',JSON.stringify(componentRepairs));
+
+// Screen new imports in private staging before allowing them into the active catalog.
+// Hash-checked writes preserve the exact evidence and never publish an unresolved label.
+function validHeld(r,table){
+ const s=x=>typeof x==='string'?x:'';
+ const country=s(r.country),name=s(r.name),brand=s(r.brand),category=s(r.category),ingredients=s(r.ingredients),url=s(r.url);
+ if(!/^\d{8,14}$/.test(s(r.code))||!name.trim()||!brand.trim()||!ingredients.trim()||ingredients.trim().length>3500||!/^en:[a-z][a-z-]+$/.test(country))return false;
+ if(table==='vv_alternative_catalog')return url.startsWith('https://');
+ if(name.trim().length>300||brand.trim().length>200||!category.length||category.length>80||!/^[a-z]{2,3}$/.test(s(r.label_language)))return false;
+ if(table==='vv_bulk_usda')return ['en:united-states','en:canada','en:australia','en:new-zealand'].includes(country)&&r.product_type==='food'&&url.startsWith('https://fdc.nal.usda.gov/food-details/');
+ return !['en:world','en:unknown','en:international','en:other','en:unspecified'].includes(country)&&['food','beauty','petfood','product','unknown'].includes(r.product_type)&&url.startsWith('https://world.openfoodfacts.org/product/');
+}
+for(const table of tables){
+ let cursor=null,reviewed=0,promoted=0;
+ while(true){
+  const rows=sql(`SELECT row_to_json(s) FROM (SELECT h.code,h.country,h.evidence_hash AS hash,h.payload->>'name' AS name,h.payload->>'brand' AS brand,h.payload->>'category' AS category,h.payload->>'ingredients' AS ingredients,h.payload->>'url' AS url,h.payload->>'product_type' AS product_type,h.payload->>'label_language' AS label_language FROM vv_screen_private.import_hold h WHERE h.source=${q(table)} AND (h.screen_version IS DISTINCT FROM ${q(VERSION)} OR h.screen_status IS NULL) ${cursor?`AND (h.code,h.country)>(${q(cursor.code)},${q(cursor.country)})`:''} ORDER BY h.code,h.country LIMIT ${limit}) s;`);
+  if(!rows.length)break;
+  cursor=rows.at(-1);
+  const results=rows.map(r=>({code:r.code,country:r.country,hash:r.hash,...(validHeld(r,table)?screen(r):{status:'Needs Verification',reasons:['Source record lacks valid required catalog fields or complete ingredient evidence.'],warnings:[]})}));
+  const result=sql(`BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='3min'; ${sizeGuard}
+  CREATE TEMP TABLE vv_hold_results ON COMMIT DROP AS SELECT * FROM jsonb_to_recordset(${q(JSON.stringify(results))}::jsonb) AS r(code text,country text,hash text,status text,reasons jsonb,warnings jsonb);
+  UPDATE vv_screen_private.import_hold h SET screen_status=r.status,screen_reasons=r.reasons,screen_warnings=r.warnings,screen_version=${q(VERSION)},screened_at=now() FROM vv_hold_results r WHERE h.source=${q(table)} AND h.code=r.code AND h.country=r.country AND h.evidence_hash=r.hash;
+  CREATE TEMP TABLE vv_hold_promoted (code text,country text) ON COMMIT DROP;
+  WITH inserted AS (
+    INSERT INTO public.${table}
+    SELECT (jsonb_populate_record(NULL::public.${table},h.payload||jsonb_build_object('screen_status',h.screen_status,'screen_version',h.screen_version,'screen_reasons',h.screen_reasons,'screen_warnings',h.screen_warnings,'screen_evidence_hash',h.evidence_hash,'screened_at',h.screened_at))).*
+    FROM vv_screen_private.import_hold h JOIN vv_hold_results r ON h.code=r.code AND h.country=r.country AND h.evidence_hash=r.hash
+    WHERE h.source=${q(table)} AND h.screen_version=${q(VERSION)} AND h.screen_status IN ('Vegan','Not Vegan') AND h.screen_status=r.status
+    ON CONFLICT DO NOTHING RETURNING code,country
+  ) INSERT INTO vv_hold_promoted SELECT code,country FROM inserted;
+  DELETE FROM vv_screen_private.import_hold h USING vv_hold_promoted p,vv_hold_results r WHERE h.source=${q(table)} AND h.code=p.code AND h.country=p.country AND h.code=r.code AND h.country=r.country AND h.evidence_hash=r.hash;
+  SELECT json_build_object('reviewed',(SELECT count(*) FROM vv_hold_results),'promoted',(SELECT count(*) FROM vv_hold_promoted));
+  ${sizeGuard} COMMIT;`)[0];
+  reviewed+=result.reviewed;promoted+=result.promoted;
+  console.log(JSON.stringify({source:table,privateIntakeReviewed:result.reviewed,privateIntakePromoted:result.promoted,cumulativePromoted:promoted}));
+ }
+ console.log(JSON.stringify({source:table,totalIntakeReviewed:reviewed,totalIntakePromoted:promoted}));
+}
+
 let total=0,totalResolved=0;
 for(const table of tables){
  let cursor=null,done=0,resolved=0;
