@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v10';
+export const VERSION=RULE_VERSION+'-catalog-v11';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -55,12 +55,24 @@ const additionalExactPlants=new Set([
  'arroz y sal','proteína de guisante texturizada','maní tostado','aceite de maní y sal','farine de konjac','hydroxyde de calcium e526',
  'bamias','eau','acidifiant:acide citrique','acidifiant: acide citrique','blackcurrant leaf','lavender','burdock root','cherry stalk'
 ]);
+// Reviewed exact ingredient terms and cultivars, never inferred from product names.
+const auditedPlantTerms=new Set([
+ 'macintosh apples','mcintosh apples','robijn apples','royal gala apples','pink lady apples','granny smith apples','fuji apples','braeburn apples','honeycrisp apples','golden delicious apples','red delicious apples','gala apples','conference pears','bartlett pears','anjou pears','florida oranges','pineapple puree','pineapple purée','cucumber','radicchio','red multileaf','green multileaf','green batavia','emmer farro','wholewheat semolina','whole wheat semolina','tamarind','bell peppers','cornstarch','red wine vinegar','balsamic vinegar','cooked grape must','arabica','arabica coffee','café','coffee arabica','clous de girofle entiers','clous de girofle','riz à grain long','raisins noirs','fraises','framboises','mûres','myrtilles','pommes','concombre','concombres','noisettes','noisettes blanchies','jus de tomate','paprika rot','gerstenmalz','hopfenextrakt','wasser','kohlensäure','kaffee','ahornsirup','ananas','dadels','cashewnoten','rozijnen','magere cacaopoeder','cacaopoeder','sulphites','sulfites','monosodium glutamate','glutamato monosódico','xylitol'
+]);
+const unspecifiedFlavor=/^(?:natural flavou?rs?|arômes? naturels?|arômes?|natürliches aroma|natürliche aromen|natuurlijke aroma['’]?s|aromas? naturales?)$/iu;
 function exactPlantPart(part){
  let s=part.trim().replace(/[.!。]+$/,'').trim().replace(/^\d+(?:[.,]\d+)?\s*%\s+/,'').replace(/\s*100\s*%$/,'').replace(/\s*\((?:preservative|antioxidant|conservateur|conservante)\)$/i,'').replace(/\s*\(\d+(?:[.,]\d+)?\s*%\)$/,'').trim();
  // Only preparation and provenance descriptors that do not add another ingredient.
- for(let n=0;n<6;n++)s=s.replace(/^(?:us grown|u\.s\. grown|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze[ -]dried|dry roasted|roasted|raw|unsalted|whole|whole grain|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|unblanched|crushed|cut|steamed)\s+/i,'').trim();
- const plant=x=>exactPlant.has(x)||additionalExactPlants.has(x);
- return plant(s)||(/^\d+(?:[.,]\d+)?\s*%$/.test(s)?false:plant(s.replace(/\s+\d+(?:[.,]\d+)?\s*%$/,'')));
+ const plant=x=>exactPlant.has(x)||additionalExactPlants.has(x)||auditedPlantTerms.has(x);
+ // Preserve a known exact compound before removing a harmless preparation/provenance word.
+ s=s.replace(/\s+(?:from organic agriculture|from certified organic agriculture|issu[e]?[s]? de l'agriculture biologique)$/i,'').trim();
+ for(let n=0;n<8;n++){
+  const candidate=s.replace(/\s+\d+(?:[.,]\d+)?\s*%$/,'').trim();
+  if(plant(s)||plant(candidate))return true;
+  const next=s.replace(/^(?:us[ -]grown|u\.s\. grown|british|english|scottish|welsh|organic|certified organic|bio|fresh|frozen|quick frozen|dried|freeze[ -]dried|dry roasted|roasted|raw|unsalted|whole grain|whole|ground|rolled|sliced|chopped|peeled|pitted|seedless|golden|blanched|unblanched|crushed|cut|steamed|cooked|red|green|yellow|wet)\s+/i,'').trim();
+  if(next===s)return false;s=next;
+ }
+ return plant(s);
 }
 const animalExact=/^(?:(?:fresh|frozen|raw|cooked|boneless|skinless|organic|free range|free-range)\s+)*(?:eggs?|duck|tilapia|guinea fowl|mackerel|halibut|pollock|hake|sole|flounder|plaice|sea bass|seabass|sea bream|seabream|snapper|grouper|swordfish|catfish|carp|perch|pike|sardine|sardines|anchovy|anchovies|herring|eel|monkfish|mahi mahi|barramundi|arctic char|sturgeon|caviar|roe|scallop|scallops|mussel|mussels|clam|clams|oyster|oysters|squid|octopus|cuttlefish|crayfish|langoustine|abalone|urchin|sea urchin|frog|frog legs|alligator|bison|buffalo|elk|boar|pheasant|quail|partridge|pigeon|squab|duck breast|duck breasts|duck leg|duck legs|goose|goose breast|rabbit|rabbit meat|chicken breast|turkey breast|poultry|turkey|veal|beef|pork|lamb|venison|mutton|fish|salmon|tuna|cod|haddock|trout|shrimp|prawns?|lobster|crab|escalope de dinde|viande de dinde|viande de porc|viande de bœuf|viande de boeuf|viande de poulet|filet de poulet|filet de canard|magret de canard|pechuga de pato|pechuga de pollo|carne de cerdo|carne de res|carne de vacuno|hähnchenbrust|entenbrust|schweinefleisch|rindfleisch|putenbrust|petto di pollo|carne di maiale)(?:\s+\d+(?:[.,]\d+)?\s*%)?$/iu;
 export function screen(row){
@@ -83,14 +95,18 @@ export function screen(row){
  const intentional=(boundary?n.slice(0,boundary.index):n).trim();
  // Never discard an explicit ingredient or mandatory declaration following advisory text.
  if(boundary&&catalogDeclaration.test(n.slice(boundary.index+boundary[0].length)))return current;
- const parts=intentional.replace(/(\d),(\d+\s*%)/g,'$1.$2').split(/[,;、，；]/).map(x=>x.trim().replace(/[.!。]+$/,'').trim()).filter(Boolean);
+ const parts=intentional.replace(/(\d),(\d+\s*%)/g,'$1.$2').split(/[,;、，；•·]|\s+[–—-]\s+/).map(x=>x.trim().replace(/[.!。]+$/,'').trim()).filter(Boolean);
  const additionalAnimal=/^(?:(?:100\s*%|organic|økologisk)\s+)*(?:honning|merluza(?: y agua)?|bison sirloin|reinkjøtt|helmjølk|skummetmjølkpulver|halfvolle melk|th[oô]n listao|laktóza|albume in polvere(?: \(da allevamento al suolo\))?)$/iu;
  const explicitForeignAnimal=new Set(["putenfleisch","kuhmilch","französischer camembert aus pasteurisierter kuhmilch","llaeth","lapte de vacă","karmin","truite arc-en-ciel","truite fumée","viande de boeuf","viande de bœuf"]);
- if(parts.some(x=>animalExact.test(x)||additionalAnimal.test(x)||explicitForeignAnimal.has(x.replace(/^100\s*%\s*/,'').replace(/\s*100\s*%$/,'').trim())))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
+ const exactAnimalPart=x=>x.replace(/\s*\(origine [\p{L} -]+\)\s*$/iu,'').replace(/^\d+(?:[.,]\d+)?\s*%\s+/,'').replace(/\s+\d+(?:[.,]\d+)?\s*%$/,'').trim();
+ for(const word of ['dinde','escalope de dinde','munanvalkuainen','munankeltuainen','katkarapuja','carne 100% wagyu','emmental (sans présure animale)'])explicitForeignAnimal.add(word);
+ if(parts.some(x=>{const y=exactAnimalPart(x);return animalExact.test(x)||animalExact.test(y)||additionalAnimal.test(x)||additionalAnimal.test(y)||explicitForeignAnimal.has(y)||explicitForeignAnimal.has(x.replace(/^100\s*%\s*/,'').replace(/\s*100\s*%$/,'').trim());}))return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.'],warnings:[]};
  // Accept only a fully identified exact list, not one recognizable word among unknowns.
- if(parts.length&&parts.every(exactPlantPart)&&!advisory.test(intentional)){
+ const flavorParts=parts.filter(x=>unspecifiedFlavor.test(x));
+ // A flavoring alone is not a whole formulation; require at least one known substantive ingredient.
+ if(!/^(?:contains\s+)?sul(?:ph|f)ites?$/i.test(intentional)&&parts.length&&parts.some(x=>exactPlantPart(x)&&!/^sul(?:ph|f)ites?$/i.test(x))&&parts.every(x=>exactPlantPart(x)||unspecifiedFlavor.test(x))&&!advisory.test(intentional)){
   const issue=vvUntrustedFoodIssue(row.name,raw);
-  if(!issue)return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:intentional!==n?['Precautionary cross-contact statement present; does not change vegan status.']:[]};
+  if(!issue)return {status:'Vegan',reasons:[flavorParts.length?'Complete declared ingredient list contains identified plant or mineral ingredients and unspecified-origin flavorings only.':'Complete declared ingredient list consists solely of identified plant or mineral ingredients.'],warnings:[...(flavorParts.length?['Natural or unspecified flavoring: source unspecified; check manufacturer if needed.']:[]),...(intentional!==n?['Precautionary cross-contact statement present; does not change vegan status.']:[])]};
  }
  return current;
 }
