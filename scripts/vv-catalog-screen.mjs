@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v14';
+export const VERSION=RULE_VERSION+'-catalog-v15';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -100,6 +100,21 @@ function splitMulti(s){
  for(let i=0;i<s.length;i++){const ch=s[i];if(ch==='(')depth++;else if(ch===')')depth--;else if(!depth&&(/[;,•·]/.test(ch)||ch==='-'&&/\s/.test(s[i-1]||'')&&/\s/.test(s[i+1]||''))){out.push(s.slice(start,i).trim());start=i+1;}}
  out.push(s.slice(start).trim());return out;
 }
+
+function completeSingleMultilingual(row,source){
+ const value=source.trim().replace(/^\d+(?:\.\d+)?\s*%\s*/,'').replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/,'').replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();
+ // A lone ingredient below 100% is a visibly partial formula. A lone word may be
+ // an allergen or component, even when it translates correctly.
+ if([...source.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].some(m=>Number(m[1])!==100))return false;
+ const name=normalizedExact(row.name).replace(/['’]/g,"'"), term=value.replace(/['’]/g,"'");
+ if(name===term&&name.length>2)return true;
+ // Exact reviewed identity aliases from the production post-run audit.
+ const aliases=new Set([
+  "avena mash integral|avena integral","bio italienisches natives olivenöl extra|olivenöl","black dates arabian|dates (wet dates)","cranberry canneberge|canneberges","geraspte kokos|kokos","graine de courge|graines de courges","graines de lin doré|graines de lin","hazelnuts unsalted|haselnüsse","laarmans tabwe bloem 224 shift|tarwebloem","nudeln fusilli|hartweizengrieß (weizenmehl)","orange|orangensaft aus orangensaftkonzentrat","organic pitted prunes|organic pitted prunes (dried prunes)","orzo tostato solubile|orge","pitted prunes|pitted prunes (dried plums)","purely made dry roasted unsalted peanuts|dry roasted peanuts (dry roasted blanched peanuts)","rapeseed oil|rapsolje","sirup lys 500g eldorado|sirup","spaghetti|mąka z pszenicy durum","stekeolje økologisk 500ml helios|solsikkeolje","sunflower seeds|graines de tournesol","tahina sesame paste|sesam","ulei|olivenöl","weizenmehl type 1050|weizenmehl","whole jeera (cumin)|whole jeera (cumin)"
+ ]);
+ return aliases.has(name+'|'+term);
+}
+
 function multilingualComplete(row,text,advisory){
  // Reject unsupported declaration/advisory markers instead of dropping text.
  if(!text||text.length>1800||/[{}\[\]<>]|\\[rn]|\.\.\.|…|\b(?:allergènes|allergeny|allergens?|contient|contains|contiene|enthält|bevat|zawiera|inneholder|indholder|may contain|peut contenir|kann enthalten|kann spuren|może zawierać|může obsahovat|môže obsahovať|free from|without|sans|sin|senza|ohne|zonder|bez|uten|fri for|sans traces|kan spår|kan indeholde|kan inneholde|kan innehålla|nyomokban|tartalmazhat|lahko vsebuje|può contenere|pode conter|pode conter vestígios|trazas|sporen|śladowe ilości|traces|allergie|allergenen|allergia|allergen|não contém|non contiene|ne contient pas|contains no|nicht enthalten)\b/iu.test(text))return null;
@@ -126,6 +141,7 @@ function multilingualComplete(row,text,advisory){
  // do not treat fragments of an unknown compound or precautionary notice as animal evidence.
  if(animal&&foreign)return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient identified from the declared label.','Exact multilingual ingredient identification.'],warnings:[]};
  if(!foreign||!ok.every(Boolean)||parts.every(x=>multiAmbiguous.has(x)||unspecifiedFlavor.test(x)||/^sul(?:ph|f)ites?$/i.test(x))||vvUntrustedFoodIssue(row.name,String(row.ingredients||'')))return null;
+ if(parts.length===1&&!completeSingleMultilingual(row,source))return {status:'Needs Verification',reasons:['Only a single ingredient/component was identified; confirm the full formula and exact product identity.'],warnings:[]};
  if(advisory)warnings.add('Precautionary cross-contact statement present; does not change vegan status.');
  return {status:'Vegan',reasons:[warnings.size&&[...warnings].some(x=>x.includes('source unspecified'))?'Complete declared ingredient list contains identified plant or mineral ingredients and unspecified-origin flavorings only.':'Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Exact multilingual parsing; every declared ingredient identified.'],warnings:[...warnings]};
 }
