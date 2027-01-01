@@ -1,0 +1,51 @@
+name: Verified Vegan beauty and pet food sample intake
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '11 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-external-samples
+  cancel-in-progress: false
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch ingredient-bearing samples from both sources
+        run: |
+          set -euo pipefail
+          python scripts/vv_external_source_sample.py "$RUNNER_TEMP/samples.csv" "$(( (GITHUB_RUN_NUMBER - 1) % 100 + 1 ))"
+      - name: Stage samples privately and measure newly inserted rows
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          command -v psql >/dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          cd "$RUNNER_TEMP"
+          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee result.log
+          BEGIN;
+          CREATE TEMP TABLE sample_stage (source text,barcode text,product_name text,brand text,ingredients text,source_url text) ON COMMIT DROP;
+          \copy sample_stage FROM 'samples.csv' WITH (FORMAT csv, HEADER true)
+          WITH inserted AS (
+            INSERT INTO vv_screen_private.external_source_samples(source,barcode,product_name,brand,ingredients,source_url)
+            SELECT DISTINCT ON (source,barcode) source,barcode,product_name,brand,ingredients,source_url FROM sample_stage
+            WHERE source IN ('open_beauty_facts','open_pet_food_facts') AND barcode ~ '^[0-9]{8,14}$'
+            ORDER BY source,barcode ON CONFLICT DO NOTHING RETURNING source
+          )
+          SELECT 'VERIFIED_NEW_PRIVATE_SAMPLES='||count(*) FROM inserted;
+          COMMIT;
+          SQL
+          count="$(sed -n 's/^VERIFIED_NEW_PRIVATE_SAMPLES=//p' result.log | tail -1)"
+          test -n "$count"
+          echo "New private sample records actually inserted: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "These samples are NOT in the active vegan catalog until independently classified." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified newly staged sample records: $count"
