@@ -408,7 +408,9 @@ assert(submitted.length===2&&uploadCount===1,"Stale picker cannot submit to anot
 run("barcode='4006381333931';vvQuickPhotoPending={task:vvProductTask(),account:vvAuthEpoch,original:mockOriginal,file:null,url:null,busy:false};vvAuthEpoch++");
 await run("vvQuickPhotoSend(vvQuickPhotoPending)");assert(uploadCount===1,"Account switch invalidates pending photo");
 run("vvPSShowFallback('coconut shampoo')");
-assert(!getEl("vvPSFallback").hidden&&getEl("vvPSFallback").children[1].textContent.includes("not verified"),"No-result fallback is clearly separated from verified search cards");
+assert(!getEl("vvPSFallback").hidden&&getEl("vvPSFallback").children.length===1&&getEl("vvPSFallback").children[0].textContent.includes("Scan Ingredient Label"),"No-result fallback offers only ingredient scan, not unverified search cards or links");
+run("vvPSShowFallback('coconut shampoo',false)");
+assert(getEl("vvPSFallback").hidden&&getEl("vvPSFallback").children.length===0,"Suppressed fallback remains empty and hidden");
 run("vvPSStatus('Searching…')");
 assert(getEl("vvPSFallback").hidden,"New search clears prior fallback");
 run("lang='ja'");assert(run("vvPhotoOCRLanguage('auto')")==="jpn","Automatic OCR language follows selected app language");
@@ -440,3 +442,4 @@ await new Promise(resolve=>setImmediate(resolve));
 assert(!missingFinished,"Missing ingredients still wait for relevant live evidence");
 releaseLive([]);const missing=await missingPending;
 assert(!missing.product?.ingredients_text,"Identity-only data never becomes a confirmed ingredient result");
+
