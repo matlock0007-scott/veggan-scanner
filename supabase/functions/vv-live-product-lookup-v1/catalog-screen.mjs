@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v26';
+export const VERSION=RULE_VERSION+'-catalog-v27';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -10,7 +10,7 @@ export function category(name=''){
 }
 function balanced(s){const a=[];for(const c of s){if('([{'.includes(c))a.push(c);else if(')]}'.includes(c)&&a.pop()!=='([{'.charAt(')]}'.indexOf(c)))return false;}return a.length===0;}
 const catalogAdvisory=/(?<![\p{L}\p{N}])(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|může obsahovat|môže obsahovať|lahko vsebuje|tartalmazhat|sadrži tragove|kan spår|sporen van)(?![\p{L}\p{N}])/iu;
-const catalogDeclaration=/(?<![\p{L}\p{N}])(?:contains|ingredients?|ingrédients|ingredientes|ingredienti|contient|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci|składniki|složení|zloženie|sestavine|összetevők)(?![\p{L}\p{N}])/iu;
+const catalogDeclaration=/(?<![\p{L}\p{N}])(?:contains|ingredients?|ingrédients|ingredientes|ingredienti|contient|contiene|enthält|zutaten|inneholder|indeholder|indhold|innehåller|bevat|sadrži|sastojci|składniki|složení|zloženie|sestavine|összetevők)(?![\p{L}\p{N}])/iu;
 function baseScreen(row){
  const raw=String(row.ingredients??'').trim(),name=row.name||'', inferred=category(name);
  // Imported language metadata is frequently defaulted to English; use the actual label text.
@@ -20,7 +20,7 @@ function baseScreen(row){
  if(!raw)return pending('No complete ingredient list available.');
  let r=type==='food'?classify(raw):vvNonFoodResult(raw,{_vvType:type});
  if(r.status==='Vegan'){
-  const advisory=catalogAdvisory.exec(raw);if(advisory&&/\b(?:contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i.test(raw.slice(advisory.index+advisory[0].length)))return pending('Ingredient declarations after a precautionary statement require complete label review.');
+  const advisory=catalogAdvisory.exec(raw);if(advisory&&/\b(?:contient|ingredientes|contiene|enthält|zutaten|inneholder|indeholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i.test(raw.slice(advisory.index+advisory[0].length)))return pending('Ingredient declarations after a precautionary statement require complete label review.');
   if(/\bunidentified\s+(?:ingredient|powder|substance)\b/i.test(raw))return pending('Ingredient list contains an unidentified ingredient; obtain the full reliable label.');
   const issue=type==='food'?vvUntrustedFoodIssue(name,raw):'';
   if(issue)return pending(issue);
@@ -684,6 +684,14 @@ export function screen(row){
  // A known foreign precaution is not a declared ingredient. Screen the whole
  // intentional prefix, but never drop an ingredient / mandatory declaration after it.
  const foreignPrecaution=/(?<![\p{L}\p{N}])(?:peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|může obsahovat|môže obsahovať|lahko vsebuje|tartalmazhat|sadrži tragove|kan spår|sporen van)(?![\p{L}\p{N}])/iu.exec(n);
+ // An independent Danish mandatory declaration after a precaution must not be
+ // mistaken for the precaution itself. Only exact explicit animal terms decide;
+ // other later declarations remain held rather than silently being discarded.
+ if(foreignPrecaution&&/\bkan indeholde\b/iu.test(foreignPrecaution[0])&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+   const tail=n.slice(foreignPrecaution.index+foreignPrecaution[0].length);
+   const mandatory=/(?:[.;\n])\s*indeholder\s*:\s*(?:mælk|æg)\s*[.!]?$/iu.test(tail);
+   if(mandatory&&balanced(raw)&&!vvUntrustedFoodIssue(row.name,raw))return {status:'Not Vegan',reasons:['Explicit animal ingredient in a separate mandatory Danish declaration.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
+ }
  if(foreignPrecaution&&!catalogDeclaration.test(n.slice(foreignPrecaution.index+foreignPrecaution[0].length))&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
    const prefix=n.slice(0,foreignPrecaution.index).replace(/[.,;\s]+$/,'').trim();
    // Foreign advice must not turn an incompletely interpreted intentional recipe
