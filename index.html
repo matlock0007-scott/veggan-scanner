@@ -5249,7 +5249,17 @@ async function vvPSCategorySearch(type,query){
  })();vvGeneralInFlight.set(key,task);try{return await task;}finally{vvGeneralInFlight.delete(key);}
 }
 // Shared final relevance gate: never pad a specific request with a different product.
-function vvSearchFormCompatible(name,query){return (function compatible(n,q){const forms=/\b(?:rice|noodle|pasta|spaghetti|cookie|cereal|cracker|chip|bread|cake|muffin|juice|soda|tea|coffee|soup|sauce|dressing|dip|shampoo|conditioner|soap|detergent|lotion|burger|sausage|pizza|ice cream|yogurt|cheese|milk|butter|candy|chocolate|flour|seasoning|powder|mix|kit)\b/g;const wanted=q.match(forms)||[],actual=n.match(forms)||[];if(!wanted.length||!actual.length)return true;const last=actual[actual.length-1];return wanted.includes(last)|| (last==="mix"&&wanted.includes("rice")&&actual.includes("rice")&&!actual.includes("noodle")&&!actual.includes("pasta"));})(vvPSCanonical(name),vvPSCanonical(query));}
+function vvSearchFormCompatible(name,query){
+ const n=vvPSCanonical(name),q=vvPSCanonical(query);
+ const forms=/\b(?:ice cream|cream cheese|peanut butter|grape nuts|rice|noodles?|pasta|spaghetti|cookies?|cereal|crackers?|chips?|bread|cake|muffins?|juice|soda|tea|coffee|soup|sauce|dressing|dip|shampoo|conditioner|soap|detergent|lotion|burger|sausage|pizza|yogurt|cheese|milk|butter|candy|chocolate|flour|seasoning|powder|mix|kit|raisins?|grapes?|apples?|oranges?|bananas?|berries|cups?|containers?|dispensers?|holders?|makers?|bottles?|utensils?|toppings?|syrup|extract|flavou?ring|cones?|bowls?|trays?|lids?|scoops?|cereal|granola|biscuits?|smoothies?|jelly|jam|oil|vinegar|salad|sandwich|wrap|crisp|snack|bars?)\b/g;
+ const norm=x=>x.replace(/^(raisins|grapes|cups|containers|dispensers|holders|makers|bottles|utensils|toppings|cones|bowls|trays|lids|scoops|bananas|biscuits|smoothies)$/,"$1").replace(/s$/,"");
+ const wanted=(q.match(forms)||[]).map(norm),actual=(n.match(forms)||[]).map(norm);
+ if(!wanted.length||!actual.length)return true;
+ const last=actual[actual.length-1],target=wanted[wanted.length-1];
+ if(last===target)return true;
+ // A serving cup is ambiguous without evidence; prefer no result.
+ return false;
+}
 function vvExactProductType(name,query,type=""){
  if(!vvSearchFormCompatible(name,query))return false;
  const n=vvPSCanonical(name),q=vvPSCanonical(query),t=vvPSCanonical(type);
