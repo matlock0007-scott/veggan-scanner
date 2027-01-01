@@ -5,6 +5,22 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Bison Jerky", "Bison, water, salt", "Not Vegan"],
+ ["Buffalo Jerky", "Buffalo, sugar, water, soy sauce (water, wheat, soybeans, salt), spices", "Not Vegan"],
+ ["Salmon fillets", "99% Lachs, Speisesalz, Buchenholzrauch.", "Not Vegan"],
+ ["Jamon Serrano", "Jamón de cerdo, sal, dextrosa", "Not Vegan"],
+ ["Pork Sticks", "Lomo de cerdo, sal, pimienta negra", "Not Vegan"],
+ ["Duck Jerky", "Duck breast, glycerin, salt", "Not Vegan"],
+ ["Chicken patties", "Ground chicken, water, salt", "Not Vegan"],
+ ["Turkey breast", "Turkey breast, water, salt", "Not Vegan"],
+ ["Chicken fritters", "Boneless skinless chicken breast with rib meat, wheat flour, water", "Not Vegan"],
+ ["Saumon", "Saumon atlantique (Salmo salar) 97%, sel 3%.", "Not Vegan"],
+ ["Rice", "Rice, water, salt. May contain chicken or beef.", "Vegan"],
+ ["Plant milk", "Oat milk, salt, water. May contain traces of milk.", "Vegan"],
+ ["Buffalo sauce", "Water, vinegar, cayenne pepper, salt, garlic, natural flavors", "Vegan"],
+ ["Chicken flavor crackers", "Wheat flour, water, salt, natural flavors", "Vegan"],
+ ["Plant-based chicken", "Soy protein, water, vegetable oil, salt", "Vegan"],
+ ["Bison-flavored chips", "Potatoes, sunflower oil, natural flavors, salt", "Vegan"],
  ["Knabbernossi Wrap", "Brühwurst (57 %): [Rindfleisch, Schweinefleisch, Schweinespeck, Nitritpökelsalz (Speisesalz, Konservierungsstoff: Natriumnitrit), Geschmacksverstärker: Mononatriumglutamat, Dextrose, Gewürze, Stabilisator: Polyphosphate, Gewürzextrakte, Antioxidationsmittel: Ascorbinsäure, Rauch], Fladenbrot (43 %): [Weizenmehl, Wasser, Feuchthaltemittel: Glycerin, Rapsöl, Speisesalz jodiert (Speisesalz, Kaliumiodat), Dextrose, Weizengluten, Milcheiweiß, Backtriebmittel: Natriumcarbonat, Säureregulator: Citronensäure, Stabilisator: Guarkernmehl, Natrium-Carboxymethylcellulose, Emulgator: Mono - und Diglyceride von Speisefettsäuren, Konservierungsstoffe: Kaliumsorbat, Calciumpropionat].", "Not Vegan"],
  ["Premium Ice Cream", "MILK, CREAM, SUGAR, CORN SYRUP, WHEY, NONFAT MILK, MONO - AND DIGLYCERIDES, VANILLA, GUAR GUM, VANILLA BEAN, CARRAGEENAN. WAFERS INGREDIENTS: BLEACHED WHEAT FLOUR, SUGAR, CARAMEL COLOR, DEXTROSE, PALM OIL, CORN FLOUR, COCOA, HIGH FRUCTOSE CORN SYRUP, BAKING SODA, MODIFIED CORN STARCH, SALT, MONO - AND DIGLYCERIDES, SOY LECITHIN.", "Not Vegan"],
  ["Ice Cream Sandwiches", "MILKFAT AND NONFAT MILK, HIGH FRUCTOSE CORN SYRUP, CORN SYRUP, BUTTERMILK, SUGAR, WHEY, MONO-AND DIGLYCERIDES, GUAR GUM, XANTHAN GUM, POLYSORBATE 80, ARTIFICIAL FLAVOR, LOCUST BEAN GUM, CARRAGEENAN. WAFER INGREDIENTS: BLEACHED WHEAT FLOUR, SUGAR, CARAMEL COLOR, DEXTROSE, PALM OIL, CORN FLOUR, COCOA, HIGH FRUCTOSE CORN SYRUP , CORN SYRUP, MODIFIED CORN STARCH, BAKING SODA, SALT, MONO-AND DIGLYCERIDES, SOY LECITHIN.", "Not Vegan"],
@@ -759,8 +775,11 @@ const STALE_V23=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.
 const V24_CONTINENTAL="(schweinefleisch|rindfleisch|schweinespeck|schweinedarm|hähnchenbrustfleisch|hähnchenfleisch|putenfleisch|hühnervollei|hühnereigelb|hühnereiweiß|vollmilch|magermilch|rohmilch|heumilch|käsereimilch|ziegenmilch|kuhmilch|milchzucker|milcheiwei|milchprotein|molkenpulver|süßmolkenpulver|butterreinfett|kondensmilch|sahnepulver|tierisches lab|lait (entier|écrémé|pasteurisé|de vache|de chèvre)|poudre de lait|lactosérum|protéines? de lait|viande de (porc|bœuf|boeuf|poulet|dinde)|blanc d'œuf|jaune d'œuf|œuf entier|leche (entera|desnatada|en polvo|de vaca|condensada)|proteínas? de leche|suero lácteo|carne de (cerdo|pollo|vacuno|res|pavo)|clara de huevo|yema de huevo|latte (intero|scremato|in polvere|di vacca)|siero di latte|carne di (suino|pollo|bovino|tacchino)|mleko (odtłuszczone|pasteryzowane|w proszku|krowie)|serwatka|podpuszczka cielęca|żelatyna|sirotka v prahu|mleko v prahu|slatka surutka u prahu|pavlaka u prahu|sir u prahu|pasterizirano mlijeko|sušené mléko|mléko v prášku|syrovátka|želatina|šelak|gélatine|gelatina|weipoeder|melkpoeder|kippenei|eigeel)";
 const V24_ADVISORY='(może[[:space:]]+zawierać|může[[:space:]]+obsahovat|môže[[:space:]]+obsahovať|lahko[[:space:]]+vsebuje|tartalmazhat|sadrži[[:space:]]+tragove|kan[[:space:]]+spår|sporen[[:space:]]+van)';
 const V24_QUALIFIED='(gelatina|gélatine|želatina|żelatyna|gelatine|gelatin|milchsäure|kwas mlekowy|acide lactique|mliječna kiselina|mlečna kiselina)';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v23' AND ${STALE_V23}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V24_CONTINENTAL)}) OR (t.screen_status IN ('Not Vegan','Needs Verification') AND (t.ingredients ~* ${q(V24_ADVISORY)} OR t.ingredients ~* ${q(V24_QUALIFIED)}))))`;
+const STALE_V24=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v23' AND ${STALE_V23}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V24_CONTINENTAL)}) OR (t.screen_status IN ('Not Vegan','Needs Verification') AND (t.ingredients ~* ${q(V24_ADVISORY)} OR t.ingredients ~* ${q(V24_QUALIFIED)}))))`;
 
+
+const V25_CUTS='(lomo de cerdo|jam[oó]n de cerdo|carne de porco|carne bovina|carne su[ií]na|carne de vit[ăa]|carne di manzo|prosciutto cotto|prosciutto crudo|jambon cuit|viande bovine|gambas cuites|saumon atlantique|filets? de saumon|thon albacore|thon listao|lachs|hähnchenbrustfilet|schweinefilet|merluzzo d.alaska|pollo separata meccanicamente|buffalo|bison|venison|elk|chicken|turkey|duck|goose|lamb|veal|beef|pork|salmon|tilapia|cod|tuna|shrimp|crab)';
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v24' AND ${STALE_V24}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V25_CUTS)})))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
