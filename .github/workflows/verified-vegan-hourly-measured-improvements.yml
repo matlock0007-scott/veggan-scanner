@@ -2,7 +2,15 @@ name: Verified Vegan hourly measured catalog improvements
 'on':
   workflow_dispatch:
   schedule:
-    - cron: '0 * * * *'
+    # Off the top of the hour to reduce GitHub's documented scheduling delays.
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verified-vegan-hourly-measured-improvements.yml'
+      - 'scripts/vv-catalog-screen-run.mjs'
+      - 'supabase/functions/vv-live-product-lookup-v1/catalog-screen.mjs'
+      - 'supabase/functions/vv-live-product-lookup-v1/screen-core.mjs'
 permissions:
   contents: read
 concurrency:
