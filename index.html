@@ -5240,7 +5240,9 @@ async function vvPSCategorySearch(type,query){
  })();vvGeneralInFlight.set(key,task);try{return await task;}finally{vvGeneralInFlight.delete(key);}
 }
 // Shared final relevance gate: never pad a specific request with a different product.
+function vvSearchFormCompatible(name,query){return (function compatible(n,q){const forms=/\b(?:rice|noodle|pasta|spaghetti|cookie|cereal|cracker|chip|bread|cake|muffin|juice|soda|tea|coffee|soup|sauce|dressing|dip|shampoo|conditioner|soap|detergent|lotion|burger|sausage|pizza|ice cream|yogurt|cheese|milk|butter|candy|chocolate|flour|seasoning|powder|mix|kit)\b/g;const wanted=q.match(forms)||[],actual=n.match(forms)||[];if(!wanted.length||!actual.length)return true;const last=actual[actual.length-1];return wanted.includes(last)|| (last==="mix"&&wanted.includes("rice")&&actual.includes("rice")&&!actual.includes("noodle")&&!actual.includes("pasta"));})(vvPSCanonical(name),vvPSCanonical(query));}
 function vvExactProductType(name,query,type=""){
+ if(!vvSearchFormCompatible(name,query))return false;
  const n=vvPSCanonical(name),q=vvPSCanonical(query),t=vvPSCanonical(type);
  const has=(s,p)=>(" "+s+" ").includes(" "+p+" ");
  const matches=(...xs)=>xs.some(x=>has(q,x)||has(t,x));
