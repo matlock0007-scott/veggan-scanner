@@ -161,6 +161,38 @@ if(process.argv.includes('--test')){
  assert.equal(result.vvImportedStoredResult('Tilapia',source(fixture('Not Vegan','Tilapia'),fixture('Vegan','Tilapia'))),null);
  assert.equal(result.vvImportedStoredResult('New ingredients',source(fixture('Not Vegan','Tilapia'))),null);
  assert.equal(result.vvImportedStoredResult('Tilapia',{...source(fixture('Not Vegan','Tilapia')),_vvCatalogConflict:true}),null);
+ // Regression: a precise foreign precautionary label cannot be overridden by
+ // stale Not Vegan receipts in either customer-facing exact-barcode reader.
+ const identityStart=app.indexOf('function vvImportedIdentityRelation(');
+ const identityEnd=app.indexOf('function vvImportedIdentityMatch(',identityStart);
+ const exactIdentity=new Function('clean','vvGenericIdentity',app.slice(identityStart,identityEnd)+';return vvImportedIdentityRelation;')(x=>String(x??'').replace(/\s+/g,' ').trim(),x=>!String(x??'').trim()||/^(?:mix|product|food|item|unknown|unnamed|not available|seasoning mix|sauce mix)$/i.test(String(x).trim()));
+ const actual=stored(browser,vvNonFoodResult,(a,b)=>a===b,exactIdentity);
+ const receipts=[
+  ['Rice snack','Arroz, agua, sal. Puede contener leche.','es','Vegan'],
+  ['German snack','Wasser, Salz. Kann Spuren von Milch enthalten.','de','Vegan'],
+  ['Lentil snack','Lentilles, eau, sel. Peut contenir du lait.','fr','Vegan'],
+  ['French snack','Eau, sel, arômes naturels, lait. Peut contenir soja.','fr','Not Vegan'],
+  ['French snack','Eau, sel. Peut contenir soja. Contains: milk.','fr','Not Vegan'],
+  ['Candy','Sugar, corn syrup, may contain 2% or less of: gelatin.','en','Not Vegan']
+ ];
+ for(const [name,ingredients,lang,want] of receipts){
+  const cold=browser(ingredients,name,lang);assert.equal(cold.status,want,ingredients);
+  if(want==='Vegan')assert.ok(cold.ambiguityWarnings.some(w=>/cross-contact|precautionary/i.test(w)),ingredients);
+  for(const version of ['188be4f44963fdb4-catalog-v12','552aa7c22fcccea1-catalog-v20',VERSION]){
+   const row={...fixture('Not Vegan',ingredients,version),name,label_language:lang,product_type:'food'};
+   const ext={...source(row),brands:row.brand,product_name:name,_vvType:'food'};
+   const expected=want==='Vegan'||(name==='Candy'&&version.endsWith('-v12'))?null:'Not Vegan';
+   assert.equal(actual.vvImportedStoredResult(ingredients,ext)?.status??null,expected,'saved '+version+' '+ingredients);
+   assert.equal(actual.vvImportedAnimalScreen(row.code,ext)?.status??null,expected,'animal '+version+' '+ingredients);
+   assert.equal(actual.vvImportedStoredResult(ingredients,{...ext,_vvCatalogConflict:true}),null);
+   assert.equal(actual.vvImportedAnimalScreen(row.code,{...ext,_vvCatalogConflict:true}),null);
+   assert.equal(actual.vvImportedStoredResult(ingredients,{...ext,brands:'Other brand'}),null);
+   assert.equal(actual.vvImportedAnimalScreen(row.code,{...ext,product_name:'Different product'}),null);
+  }
+ }
+ const rowA={...fixture('Not Vegan',receipts[0][1]),name:receipts[0][0],label_language:'es',product_type:'food'};
+ const rowB={...rowA,ingredients:'Rice, milk, salt'};
+ assert.equal(actual.vvImportedAnimalScreen(rowA.code,{...source(rowA,rowB),brands:rowA.brand,product_name:rowA.name,_vvType:'food'}),null);
  const animal=stored(()=>({status:'Not Vegan'}),()=>ordinary,(a,b)=>a===b,()=> 'match');
  assert.equal(animal.vvImportedStoredResult('Milk',source(fixture('Vegan','Milk'))).status,'Not Vegan');
  assert.equal(screen({name:'Insalatissima Cous Cous',ingredients:'couscous',product_type:'food'}).status,'Needs Verification','Prepared dish component alone must not be treated as a complete ingredient list');
@@ -187,7 +219,7 @@ const NATURAL_FLAVOR_AFFECTED='natural[[:space:]]+flavou?rs?';
  // A current-version unresolved result is a valid completed screening, not an endless retry.
 const STALE_BASE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND ((t.screen_status='Needs Verification' AND t.screen_version IS DISTINCT FROM ${q(VERSION)}) OR (t.screen_version IS DISTINCT FROM ${q(VERSION)} AND NOT coalesce(t.screen_version IN ('188be4f44963fdb4-catalog-v10','188be4f44963fdb4-catalog-v11','188be4f44963fdb4-catalog-v12','188be4f44963fdb4-catalog-v13') AND t.screen_status IN ('Vegan','Not Vegan'),false) AND NOT coalesce(((t.screen_version IN ('51629d162e4cdfaf-catalog-v8','51629d162e4cdfaf-catalog-v9','51629d162e4cdfaf-catalog-v10','188be4f44963fdb4-catalog-v10') AND t.screen_status IN ('Vegan','Not Vegan')) OR t.screen_version='aff06f422f5e53c3-catalog-v4' OR t.screen_version='bb5dd571f2487e7b-catalog-v3' OR ((t.screen_version='a68a9b0f9b4d9c9b-catalog-v2' OR (t.screen_version='a68a9b0f9b4d9c9b-catalog-v1' AND t.screen_status IN ('Vegan','Not Vegan'))) AND NOT (t.ingredients ~* ${q(AFFECTED)}))) AND NOT (t.ingredients ~* ${q(DECLARATION_AFFECTED)}) AND NOT (t.ingredients ~* ${q(REVERSE_AFFECTED)}) AND NOT (t.ingredients ~* ${q(NATURAL_FLAVOR_AFFECTED)}) AND NOT (t.ingredients ~* 'unidentified[[:space:]]+(ingredient|powder|substance)'),false))))`;
 // V15 only tightens v14 plant completeness, so avoid replaying unrelated v14 holds.
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((t.screen_status='Needs Verification' AND (t.screen_reasons ? 'The ingredient text or language could not be reliably interpreted.' OR t.screen_reasons ? 'The ingredient language could not be reliably interpreted.' OR t.screen_reasons ? 'Ingredient label has incomplete or unbalanced ingredient sections.' OR t.screen_reasons ? 'Incomplete ingredient or precautionary statement boundary.')) OR (t.ingredients ~* 'may[[:space:]]+(also[[:space:]]+)?contain[[:space:]]+[0-9]+([.,][0-9]+)?[[:space:]]*%[[:space:]]+or[[:space:]]+less[[:space:]]+of' OR t.ingredients ~* '^[[:space:]]*cured[[:space:]]+with[[:space:]:]' OR t.ingredients ~* 'synthetic[[:space:]]+beeswax|(plant[- ]based|plant[- ]derived|synthetic|vegan)[[:space:]]+(collagen|keratin|silk)')))`;
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((t.screen_status='Needs Verification' AND (t.screen_reasons ? 'The ingredient text or language could not be reliably interpreted.' OR t.screen_reasons ? 'The ingredient language could not be reliably interpreted.' OR t.screen_reasons ? 'Ingredient label has incomplete or unbalanced ingredient sections.' OR t.screen_reasons ? 'Incomplete ingredient or precautionary statement boundary.')) OR (t.ingredients ~* 'may[[:space:]]+(also[[:space:]]+)?contain[[:space:]]+[0-9]+([.,][0-9]+)?[[:space:]]*%[[:space:]]+or[[:space:]]+less[[:space:]]+of' OR t.ingredients ~* '^[[:space:]]*cured[[:space:]]+with[[:space:]:]' OR t.ingredients ~* 'synthetic[[:space:]]+beeswax|(plant[- ]based|plant[- ]derived|synthetic|vegan)[[:space:]]+(collagen|keratin|silk)' OR (t.screen_status='Not Vegan' AND t.ingredients ~* '\\m(peut[[:space:]]+contenir|peuvent[[:space:]]+contenir|puede[[:space:]]+contener|pueden[[:space:]]+contener|kann[[:space:]]+(spuren|enthalten)|può[[:space:]]+contenere|pode[[:space:]]+conter|kan[[:space:]]+(inneholde|indeholde|innehålla|sporen)|może[[:space:]]+zawierać|može[[:space:]]+sadržavati|moze[[:space:]]+sadrzavati)\\M'))))`;
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
  if(p.status!==0){console.error('Database step failed (details withheld to avoid exposing product data or credentials).',/statement timeout/i.test(p.stderr||'')?'statement timeout':/lock timeout/i.test(p.stderr||'')?'lock timeout':/safety threshold/i.test(p.stderr||'')?'storage safety threshold':'other SQL error');throw Error('Database step failed, exit '+p.status);}
@@ -197,11 +229,17 @@ function sql(statement){
  const staleTest=sql(`SELECT json_build_object('current_stale',${STALE}) FROM (VALUES ('Needs Verification'::text,${q(VERSION)}::text,'water, sugar'::text,'["Ingredient label has incomplete or unbalanced ingredient sections."]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
  SELECT json_build_object('old_stale',${STALE}) FROM (VALUES ('Needs Verification'::text,'188be4f44963fdb4-catalog-v16'::text,'water, sugar'::text,'["Ingredient label has incomplete or unbalanced ingredient sections."]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
  SELECT json_build_object('other_stale',${STALE}) FROM (VALUES ('Needs Verification'::text,'188be4f44963fdb4-catalog-v16'::text,'unknown'::text,'["No reliable ingredient list available."]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
- SELECT json_build_object('binary_stale',${STALE}) FROM (VALUES ('Vegan'::text,'188be4f44963fdb4-catalog-v16'::text,'water, salt'::text,'[]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);`);
+ SELECT json_build_object('binary_stale',${STALE}) FROM (VALUES ('Vegan'::text,'188be4f44963fdb4-catalog-v16'::text,'water, salt'::text,'[]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
+ SELECT json_build_object('foreign_old_stale',${STALE}) FROM (VALUES ('Not Vegan'::text,'552aa7c22fcccea1-catalog-v20'::text,'Arroz, agua, sal. Puede contener leche.'::text,'[]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
+ SELECT json_build_object('foreign_current_stale',${STALE}) FROM (VALUES ('Not Vegan'::text,${q(VERSION)}::text,'Arroz, leche. Puede contener soja.'::text,'[]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);
+ SELECT json_build_object('foreign_manual_stale',${STALE}) FROM (VALUES ('Not Vegan'::text,'manual-audit-test'::text,'Arroz, agua, sal. Puede contener leche.'::text,'[]'::jsonb)) AS t(screen_status,screen_version,ingredients,screen_reasons);`);
  assert.equal(staleTest[0].current_stale,false,'Do not repeat current-version holds');
  assert.equal(staleTest[1].old_stale,true,'Re-screen older bracket failures');
  assert.equal(staleTest[2].other_stale,false,'Preserve unrelated evidence holds');
  assert.equal(staleTest[3].binary_stale,false,'Preserve previously resolved unchanged evidence');
+ assert.equal(staleTest[4].foreign_old_stale,true,'Refresh old foreign precautionary animal receipts');
+ assert.equal(staleTest[5].foreign_current_stale,false,'Do not loop on newly screened intentional animal ingredients');
+ assert.equal(staleTest[6].foreign_manual_stale,false,'Do not override manual audit receipts');
  const tables=['vv_bulk_off','vv_bulk_usda','vv_alternative_catalog'];
 const hash=(table,alias='t')=>`md5(jsonb_build_array(${['code','country','name','brand','category','ingredients','url',...(table==='vv_alternative_catalog'?[]:['product_type','label_language','source_date'])].map(c=>alias+'.'+c).join(',')})::text)`;
 const sizeGuard="DO $$ BEGIN IF pg_database_size(current_database())>=4.5*1024*1024*1024 THEN RAISE EXCEPTION 'Catalog screening safety threshold reached'; END IF; END $$;";
