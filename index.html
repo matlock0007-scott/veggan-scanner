@@ -5450,7 +5450,7 @@ function vvPSShowFallback(q,showScan=true){
  const f=$("vvPSFallback");f.replaceChildren();if(!clean(q))return;
  const scan=document.createElement("button");scan.type="button";scan.className="secondary";scan.textContent="📸 Scan Ingredient Label";
  scan.onclick=()=>{$("manualEntry").style.display="none";$("vvMoreScanPanel").hidden=false;$("vvMoreScanToggle").setAttribute("aria-expanded","true");$("vvStandaloneIng").open=true;const type=vvPSSearchCategory(q);$("vvSICategory").value=({beauty:"cosmetics",product:"household",petfood:"petfood"})[type]||"food";vvSIShowResult();$("vvStandaloneIng").scrollIntoView({behavior:"smooth",block:"start"});};
- const web=document.createElement("a");web.textContent="🌐 Search Google for Vegan Products (not verified)";web.href="https://www.google.com/search?q="+encodeURIComponent("vegan "+q.replace(/^vegan\s+/i,""));web.target="_blank";web.rel="noopener noreferrer";
+ const web=document.createElement("a");web.textContent="🛒 Search Google Shopping for Vegan Products (not verified)";web.href="https://www.google.com/search?tbm=shop&q="+encodeURIComponent("vegan "+q.replace(/^vegan\s+/i,""));web.target="_blank";web.rel="noopener noreferrer";
  if(showScan)f.append(scan);f.append(web);f.hidden=false;
 }
 function vvPSIdentityConflicts(rows){
