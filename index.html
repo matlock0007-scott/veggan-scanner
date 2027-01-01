@@ -5309,9 +5309,15 @@ function vvExactProductType(name,query,type=""){
  return !t||vvAltMatches(name,type);
 }
 
+function vvPSProductCategory(name){
+ const n=vvPSCanonical(name);
+ if(/\b(?:ice cream|frozen dessert|gelato)\b/.test(n)&&! /\b(?:cups?|containers?|makers?|holders?|dispensers?|toppings?|cones?|syrup|flavou?ring|mix|cake|sandwich|bars?|scoops?|lids?)\b/.test(n))return "ice cream";
+ return "";
+}
 function vvPSNameMatch(row,query){
  const q=vvPSCanonical(query),n=vvPSCanonical(row?.product_name),brand=vvPSCanonical(row?.brand);
  if(!q||!n)return false;
+ if(q==="ice cream"&&vvPSProductCategory(row.product_name)==="ice cream")return true;
  const phrase=(a,b)=>(" "+a+" ").includes(" "+b+" ");
  if(!vvExactProductType(row.product_name,query))return false;
  const combined=brand+" "+n;
@@ -5499,7 +5505,7 @@ async function vvPSSearch(){
   const words=[...new Set(vvPSCanonical(q).split(" ").filter(Boolean))];
   if(words.length>12||q.length>150){vvPSStatus("Please enter a shorter product or brand name.");return;}
   const variants=w=>w==="burger"?["burger","hamburger","patty","patties"]:w==="patty"?["patty","patties"]:w==="chip"?["chip","chips","crisp","crisps"]:w==="sausage"?["sausage","sausages"]:w==="soda"?["soda","pop","soft drink"]:[w];
-  const clauses=(name)=>words.map(w=>"or("+variants(w).flatMap(v=>["brand.ilike.*"+v+"*",name+".ilike.*"+v+"*"]).join(",")+")");
+  const clauses=(name)=>vvPSCanonical(q)==="ice cream"?["or("+["ice cream","frozen dessert","gelato"].map(v=>name+".ilike.*"+v+"*").join(",")+")"]:words.map(w=>"or("+variants(w).flatMap(v=>["brand.ilike.*"+v+"*",name+".ilike.*"+v+"*"]).join(",")+")");
   const requestSource=async(table,name,select,limit)=>{
    const params=new URLSearchParams({select,and:"("+clauses(name).join(",")+")",order:table==="products"?"barcode.asc":"code.asc,country.asc",limit:String(limit)});
    const data=await request("/rest/v1/"+table+"?"+params.toString());
