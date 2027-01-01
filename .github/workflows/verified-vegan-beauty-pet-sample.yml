@@ -35,7 +35,7 @@ jobs:
           test -n "$VV_DATABASE_URL"
           command -v psql >/dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
           cd "$RUNNER_TEMP"
-          psql "$VV_DATABASE_URL" -X -w -v ON_ERROR_STOP=1 <<'SQL' | tee result.log
+          psql "$VV_DATABASE_URL" -X -w -t -A -v ON_ERROR_STOP=1 <<'SQL' | tee result.log
           BEGIN;
           CREATE TEMP TABLE sample_stage (source text,barcode text,product_name text,brand text,ingredients text,source_url text) ON COMMIT DROP;
           \copy sample_stage FROM 'samples.csv' WITH (FORMAT csv, HEADER true)
@@ -48,7 +48,7 @@ jobs:
           SELECT 'VERIFIED_NEW_PRIVATE_SAMPLES='||count(*) FROM inserted;
           COMMIT;
           SQL
-          count="$(sed -n 's/^VERIFIED_NEW_PRIVATE_SAMPLES=//p' result.log | tail -1)"
+          count="$(sed -n 's/^[[:space:]]*VERIFIED_NEW_PRIVATE_SAMPLES=\([0-9][0-9]*\)[[:space:]]*$/\1/p' result.log | tail -1)"
           test -n "$count"
           echo "New private sample records actually inserted: $count" >> "$GITHUB_STEP_SUMMARY"
           echo "These samples are NOT in the active vegan catalog until independently classified." >> "$GITHUB_STEP_SUMMARY"
