@@ -812,7 +812,7 @@ const fields="code text,country text,hash text,previous_status text,status text,
 // Reconcile reviewed exact-GTIN component-only labels before screening; do not infer on unmatched formulations.
 // The original partial component and the USDA evidence URL remain in reasons for traceability.
 const componentRepairs=sql(`BEGIN; SET LOCAL lock_timeout='1s'; SET LOCAL statement_timeout='90s'; ${sizeGuard}
-WITH reviewed(code,country,off_name,off_brand,partial_label,usda_name,usda_brand,full_label,evidence_url) AS (VALUES ('00208293912066','en:united-states','Hormel, always tender, extra lean pork center cut loin filet, honey mustard','Hormel','water, corn starch, xanthan gum, gluten free.','HORMEL, ALWAYS TENDER, EXTRA LEAN PORK CENTER CUT LOIN FILET, HONEY MUSTARD','HORMEL','**SOLUTION INGREDIENTS: WATER, HONEY MUSTARD MARINADE (WATER, HONEY, SPICES, BROWN SUGAR, VINEGAR, MUSTARD, HIGH FRUCTOSE CORN SYRUP, SALT, CORN SYRUP VINEGAR, WINE, APPLE CIDER VINEGAR, CONCENTRATED LEMON JUICE, CITRIC ACID), POTASSIUM LACTATE, SUGAR, PARTIALLY HYDROGENATED SOYBEAN OIL, SODIUM PHOSPHATES, SODIUM BICARBONATE, SALT, SODIUM DIACETATE. ***SAUCE INGREDIENTS: WATER, CORN STARCH, XANTHAN GUM, GLUTEN FREE.','https://fdc.nal.usda.gov/food-details/361455/nutrients'),
+CREATE TEMP TABLE vv_reconciled_components ON COMMIT DROP AS WITH reviewed(code,country,off_name,off_brand,partial_label,usda_name,usda_brand,full_label,evidence_url) AS (VALUES ('00208293912066','en:united-states','Hormel, always tender, extra lean pork center cut loin filet, honey mustard','Hormel','water, corn starch, xanthan gum, gluten free.','HORMEL, ALWAYS TENDER, EXTRA LEAN PORK CENTER CUT LOIN FILET, HONEY MUSTARD','HORMEL','**SOLUTION INGREDIENTS: WATER, HONEY MUSTARD MARINADE (WATER, HONEY, SPICES, BROWN SUGAR, VINEGAR, MUSTARD, HIGH FRUCTOSE CORN SYRUP, SALT, CORN SYRUP VINEGAR, WINE, APPLE CIDER VINEGAR, CONCENTRATED LEMON JUICE, CITRIC ACID), POTASSIUM LACTATE, SUGAR, PARTIALLY HYDROGENATED SOYBEAN OIL, SODIUM PHOSPHATES, SODIUM BICARBONATE, SALT, SODIUM DIACETATE. ***SAUCE INGREDIENTS: WATER, CORN STARCH, XANTHAN GUM, GLUTEN FREE.','https://fdc.nal.usda.gov/food-details/361455/nutrients'),
 ('00713733496582','en:united-states','Pre-Cut Chicken Breast Chunks With Rib Meat','Meijer','water, salt, sodium phosphates.','PRE-CUT CHICKEN BREAST CHUNKS WITH RIB MEAT','MEIJER','BROTH INGREDIENTS: WATER, DEHYDRATED CHICKEN BROTH. SOLUTION INGREDIENTS: WATER, SALT, SODIUM PHOSPHATES.','https://fdc.nal.usda.gov/food-details/2638546/nutrients'),
 ('00855432004320','en:united-states','Eat well embrace life, zesty sriracha carrot hummus with crackers','Eat Well Embrace Life','unbleached wheat flour, filtered water, sesame seeds, organic cane juice, sunflower oil, barley flakes, durum semolina, sea salt, poppy seeds.','EAT WELL EMBRACE LIFE, ZESTY SRIRACHA CARROT HUMMUS WITH CRACKERS','EAT WELL EMBRACE LIFE','CARROT HUMMUS INGREDIENTS: NON-GMO WHITE BEANS, CARROTS, FAT FREE PASTEURIZED MILK WITH LIVE & ACTIVE CULTURES, HONEY, SOYBEAN AND/OR CANOLA AND/OR OLIVE OIL, TAHINI(GROUND SESAME), WATER, DIJON MUSTARD (MUSTARD SEEDS, WATER, VINEGAR, SALT, CITRIC ACID, POTASSIUM METABISULFITE), SRIRACHA SAUCE (CHILI, SUGAR, SALT, GARLIC, VINEGAR, POTASSIUM SORBATE, SODIUM BISULPHATE & XANTHAN GUM), SALT, GARLIC, SPICES, CITRIC ACID, XANTHAN GUM, POTASSIUM SORBATE TO MAINTAIN FRESHNESS., CRACKER INGREDIENTS: UNBLEACHED WHEAT FLOUR, FILTERED WATER, SESAME SEEDS, ORGANIC CANE JUICE, SUNFLOWER OIL, BARLEY FLAKES, DURUM SEMOLINA, SEA SALT, POPPY SEEDS.','https://fdc.nal.usda.gov/food-details/2010382/nutrients'),
 ('00886926468779','en:united-states','Meijer, cashews and chocolate covered cashews','Meijer,  Meijer  Inc.','cashews, vegetable oil (peanut, cottonseed, soybean and/or sunflower seed), sea salt.','ROASTED & SALTED CASHEWS AND CHOCOLATE COVERED CASHEWS, ROASTED & SALTED, CHOCOLATE','MEIJER','CHOCOLATE COVERED CASHEWS INGREDIENTS: CHOCOLATE COVERED CASHEWS (MILK CHOCOLATE [SUGAR, COCOA BUTTER, MILK, CHOCOLATE LIQUOR, SOY LECITHIN (AN EMULSIFIER), VANILLA], CASHEWS, GUM ARABIC, CORN SYRUP, SUGAR, CERTIFIED CONFECTIONER''S GLAZE [FOOD GRADE LAC RESIN])., ROASTED & SALTED CASHEWS INGREDIENTS: CASHEWS, VEGETABLE OIL (PEANUT, COTTONSEED, SOYBEAN AND/OR SUNFLOWER SEED), SEA SALT.','https://fdc.nal.usda.gov/food-details/2628997/nutrients')),
@@ -821,16 +821,30 @@ eligible AS (
  FROM reviewed r
  JOIN public.vv_bulk_off o ON o.code=r.code AND o.country=r.country AND o.name=r.off_name AND o.brand=r.off_brand AND o.ingredients=r.partial_label
  JOIN public.vv_bulk_usda u ON u.code=r.code AND u.country=r.country AND u.name=r.usda_name AND u.brand=r.usda_brand AND u.ingredients=r.full_label AND u.url=r.evidence_url
- WHERE o.screen_status IN ('Vegan','Needs Verification') AND u.screen_status='Not Vegan'
+ WHERE o.screen_status IN ('Vegan','Needs Verification') AND u.screen_status='Not Vegan' AND coalesce(o.screen_version,'') NOT LIKE 'manual-audit-%'
  FOR UPDATE OF o SKIP LOCKED
 ), changed AS (
- UPDATE public.vv_bulk_off o SET ingredients=e.full_label,screen_status='Not Vegan',
+ UPDATE public.vv_bulk_off o SET ingredients=e.full_label
+ FROM eligible e WHERE o.code=e.code AND o.country=e.country
+ RETURNING o.code,o.country,e.full_label,e.evidence_url,e.original_label,e.screen_reasons,e.screen_warnings
+) SELECT * FROM changed;
+-- The evidence-invalidation trigger deliberately clears any receipt on ingredient edits.
+-- Restore a classification in a SECOND statement inside the same transaction, so
+-- no unscreened enriched row is published and source provenance survives.
+WITH classified AS (
+ UPDATE public.vv_bulk_off o SET screen_status='Not Vegan',
  screen_reasons=coalesce(e.screen_reasons,'[]'::jsonb)||jsonb_build_array('Exact UPC and matching product identity; completed partial component label using USDA source: '||e.evidence_url,'Original imported partial component: '||e.original_label),
  screen_warnings=coalesce(e.screen_warnings,'[]'::jsonb),
  screen_version='51629d162e4cdfaf-catalog-v10',screened_at=now(),
- screen_evidence_hash=md5(jsonb_build_array(o.code,o.country,o.name,o.brand,o.category,e.full_label,o.url,o.product_type,o.label_language,o.source_date)::text)
- FROM eligible e WHERE o.code=e.code AND o.country=e.country RETURNING o.code
-) SELECT json_build_object('reconciled_components',count(*)) FROM changed;
+ screen_evidence_hash=md5(jsonb_build_array(o.code,o.country,o.name,o.brand,o.category,o.ingredients,o.url,o.product_type,o.label_language,o.source_date)::text)
+ FROM vv_reconciled_components e WHERE o.code=e.code AND o.country=e.country AND o.ingredients=e.full_label
+ AND o.screen_status IS NULL AND o.screen_version IS NULL RETURNING o.code,o.country
+) SELECT json_build_object('reconciled_components',count(*)) FROM classified;
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM vv_reconciled_components e LEFT JOIN public.vv_bulk_off o USING(code,country)
+ WHERE o.screen_status IS DISTINCT FROM 'Not Vegan' OR o.ingredients IS DISTINCT FROM e.full_label
+ OR o.screen_evidence_hash IS DISTINCT FROM md5(jsonb_build_array(o.code,o.country,o.name,o.brand,o.category,o.ingredients,o.url,o.product_type,o.label_language,o.source_date)::text)
+ OR NOT coalesce(o.screen_reasons @> jsonb_build_array('Original imported partial component: '||e.original_label),false))
+ THEN RAISE EXCEPTION 'Component reconciliation receipt verification failed'; END IF; END $$;
 ${sizeGuard} COMMIT;`);
 console.log('Exact-source component reconciliation',JSON.stringify(componentRepairs));
 
