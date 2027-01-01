@@ -19,3 +19,8 @@ test('declared milk is Not Vegan',()=>{
  const result=screen({name:'Drink',ingredients:'WATER, SUGAR. CONTAINS: MILK.'});
  assert.equal(result.status,'Not Vegan',JSON.stringify(result));
 });
+
+test('USDA 2 percent ingredient declaration with gelatin must be Not Vegan',()=>{
+ const result=screen({name:'Candy',ingredients:'SUGAR, CORN SYRUP, DEXTROSE, MAY CONTAIN 2% OR LESS OF: ARTIFICIAL FLAVOR, GELATIN, GLYCERINE, VEGETABLE GUMS (GUM TRAGACANTH), YELLOW #5 LAKE.'});
+ assert.equal(result.status,'Not Vegan',JSON.stringify(result));
+});
