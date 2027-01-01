@@ -665,6 +665,10 @@ assert.ok(screen({name:'Oat milk',ingredients:'Oats, water. May contain milk'}).
 assert.ok(screen({name:'Cannelloni',ingredients:'Superior quality durum _wheat_ semolina. May contain traces of eggs, soybeans and mustard.'}).warnings.length);
 if(process.argv.includes('--test')){
  const audited=[
+  ['Fruit preserve','Sucre,pommes (29%),poires (15%),eau, jus d\'orange,vinaigre,cannelle (0,1%), arôme,épaississants:pectine et alginate de sodium.','Vegan'],
+  ['White chocolate','Cukor, kakaóvaj, sovány tejpor, teljes tejpor, tejszínpor, tejsavópor, laktóz (tejből), tejzsír','Not Vegan'],
+  ['Pure juice','Water, sugar, unknown powder','Needs Verification'],
+  ['Dutch salad','water, zout, magere melk','Not Vegan'],
   ['Salted Chips','66,7 % brambory, 32 % řepkový olej, 1,3 % jedlá sůl','Vegan'],
   ['Cheese','Pasteurisierte KUHMILCH, Speisesalz, Reifungskulturen, mikrobielles Lab','Not Vegan'],
   ['Balsamic Vinegar of Modena','Wine vinegar, concentrated grape must, coloring (caramel (E-150d)).','Vegan'],
@@ -852,7 +856,9 @@ const STALE_V27=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.
 
 const V28_SWEDISH_ANIMAL='(^|[^[:alnum:]])(mjölkprotein(er)?|helmjölkspulver|skummjölkspulver|vasslepulver)([^[:alnum:]]|$)';
 const V28_SWEDISH_PLANT='(^|[^[:alnum:]])(vatten|socker|havremjölk)([^[:alnum:]]|$)';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v27' AND ${STALE_V27}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V28_SWEDISH_ANIMAL)}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V28_SWEDISH_PLANT)})))`;
+const STALE_V28=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v27' AND ${STALE_V27}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V28_SWEDISH_ANIMAL)}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V28_SWEDISH_PLANT)})))`;
+// v29 re-evaluates all older language holds; preserve current and manual receipts.
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((${STALE_V28} AND t.screen_version IS DISTINCT FROM '552aa7c22fcccea1-catalog-v28') OR (t.screen_status='Needs Verification' AND (t.screen_reasons ? 'The ingredient text or language could not be reliably interpreted.' OR t.screen_reasons ? 'The ingredient language could not be reliably interpreted.')) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* 'hovädzie mäso|bravčové mäso|kabeljauw|rinderhackfleisch|rinderfond|rahmjoghurt|melkeiwit|magere melk|volle melk|tejpor|tejszínpor|tejsavópor|tejzsír|sertéshús|marhahús|csirkehús|hydrolysiertes kollagen|skummjölk|mjölkfett|nötkött|fläskkött|kycklingkött|mælkeprodukter|sødmælk|tejföl|túró|kolbász|rundergehakt|varkensvlees|rundvlees|kippenvlees|karnemelk|melkvet'))))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});

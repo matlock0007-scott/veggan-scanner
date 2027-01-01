@@ -842,7 +842,7 @@ function vvLabelScreen(raw,language=''){
 }
 /* VV_SHARED_CATALOG_BEGIN: generated from catalog-screen.mjs; do not hand edit. */
 const vvSharedCatalogClassifier=(()=>{
-const VERSION='552aa7c22fcccea1-catalog-v28';
+const VERSION='552aa7c22fcccea1-catalog-v29';
 function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -1321,6 +1321,14 @@ for(const [term,label] of beverageAmbiguous)multiAmbiguous.set(term,label);
 // Only specifically identified additives, never an arbitrary E-number.
 const exactBeverageAdditives=new Set(['e150a','e150b','e150c','e150d','e200','e202','e210','e211','e212','e242','e260','e270','e296','e300','e330','e331','e332','e333','e334','e338','e339','e340','e341','e414','e415','e440','e500','e501','e950','e951','e952','e954','e955','e960','e968','e160d','e162','e163']);
 
+
+// v29: reviewed exact ingredient components in international label text. The
+// normal multilingual parser still requires a complete formula for Vegan.
+const v29AnimalTerms=new Set("hovädzie mäso|hovädzieho mäsa|bravčové mäso|kuracie mäso|kabeljauw|kabeljauwfilet|rinderhackfleisch|rinder-fond|rinderfond|rahmjoghurt|melkeiwit|magere melk|volle melk|halfvolle melk|sovány tejpor|teljes tejpor|tejszínpor|tejsavópor|tejzsír|laktóz|tejsavó|tejpor|sertéshús|marhahús|csirkehús|hydrolisiertes kollagen|hydrolysiertes kollagen|foie gras de canard|sardines à l'huile|filet de cabillaud|cabillaud|mahi-mahi|mahi-mahi (coryphaena hippurus)|helmjölk|skummjölk|mjölk|mjölkfett|grädde|ägg|smör|honning|hönsägg|nötkött|fläskkött|kycklingkött|mælkeprodukter|sød mælk|sødmælk|tejföl|túró|kolbász|manteca de cerdo|geitenmelk|schapenmelk|karnemelk|melkbestanddelen|melkvet|wei-eiwit|kabeljauwfilets|rundergehakt|varkensvlees|rundvlees|kippenvlees|filete de merluza|filete de bacalao|tonijn|makreel".split("|"));
+for (const term of v29AnimalTerms)multilingualAnimalTerms.add(term);
+for (const term of ("vinaigre|sucre cristal|poires|pommes|cannelle|pectine|alginate de sodium|farine intégrale de trigo|harina integral de trigo|aceite de oliva virgen extra|granos de sésamo|levadura|masa madre inactiva|trigo|centeno|carbonato de calcio|ácido ascórbico|jugo de manzana|avena integral|maní|bicarbonato de sodio|almendras tostadas|pasas morenas|aceite vegetal de girasol|puré de manzana|pulpa de frambuesa|pulpa de piña|pectina de fruta|jugo de manzana concentrado|plátano maduro|palma|ripe plantain|vegetable oil (palm)|polpa di pomodoro|purea di pomodoro|pomodori secchi|ceci|ceci cotti|olio di oliva|concentrato di pomodoro|crema di sesamo|succo di limone concentrato|spezie|zucchero di canna grezzo|basilico|estratto di paprica|erbe aromatiche|kokoscreme|kokosnussfruchtfleisch|kokoswasser|modifizierte stärke|calciumcitrate|säuerungskulturen|pflanzliche öle und fette|sonnenblumen|palm|leinsamen|raps|essig|carotin|kidneybohnen|paprika gemahlen|knoblauch|trinkwasser|süßkartoffeln|roter paprika|tomaten|zwiebeln|zuckermais|tomatenmark|kolsyrat vatten|apelsinjuice från koncentrat|surhetsreglerande medel|naturlig apelsinarom|andra naturliga aromer|aspartam|acidity regulator|kolsyrat mineralvatten|socker|salt|citronsyra|sojalecitin|solroslecitin|sojaolja|palmolja|rapsolja|solrosolja|havregryn|havremjöl|vetemjöl|rågmjöl|majsstärkelse|potatisstärkelse|majsmjöl|maltodextrin|natriumkarbonat|kaliumsorbat|natriumbensoat|pektin|xantangummi|guarkärnmjöl|gezoete gedroogde cranberry's|cranberry's|walnoten|cashewnoten|amandelen|zonnebloemolie|tarwebloem|gezoete cranberry's|gezoete veenbessen|rozijnen|gedroogde rozijnen|gedroogde abrikozen|appelstroop|glucose-fructosestroop|geraffineerde rapsolie|rafineeritud rapsiõli|jedlá soľ|jodičnan draselný|čierne korenie|sušená zelenina|červená repa|mąka z pszenicy miękkiej typ 00|oliwa z oliwek z pierwszego tłoczenia|sól morska jodowana|sól morska|jodan potasu|skrobia kukurydziana|wodorowęglan sodu|difosforan disodowy|proszek do pieczenia|kakaóvaj|cukor|kakaópor|kakaómassza|napraforgóolaj|só|víz|búzaliszt|kukoricakeményítő|rizsliszt|szőlőcukor|citromsav|pektin|lecitinek (szójából)|vaníliakivonat|kokosvatten|kokosmjölk|havremælk|mandelmælk|sojamælk|kakaosmör|kokosmelk|knoflook|uien|paprikapoeder|tomatenpuree|zwarte peper|zeezout|zout|rode linzen|kikkererwten|suiker|water|raapzaadolie|olijfolie|witte rijst|bruine rijst|aardappelen|maïszetmeel|citroenzuur|natriumbicarbonaat").split("|"))multilingualPlantTerms.add(term);
+for (const [term,label] of [["arôme","Flavoring"],["enzimas","Enzymes"],["lecithine","Lecithin"],["lecithinen","Lecithin"],["arom","Flavoring"],["aromer","Flavoring"],["aromen","Flavoring"],["aroma","Flavoring"],["naturlig apelsinarom med andra naturliga aromer","Natural flavor"],["esteres monoacetil diacetil tartáricos de monoglicéridos y diglicéridos de ácidos grasos","Fatty-acid ester source"]])multiAmbiguous.set(term,label);
+
 function splitMulti(s){
  const out=[];let depth=0,start=0;
  for(let i=0;i<s.length;i++){const ch=s[i];if(ch==='(')depth++;else if(ch===')')depth--;else if(!depth&&(/[;,•·]/.test(ch)||ch==='.'&&!/\d/.test(s[i-1]||'')&&/\s/.test(s[i+1]||'')||ch==='-'&&/\s/.test(s[i-1]||'')&&/\s/.test(s[i+1]||''))){out.push(s.slice(start,i).trim());start=i+1;}}
@@ -1460,6 +1468,17 @@ function screen(row){
   if(evaluated.status!=='Needs Verification'||catalogAdvisory.test(raw.slice(0,provenance.index)))return {...evaluated,reasons:[...evaluated.reasons,'Only exact terminal organic-origin attribution excluded from ingredient parsing.']};
  }
  let current=baseScreen(row);
+ // Exact top-level animal components in foreign labels must override a
+ // permissive English fallback. Never use words inside an advisory or
+ // a plant-qualified / unknown nested compound as positive evidence.
+ if(current.status!=='Not Vegan'&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  const notice=catalogAdvisory.exec(n);
+  const intentional=notice?n.slice(0,notice.index).replace(/[.;,\s]+$/,''):n;
+  if(balanced(intentional)&&!vvUntrustedFoodIssue(row.name,raw)){
+   const terms=splitMulti(intentional).map(x=>x.replace(/^\s*\d+(?:[.,]\d+)?\s*%\s*/,'').replace(/\s+(?:\d+(?:[.,]\d+)?\s*%)\s*$/,'').trim());
+   if(terms.some(x=>v29AnimalTerms.has(x)))return {status:'Not Vegan',reasons:['Exact intentional animal ingredient identified in the multilingual label.'],warnings:notice?['Precautionary cross-contact statement present; does not change vegan status.']:[]};
+  }
+ }
  // Explicit Swedish dairy ingredients must be recognized before a precaution,
  // even where the translated advisory contains a relative "innehåller" clause.
  if(current.status!=='Not Vegan'&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
@@ -2509,7 +2528,7 @@ async function vvImportedBarcodeLookup(b){
 }
 // Read only current, exact-label bulk decisions. Current animal evidence, approved
 // records, manufacturer evidence and cross-source conflicts retain precedence.
-const vvCurrentCatalogScreenVersion='552aa7c22fcccea1-catalog-v28';
+const vvCurrentCatalogScreenVersion='552aa7c22fcccea1-catalog-v29';
 // A saved binary receipt may predate correct multilingual precaution handling.
 // Never discard intentional animal evidence or select one source from conflicting receipts.
 function vvImportedAdvisoryResult(row,ext){
