@@ -551,7 +551,11 @@ function explicitlyListedAnimal(raw){
  // A second explicit component vocabulary for common international cuts and seafood.
  // A whole component must be named, not a flavor, substitute, or precaution.
  const translatedCuts=/(?:^|[,;\[(]|(?:ingredients?|ingrédients|ingredientes|ingredienti|zutaten|ingredienser|ingrediente)\s*:)\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:lomo de cerdo|jam[oó]n de cerdo|carne de cerdo|carne de porco|carne bovina|carne su[ií]na|carne de vit[ăa](?: black angus)?|carne di manzo|prosciutto cotto|prosciutto crudo|jambon cuit|viande bovine|gambas cuites|saumon atlantique|filets? de saumon|thon albacore|thon listao|lachs|lachsfilet|hähnchenbrustfilet|schweinefilet|merluzzo d'alaska in filetti|pollo separata meccanicamente|buffalo(?: meat)?|bison(?: meat)?|(?:boneless\s+skinless\s+|ground\s+|cooked\s+|fresh\s+)?(?:chicken|turkey|duck|goose|venison|elk|lamb|veal|beef|pork)(?:\s+(?:breast|thighs?|meat|pieces|fillets?|loin)(?:\s+meat)?(?:\s+with rib meat)?)?)(?:\s*\((?:crustacés|poisson|fish|crustaceans|fisch|salmo salar)\))?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*(?!\(\s*(?:pflanzlich|vegetal|plant[- ]based|vegan|synthetic)(?![\p{L}\p{N}]))(?=[,;.)\]]|$)/iu;
- return seafood.test(value)||animal.test(value)||nordic.test(value)||continental.test(value)||translatedCuts.test(value);
+ // A named flavor alone is not proof of the actual animal component. Do not
+ // treat a flavor-only parenthetical as a newly recognized cut; explicit
+ // ingredient or contains declarations remain intact.
+ const cutText=value.replace(/(?<![\p{L}\p{N}])(?:natural\s+|artificial\s+)?(?:flavou?rs?|flavou?ring|aromas?|arômes?)\s*\(\s*(?:chicken|beef|pork|turkey|duck|goose|venison|elk|bison|buffalo|lamb|veal)\s*\)/giu,'unspecified flavor');
+ return seafood.test(value)||animal.test(value)||nordic.test(value)||continental.test(value)||translatedCuts.test(cutText);
 }
 export function screen(row){
  const raw=String(row.ingredients||''),n=normalizedExact(raw);
@@ -560,6 +564,11 @@ export function screen(row){
  // and another declaration. An animal word in that damaged text is not positive
  // evidence unless the first intentional panel itself has a decisive ingredient.
  const firstNotice=catalogAdvisory.exec(n);
+ if(firstNotice&&firstNotice.index===0&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  const tail=n.slice(firstNotice[0].length);
+  const declaration=/(?<![\p{L}\p{N}])(?:ingredients?|ingrédients|ingredientes|ingredienti|zutaten|sastojci|składniki|složení|zloženie|sestavine|összetevők)\s*[:：]/iu.exec(tail);
+  if(declaration&&catalogAdvisory.test(tail.slice(declaration.index+declaration[0].length))&&!explicitlyListedAnimal(tail.slice(declaration.index+declaration[0].length)))return {status:'Needs Verification',reasons:['Incomplete or conflicting multilingual ingredient and precautionary panels require exact package review.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
+ }
  if(current.status==='Not Vegan'&&firstNotice&&!balanced(raw)&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
   const after=n.slice(firstNotice.index+firstNotice[0].length);
   if(catalogDeclaration.test(after)&&catalogAdvisory.test(after)&&!explicitlyListedAnimal(n.slice(0,firstNotice.index)))return {status:'Needs Verification',reasons:['Incomplete or conflicting multilingual ingredient and precautionary panels require exact package review.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
