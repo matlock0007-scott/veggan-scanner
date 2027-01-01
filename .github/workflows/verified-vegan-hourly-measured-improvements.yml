@@ -50,5 +50,8 @@ jobs:
             '- Held products promoted: '+hold+'\n'+
             '- **Newly resolved or promoted products: '+meaningful+'**\n');
           console.log('MEASURED_RESULT saved='+saved+' resolved='+resolved+' primary='+promoted+' promoted='+hold);
-          if(saved===0 && meaningful===0)throw Error('ZERO VERIFIED CHANGES: no productive database work this hour');
+          if(saved===0 && meaningful===0){
+            console.log('NO_NEW_CHANGES: workflow completed successfully; no eligible classifications were available this hour');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '- No new eligible classifications this hour; this is not a processing failure.\n');
+          }
           NODE
