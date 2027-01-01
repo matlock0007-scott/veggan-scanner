@@ -551,7 +551,15 @@ function vvExactWebQuery(brand,name,code){const b=clean(brand),n=clean(name);if(
 const vvWebEvidence={code:'',items:[]};
 function vvLocalPostal(){try{return localStorage.getItem('vv-local-postal-v1')||'';}catch{return '';}}
 function vvSetLocalPostal(){const prior=vvLocalPostal();const answer=window.prompt('Enter your ZIP or postal code to find nearby retailers. Leave blank to use Google’s approximate location.',prior);if(answer===null)return prior;const v=String(answer).trim().toUpperCase();if(v&&!/^[\p{L}\p{N}][\p{L}\p{N} -]{1,15}$/u.test(v)){alert('Enter a valid ZIP or postal code.');return prior;}try{if(v)localStorage.setItem('vv-local-postal-v1',v);else localStorage.removeItem('vv-local-postal-v1');}catch{}return v;}
-function vvPreciseShoppingQuery(brand,name,code){const b=clean(brand),n=clean(name),q=vvExactWebQuery(brand,name,code);if(!n||vvGenericIdentity(n))return q;const quote=v=>'"'+v.replace(/["\\]/g,' ').trim()+'"';const parts=n.split(',').map(v=>v.trim()).filter(Boolean);const tail=parts.length>1?parts[parts.length-1]:'';const norm=v=>v.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();const repeated=tail&&norm(parts.slice(0,-1).join(' ')).includes(norm(tail));return [q,repeated?quote(tail):'',b?quote(b):''].filter(Boolean).join(' ');}
+function vvPreciseShoppingQuery(brand,name,code){
+ const b=clean(brand),n=clean(name);if(!n||vvGenericIdentity(n))return vvExactWebQuery(brand,name,code);
+ const norm=v=>v.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+ const parts=n.split(',').map(v=>v.trim()).filter(Boolean),kept=[];
+ for(const part of parts){const p=norm(part),prior=norm(kept.join(' '));if(p&&(' '+prior+' ').includes(' '+p+' '))continue;kept.push(part);}
+ let title=kept.join(' ').replace(/\s+/g,' ').trim();
+ const bb=norm(b),nn=norm(title);
+ return [bb&&(nn===bb||nn.startsWith(bb+' '))?'':b,title].filter(Boolean).join(' ');
+}
 function vvGoogleProductUrl(brand,name,code){return 'https://www.google.com/search?q='+encodeURIComponent(vvPreciseShoppingQuery(brand,name,code)+' buy near me');}
 function vvAmazonProductUrl(brand,name,code){return 'https://www.amazon.com/s?k='+encodeURIComponent(vvExactWebQuery(brand,name,code));}
 function vvLocalGoogleUrl(brand,name,code,postal){const q=vvPreciseShoppingQuery(brand,name,code);return 'https://www.google.com/search?q='+encodeURIComponent(q+' buy '+(postal?'near '+postal:'near me'));}
