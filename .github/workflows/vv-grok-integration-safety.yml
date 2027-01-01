@@ -26,3 +26,5 @@ jobs:
         run: |
           python -m pip install PyYAML
           python scripts/vv_validate_import_workflows.py
+      - name: Run ingredient photo, multilingual and scanner regression tests
+        run: for f in scripts/vv_test_tara_*.mjs; do node "$f"; done

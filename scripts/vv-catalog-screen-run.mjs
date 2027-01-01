@@ -5,6 +5,10 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Japanese seasoning","水、食塩、砂糖","Vegan"],
+ ["Japanese seasoning","水、食塩、","Needs Verification"],
+ ["Japanese seasoning","水、食塩、未知物質","Needs Verification"],
+ ["Japanese seasoning","水、牛乳、砂糖","Not Vegan"],
  ['Hardwood smoked sliced bacon','CURED WITH: WATER, MAY CONTAIN 2% OR LESS OF: SALT, SUGAR, SODIUM PHOSPHATES, SODIUM ERYTHORBATE, SODIUM NITRITE.','Needs Verification'],
  ['Quantified candy','Sugar, corn syrup, may contain 2% or less of: artificial flavor, gelatin, glycerin.','Not Vegan'],
  ['Quantified recipe','Sugar, corn syrup, may contain 2% or less of: milk, salt.','Not Vegan'],
@@ -133,7 +137,7 @@ if(process.argv.includes('--test')){
 
  const app=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const begin=app.indexOf('/* VV_SHARED_CATALOG_BEGIN:');const finish=app.indexOf('/* VV_SHARED_CATALOG_END */',begin);assert.ok(begin>=0&&finish>begin,'Shared browser module present');
- const shared=readFileSync(new URL('../supabase/functions/vv-live-product-lookup-v1/catalog-screen.mjs',import.meta.url),'utf8').split('\n').slice(1).join('\n').replace("export const VERSION=RULE_VERSION+'-catalog-v18';","const VERSION='188be4f44963fdb4-catalog-v18';").replaceAll('export function ','function ');
+ const shared=readFileSync(new URL('../supabase/functions/vv-live-product-lookup-v1/catalog-screen.mjs',import.meta.url),'utf8').split('\n').slice(1).join('\n').replace("export const VERSION=RULE_VERSION+'-catalog-v19';","const VERSION='188be4f44963fdb4-catalog-v19';").replaceAll('export function ','function ');
  assert.ok(app.slice(begin,finish).includes(shared),'Browser and server classifier rules must be identical');
  const browser=new Function('classify','vvNonFoodResult','vvUntrustedFoodIssue','vvLabelScreen',app.slice(begin,finish)+';return vvSharedClassify;')(classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen);
  for(const [name,ingredients,want] of TESTS){const db=screen({name,ingredients,product_type:'food',label_language:'en'}),client=browser(ingredients,name,'en');assert.equal(client.status,db.status,'Browser and bulk parity: '+name);assert.deepEqual(client.ambiguityWarnings,db.warnings,'Browser warning parity: '+name);}
