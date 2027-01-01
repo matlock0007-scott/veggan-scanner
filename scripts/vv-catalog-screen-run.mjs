@@ -5,6 +5,17 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Lindt Mini eggs", "Socker, kakaosmör, helmjölkspulver, kakaomassa, laktose (mjölk), skummjölkspulver, emulgeringsmedel (sojalecithiner), kornekstrakt, arom", "Not Vegan"],
+ ["Milk Chocolate", "MJÖLKCHOKLAD Ingredienser: Socker, kakaosmör, helmjölkspulver, kakaomassa&quot;, vasslepulver (av mjölk), smörolja, emulgeringsmedel (solroslecitin), vaniljextrakt.", "Not Vegan"],
+ ["CARAMEL CRUNCH", "Mjölkproteiner, fuktighetsbevarande medel (glycerol), kollagenhydrolysat, sötningsmedel (maltitol), polydextros, kakaosmör, helmjölkspulver, sojaprotein, vatten, solrosolja, kakaomassa, majsbitar, salt, aromer, emulgeringsmedel (lecitiner), sötningsmedel (sukralos). Kan innehålla spår av spannmål som innehåller gluten, nötter och jordnötter.", "Not Vegan"],
+ ["Protein Bar Peanut Butter", "Mjölkproteiner, sötningsmedel (maltitol), fuktighetsbevarande medel (glycerol), kollagenhydrolysat, sojaprotein, kakaosmör, jordnötssmör, polydextros, vatten, helmjölkspulver, rostade jordnötsbitar, kakaomassa, aromer, salt, emulgeringsmedel (lecitiner), sötningsmedel (sukralos). Kan innehålla spår av spannmål som innehåller gluten och nötter.", "Not Vegan"],
+ ["PROPURO Delicatoboll PROTEIN BAR", "MJÖLK, sötningsmedel (maltitol), fuktighetsbevarande medel (glycerol), kollagenpeptider (från nöt), kakaosmör, polydextrossirap (polydextros, vatten), vattenfritt MJÖLK, kakaomassa, kokosflingor (4,6%), HELMJÖLKSPULVER, MANDELPROTEIN, aromer (MJÖLK), fettreducerat kakaopulver, rismjöl, majskli, inulin, salt, emulgeringsmedel/emulgator (SOJA), sötningsmedel (aspartam, acesulfam K), färgämne (sockerkulör; ammoniakprocessen).", "Not Vegan"],
+ ["Swedish food", "Vatten, salt, socker. Kan innehålla spår av mjölkprotein, helmjölkspulver.", "Vegan"],
+ ["Swedish food", "Vatten, salt, socker, havremjölk.", "Vegan"],
+ ["Swedish food", "Vatten, socker, salt, mjölkproteiner.", "Not Vegan"],
+ ["Swedish food", "Vatten, socker, salt, helmjölkspulver. Kan innehålla spår av soja.", "Not Vegan"],
+ ["Swedish food", "Vatten, salt, socker, växtbaserade mjölkproteiner.", "Needs Verification"],
+ ["Swedish food", "Vatten, salt, socker (helmjölkspulver.", "Needs Verification"],
  ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: mælk.", "Not Vegan"],
  ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: æg.", "Not Vegan"],
  ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af mælk.", "Vegan"],
@@ -744,6 +755,13 @@ if(process.argv.includes('--test')){
    assert.equal(actual.vvImportedAnimalScreen(row.code,{...ext,product_name:'Different product'}),null);
   }
  }
+ // Exact Swedish animal evidence must override previously false Vegan receipts.
+ for(const [name,ingredients,want] of TESTS.slice(0,5)){
+  const row={...fixture('Vegan',ingredients,'a68a9b0f9b4d9c9b-catalog-v1'),name,product_type:'food',label_language:'en'};
+  const ext={...source(row),brands:row.brand,product_name:name,_vvType:'food'};
+  assert.equal(actual.vvImportedStoredResult(ingredients,ext)?.status??null,want,'Swedish old Vegan receipt '+name);
+  assert.equal(actual.vvImportedAnimalScreen(row.code,ext),null);
+ }
  // Danish mandatory-after-advisory must override a previously false Vegan receipt.
  for(const [name,ingredients,lang,want] of receipts.filter(x=>x[2]==='da')){
   for(const version of ['552aa7c22fcccea1-catalog-v23','552aa7c22fcccea1-catalog-v26',VERSION]){
@@ -830,7 +848,11 @@ const V26_JUICE='(jus de |jugo de |zumo de |succo di |suco de |apfelsaft|orangen
 const STALE_V26=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v25' AND ${STALE_V25}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V26_BEVERAGE)}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V26_PROVENANCE)}) OR (t.screen_status='Vegan' AND (t.ingredients ~* ${q(V26_DAMAGED_CODE)} OR t.ingredients ~* ${q(V26_JUICE)}))))`;
 
 const V27_DANISH_DECLARATION='kan[[:space:]]+indeholde.*[.;][[:space:]]*indeholder[[:space:]]*:';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v26' AND ${STALE_V26}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V27_DANISH_DECLARATION)})))`;
+const STALE_V27=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v26' AND ${STALE_V26}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V27_DANISH_DECLARATION)})))`;
+
+const V28_SWEDISH_ANIMAL='(^|[^[:alnum:]])(mjölkprotein(er)?|helmjölkspulver|skummjölkspulver|vasslepulver)([^[:alnum:]]|$)';
+const V28_SWEDISH_PLANT='(^|[^[:alnum:]])(vatten|socker|havremjölk)([^[:alnum:]]|$)';
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v27' AND ${STALE_V27}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V28_SWEDISH_ANIMAL)}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V28_SWEDISH_PLANT)})))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
