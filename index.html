@@ -5486,9 +5486,9 @@ function vvPSIdentityConflicts(rows){
  return conflicts;
 }
 function vvPSBrandPriority(row,q){
- if(vvPSCanonical(q)!=="ice cream")return 0;
  const brand=String(row.brand||"").toLowerCase().replace(/[^a-z0-9]/g,"");
- return /^(?:benjerrys|benandjerrys|breyers|dreyers|edys|sodelicious|oatly|talenti|haagendazs|nadamoo)$/.test(brand)?1:0;
+ const recognized=/^(?:benjerrys|benandjerrys|breyers|dreyers|edys|sodelicious|oatly|talenti|haagendazs|nadamoo|silk|alpro|califiafarms|ripple|beyondmeat|impossiblefoods|gardein|tofurky|fieldroast|lightlife|justegg|violife|daiya|followyourheart|kitehill|earthbalance|annies|bobsredmill|quaker|kelloggs|generalmills|nabisco|oreo|lays|doritos|kettlebrand|ritz|triscuit|naturevalley|barilla|delmonte|dole|chiquita|sunkist|welchs|heinz|hellmanns|kraft|campbells|progresso|amy s|amys|traderjoes|wholefoodsmarket|simpletruth|cocacola|pepsi|sprite|zevia|lacroix|tropicana|minute maid|minutemaid|ocean spray|oceanspray|lipton|tazo|starbucks|dove|aveeno|garnier|elf|elfcosmetics|pacifica|andalounaturals|method|seventhgeneration|mrs meyers|mrsmeyers|purina|bluebuffalo|naturalbalance)$/;
+ return recognized.test(brand)?1:0;
 }
 function vvPSRender(rows,q,filters){
  rows=[...rows].sort((a,b)=>vvPSBrandPriority(b,q)-vvPSBrandPriority(a,q));
