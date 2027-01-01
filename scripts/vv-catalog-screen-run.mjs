@@ -5,6 +5,23 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Perlenbacher Hefe Weißbier", "Wasser, Weizenmalz, Gerstenmalz, Hopfen, Hopfenextrakt, Hefe", "Vegan"],
+ ["Fanta original", "acqua, succo di arancia da concentrato (12%), zucchero, anidride carbonica, acidificante acido citrico, aromi naturali di agrumi, stabilizzante gomma d'acacia, antiossidante acido ascorbico.", "Vegan"],
+ ["Sprite", "eau gazéifiée, sucre, acidifiants (E330, E331), arôme, conservateurs (E211, E202), édulcorants (E955, E950)", "Vegan"],
+ ["Frutti", "Eau minérale naturelle gazéifiée, sucre, acidifiant : acide citrique, arôme.", "Vegan"],
+ ["Soda", "Agua carbonatada, azúcar, colorante: E120, aroma natural.", "Not Vegan"],
+ ["Soda", "agua, azúcar, E901, aroma", "Not Vegan"],
+ ["Soda", "Water, sugar, natural flavor, milk powder", "Not Vegan"],
+ ["Soda", "Water, sugar, natural flavor. May contain milk.", "Vegan"],
+ ["Soda", "Water, sugar, natural flavor, unknown powder", "Needs Verification"],
+ ["Soda", "Water, sugar, natural flavor, preservative (potassium sorbate", "Needs Verification"],
+ ["Soda", "Water, sugar, natural flavor, e9999", "Needs Verification"],
+ ["Soda", "Agua carbonatada, azúcar, edulcorante: ciclamato de", "Needs Verification"],
+ ["Energy drink", "caffeine, taurine", "Needs Verification"],
+ ["Jugo de Fruta Orgánico Pura Manzana Mango", "Jugo de naranja concentrado, agua.", "Needs Verification"],
+ ["Soda", "Agua, azúcar, taurina, aroma natural", "Vegan"],
+ ["Soda", "Agua, azúcar, vitamina D3, aroma natural", "Vegan"],
+ ["Pain complet", "Farine de _blé_*,eau,levure,levain de _seigle_ dévitalisé déshydraté*,sel de Guérande,_gluten_ de blé_,antioxydant :acide ascorbique.\nPeut contenir:_fruits à coque_,sésame,_lait_,_œufs_.\n*Ingrédients issus de l'Agriculture Biologique.", "Vegan"],
  ["Instant Noodles", "Wheat Flour (70%) (Gluten), Vegetable Oil (Palm Fruit with Antioxidant TBHQ (E319)), Chicken\nSeasoning [Maize Flour*, Flavouring (Chicken), Maltodextrin, Salt, Sugar, Potassium Chloride (E508), Flavour Enhancers (MSG (E621), Disodium Inosinate (E631), Disodium Guanylate (E627)),\nAnticaking Agents (Calcium Phosphate (E341), Silicon Dioxide (E551), Aidity Requlator (Citric Acid (E330)), Yeast Extract, Colourants (Caramel Colour (E150), Curcurmin (E100)), Herbs and\nSpices, Vegetable Fat (Palm Fruit with Antioxidant TBHQ (E319))], Salt, Potassium Chloride (E508),\nBaking Powder, Stabilizers (Sodium Polyphosphate (E452), Sodium Carbonate (E500), Potassium\nCarbonate (ES01)), Thickener (Guar Gum (E412)), Vitamins (Vitamin B1, B2, B3, 86).\nCortains Allergens: Gluten (Wheat) and Celery. May Contain Traces of Milk Protein.\n*May Contain GMO.", "Needs Verification"],
  ["Sandwich-Toast", "Peut contenir des traces de soja, de moutarde, de lait de lupin Pšeničný chléb Složení:65% pšeničná mouka, pitná voda, řepkový olej, cukr, kvasnice, jedlá sůl, regulátor kyselosti octan sodný, fazolová mouka. Může obsahovat stopy sóji, hořčice, mléka a vlčího bobu. Bo", "Needs Verification"],
  ["Bison Jerky", "Bison, water, salt", "Not Vegan"],
@@ -781,7 +798,14 @@ const STALE_V24=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.
 
 
 const V25_CUTS='(lomo de cerdo|jam[oó]n de cerdo|carne de porco|carne bovina|carne su[ií]na|carne de vit[ăa]|carne di manzo|prosciutto cotto|prosciutto crudo|jambon cuit|viande bovine|gambas cuites|saumon atlantique|filets? de saumon|thon albacore|thon listao|lachs|hähnchenbrustfilet|schweinefilet|merluzzo d.alaska|pollo separata meccanicamente|buffalo|bison|venison|elk|chicken|turkey|duck|goose|lamb|veal|beef|pork|salmon|tilapia|cod|tuna|shrimp|crab)';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v24' AND ${STALE_V24}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V25_CUTS)}) OR (t.screen_status='Not Vegan' AND t.ingredients ~* '^[[:space:]]*(peut contenir|puede contener|kann spuren|może zawierać|může obsahovat|may contain)')))`;
+const STALE_V25=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v24' AND ${STALE_V24}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V25_CUTS)}) OR (t.screen_status='Not Vegan' AND t.ingredients ~* '^[[:space:]]*(peut contenir|puede contener|kann spuren|może zawierać|může obsahovat|may contain)')))`;
+
+
+const V26_BEVERAGE='(wasser|eau|agua|água|acqua|vann|kolsyrat vatten|water|sucre|zucker|azúcar|açúcar|sukker|zucchero|sugar|juice|jus|jugo|zumo|succo|suco|saft|malta de cebada|malto d.orzo|malt d.orge|gerstenmalz|byggmalt|conservantes?|conservateurs?|konservierungsstoff|konserveringsmiddel|acidulantes?|acidifiants?|acidificantes?|säuerungsmittel|surhetsregulerende|sitronsyre|ácido cítrico|acido citrico|acide citrique|aspartame|sucralose|sukralose|acesulfame|e150d|e202|citrato|antioxidantes?|antioxydants?|antioxidationsmittel|antiossidante|edulcorantes?|édulcorants?|süßungsmittel|sötningsmedel|taurin|cafe[ií]na|koffein|caffeine)';
+const V26_PROVENANCE="(ingrédients (issus|provenant) de l.agriculture biologique|da agricoltura biologica|de agricultura ecológica|aus kontrolliert biologischem anbau|van biologische oorsprong)";
+const V26_DAMAGED_CODE='(^|[^[:alnum:]])e[ -]?[2-9][0-9]{3,}([^[:alnum:]]|$)';
+const V26_JUICE='(jus de |jugo de |zumo de |succo di |suco de |apfelsaft|orangensaft|grape juice|orange juice|apple juice)';
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v25' AND ${STALE_V25}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V26_BEVERAGE)}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V26_PROVENANCE)}) OR (t.screen_status='Vegan' AND (t.ingredients ~* ${q(V26_DAMAGED_CODE)} OR t.ingredients ~* ${q(V26_JUICE)}))))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
