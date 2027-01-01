@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - integration/grok-v2-classifier-20261231
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,3 +21,8 @@ jobs:
         run: node --test scripts/vv-production-regressions.test.mjs
       - name: Run existing catalog classifier tests
         run: node scripts/vv-catalog-screen-run.mjs --test
+
+      - name: Validate active scheduled pipeline
+        run: |
+          python -m pip install PyYAML
+          python scripts/vv_validate_import_workflows.py

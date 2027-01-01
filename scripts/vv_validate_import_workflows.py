@@ -126,7 +126,7 @@ def test_usda_cache_recovery(root, steps):
         assert validate(expect_warning=True) == 'reuse=no\n' and not candidates.exists()
     print('PASS: USDA cache recovery uses a new immutable key, prefers exact-revision recovered candidates, and rebuilds invalid files')
 
-def main(root=ROOT):
+def legacy_main(root=ROOT):
     count = 0
     for filename, cron in SCHEDULES.items():
         path = root / '.github' / 'workflows' / filename
@@ -320,6 +320,67 @@ print('PASS: USDA cached identity and bounded ingredient fixtures')
     count += syntax(action['runs']['steps'], 'vv-off-export')
     print(f'PASS: {count} shell/embedded-code syntax checks; no source downloads, credentials or production writes')
 
+def main(root=ROOT):
+    """Validate the active measured pipeline; retired importers stay retired."""
+    wfdir = root / '.github' / 'workflows'
+    retired = set(SCHEDULES) | {'verified-vegan-import-watchdog.yml', 'verified-vegan-ingredient-classification.yml'}
+    active_retired = [name for name in sorted(retired) if (wfdir / name).exists()]
+    assert not active_retired, f'Retired unmeasured importer(s) unexpectedly restored: {active_retired}'
+
+    def load(name):
+        wf = yaml.safe_load((wfdir / name).read_text())
+        return wf, wf.get('on', wf.get(True)), [s for job in wf['jobs'].values() for s in job['steps']]
+
+    count = 0
+    name = 'verified-vegan-hourly-measured-improvements.yml'
+    wf, events, steps = load(name)
+    assert events == {'workflow_dispatch': None, 'schedule': [{'cron': '0 * * * *'}]}
+    assert wf['permissions'] == {'contents': 'read'}
+    assert wf['concurrency']['group'] == 'verified-vegan-bulk-catalog' and wf['concurrency']['cancel-in-progress'] is False
+    count += syntax(steps, name)
+    gate = next(i for i, step in enumerate(steps) if step.get('run') == 'node scripts/vv-catalog-screen-run.mjs --test')
+    writer = next(i for i, step in enumerate(steps) if 'node scripts/vv-catalog-screen-run.mjs 2>&1' in step.get('run', ''))
+    assert gate < writer
+    assert 'VV_DATABASE_URL' not in steps[gate].get('env', {})
+    report = steps[writer]['run']
+    for marker in ('set -euo pipefail', 'No final database-write summary', 'MEASURED_RESULT', 'NO_NEW_CHANGES', 'primary_generic_resolved', 'totalIntakePromoted'):
+        assert marker in report, marker
+    runner = (root / 'scripts' / 'vv-catalog-screen-run.mjs').read_text()
+    for marker in ("screen_status IN ('Vegan','Not Vegan')", "manual-audit-%", "screen_evidence_hash", "h.evidence_hash=r.hash", "pg_database_size(current_database())", "RETURNING 1", "SET LOCAL ROLE anon", "Total newly saved public source rows:"):
+        assert marker in runner, marker
+    subprocess.run(['node', str(root/'scripts'/'vv-catalog-screen-run.mjs'), '--test'], cwd=root, check=True)
+    subprocess.run(['node', '--test', str(root/'scripts'/'vv-production-regressions.test.mjs')], cwd=root, check=True)
+    print('PASS: active hourly measured classification, regression gate, evidence and persistence safeguards')
+
+    name = 'verified-vegan-beauty-pet-sample.yml'
+    wf, events, steps = load(name)
+    assert events == {'workflow_dispatch': None}, 'Private sampling must not auto-launch'
+    assert wf['permissions'] == {'contents': 'read'}
+    count += syntax(steps, name)
+    writer = next(step['run'] for step in steps if 'INSERT INTO' in step.get('run', ''))
+    assert 'INSERT INTO vv_screen_private.external_source_samples' in writer
+    assert 'INSERT INTO public.' not in writer and 'UPDATE public.' not in writer
+    assert 'ON CONFLICT DO NOTHING' in writer and 'VERIFIED_NEW_PRIVATE_SAMPLES=' in writer
+    print('PASS: private external-source sampling; no public publication')
+
+    for name in ('verified-vegan-bulk.yml', 'verified-vegan-full-international-preview.yml', 'verified-vegan-universal-catalog-preview.yml'):
+        wf, events, steps = load(name)
+        assert wf['permissions'] == {'contents': 'read'}
+        if name == 'verified-vegan-universal-catalog-preview.yml':
+            assert events == {'workflow_dispatch': None, 'push': {'branches': ['main'], 'paths': ['.github/workflows/verified-vegan-universal-catalog-preview.yml']}, 'schedule': [{'cron': '43 16 * * 0'}]}
+        else:
+            assert events == {'workflow_dispatch': None}
+        for step in steps:
+            run = step.get('run', '')
+            if 'psql ' in run:
+                assert 'default_transaction_read_only=on' in step.get('env', {}).get('PGOPTIONS', ''), name
+                assert not re.search(r'(?im)^\s*(?:INSERT INTO|UPDATE|DELETE FROM|TRUNCATE)\s+public\.', run), name
+        count += syntax(steps, name)
+    print(f'PASS: {count} shell/embedded-code syntax checks; retired schedules absent; previews remain read-only')
+    print('No source downloads, credentials or database writes performed by this audit.')
+
+
 if __name__ == '__main__':
     main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT)
+
 

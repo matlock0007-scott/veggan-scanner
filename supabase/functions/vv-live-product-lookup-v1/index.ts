@@ -1,6 +1,6 @@
 import {vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,quality} from "./screen-core.mjs";
 import {screen as screenCatalog} from "./catalog-screen.mjs";
-const LIVE_SCREEN_VERSION="6518474a68166328";
+const LIVE_SCREEN_VERSION="31e83b0ba3983276";
 const allowedOrigins=new Set(["https://verifiedvegan.app","https://www.verifiedvegan.app","https://matlock0007-scott.github.io"]);
 function corsFor(req:Request):Record<string,string>{
  const origin=req.headers.get("Origin")||"";
@@ -608,3 +608,4 @@ async function lookup(code:string){
 Deno.serve(async req=>{const cors=corsFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});if(req.method!=="GET")return reply({error:"Method not allowed"},405);const params=new URL(req.url).searchParams;const code=params.get("barcode")??"";const k=canonical(code),identityMode=params.get("mode")==="identity",enrichMode=params.get("mode")==="enrich",usdaMode=params.get("mode")==="usda",photoMode=params.get("mode")==="photo";if(!k||((identityMode||enrichMode||usdaMode||photoMode)&&!validGtin(code)))return reply({error:"Invalid barcode"},400);const cacheKey=(identityMode?"identity:":enrichMode?"enrich:":usdaMode?"usda:":photoMode?"photo:":"full:")+k;if(validGtin(code))queueSavedPhoto(code);const now=Date.now(),activeCache=photoMode?photoCache:cache,activePending=photoMode?photoPending:pending,activeHits=photoMode?photoHits:hits;const old=activeCache.get(cacheKey);if(!identityMode&&old&&old.expires>now)return reply(old.body);if(activePending.has(cacheKey))return reply(await activePending.get(cacheKey));while(activeHits.length&&activeHits[0]<now-60000)activeHits.shift();if(activeHits.length>=(photoMode?6:12))return reply({error:"Lookup rate limit"},429);activeHits.push(now);const task=identityMode?lookupIdentityOnly(code):enrichMode?lookupEnrichment(code):usdaMode?lookupUsdaOnly(code):photoMode?lookupSerperPhoto(code):lookup(code);activePending.set(cacheKey,task);try{const body=await task;if(!identityMode){if(activeCache.size>=(photoMode?200:500))activeCache.delete(activeCache.keys().next().value!);activeCache.set(cacheKey,{expires:now+300000,body});}return reply(body);}finally{activePending.delete(cacheKey);}});
 // Exported for offline mocked provider-budget regression tests. No HTTP route is added.
 export {tavilyDiscovery,guardedTextDiscovery};
+

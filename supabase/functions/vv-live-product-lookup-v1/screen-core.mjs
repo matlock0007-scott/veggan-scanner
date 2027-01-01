@@ -47,7 +47,7 @@ function vvAdvisoryIndex(raw){
  const t=String(raw??''),pairs={'(':')','[':']','{':'}','（':'）','【':'】'},stack=[],depth=new Uint16Array(t.length+1);
  for(let i=0;i<t.length;i++){depth[i]=stack.length;const ch=t[i];if(pairs[ch])stack.push(pairs[ch]);else if(stack.length&&ch===stack.at(-1))stack.pop();}
  depth[t.length]=stack.length;
- const re=/\b(?:may\s+(?:also\s+)?contain\b|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/gi;
+ const re=/\b(?:may\s+(?:also\s+)?contain\b(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/gi;
  const rev=/(?:^|[.;\n])\s*((?:[a-z ,&-]+?)\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b)/gi;
  let first=-1;for(const m of t.matchAll(re))if(depth[m.index]===0){first=m.index;break;}
  for(const m of t.matchAll(rev)){const j=m.index+m[0].indexOf(m[1]);if(depth[j]===0&&(first<0||j<first))first=j;}
@@ -89,7 +89,7 @@ function vvDrugIngredientSections(raw){
  return sections.join(', ');
 }
 
-function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const other=/\bother\s+ingredients?\s*[:：–-]\s*/i.exec(t);if(other&&other.index>0){const active=t.slice(0,other.index).trim().replace(/[.;\s]+$/,'');const inactive=t.slice(other.index+other[0].length);t=active+(/^none\s*\.?\s*$/i.test(inactive)?'':', '+inactive);}else{const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);}const stop=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\b|scan\s+me\b|may\s+(?:also\s+)?contain\b\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
+function parseIngredients(raw){const drug=vvDrugIngredientSections(raw);if(drug!==null)return clean(drug).slice(0,3500);let t=vvBeforeAdvisory(raw).replace(/\r/g,'\n');const other=/\bother\s+ingredients?\s*[:：–-]\s*/i.exec(t);if(other&&other.index>0){const active=t.slice(0,other.index).trim().replace(/[.;\s]+$/,'');const inactive=t.slice(other.index+other[0].length);t=active+(/^none\s*\.?\s*$/i.test(inactive)?'':', '+inactive);}else{const h=/\bingredients?\s*[:\-]\s*/i.exec(t);if(h)t=t.slice(h.index+h[0].length);}const stop=/\b(?:allergen\s+(?:info(?:rmation)?|statement|warning)\b|scan\s+me\b|may\s+(?:also\s+)?contain\b(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)\s*:?|contains\s*:\s*(?!less\s+than)|nutrition facts|distributed by|manufactured by|total fat\s*\d|serving size|directions\s*:|recipe\s*:)\b/i.exec(t);return clean((stop?t.slice(0,stop.index):t)).slice(0,3500);}
 
 function quality(t){return !!t&&!/\.{3}|…|[,;]\s*$|\b(?:ingredients? (?:not (?:listed|available|provided|known)|unavailable|unknown|missing)|no ingredients? (?:listed|available|provided|information)|see (?:package|label)|not provided|not disclosed|pending verification)\b|^(?:unknown|unavailable|none|n\/?a|tbd)$/i.test(t)&&t.length<=3500&&!/\b(?:nutrition facts|serving size|daily value|distributed by|www\.)\b/i.test(t)&&/[a-z]{3}/i.test(t)&&!(/\b(?:preheat oven|cook until|in a skillet)\b/i.test(t));}
 
@@ -190,6 +190,8 @@ function vvLabelScreen(raw,language=''){
 function vvUntrustedFoodIssue(name,raw){
  const n=clean(name).toLowerCase().normalize('NFKC'), t=parseIngredients(raw).toLowerCase().trim();
  if(!quality(t)||vvLabelMissing.test(t))return 'No complete ingredient list available.';
+ // A curing solution alone is not the full formula of the product.
+ if(/^\s*cured\s+with\b/i.test(String(raw??'')))return 'Only a curing solution is listed; the full product ingredient label is missing.';
  const simple=t.replace(/[.!。]+$/,'').trim();
  const single=!/[,;:()\/、，；]/.test(simple)&&simple.split(/\s+/).length<=5;
  const compound=/\b(?:flavou?red|seasoned|nacho|barbecue|bbq|spicy|pizza|cookies?|biscuits?|cakes?|muffins?|brownies?|dressings?|dips?|sauces?|sandwiches?|lasagn[ae]|puddings?|ice cream|granola bars?|protein bars?|tortilla chips?|cheese chips?|cream soups?|prepared meals?|flavoured|aromatisé|aromatizado|gewürzt|galletas|salsas|biscotti)\b/i;
@@ -232,3 +234,4 @@ function vvNonFoodResult(raw,ext){
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
 export const RULE_VERSION="188be4f44963fdb4";
+
