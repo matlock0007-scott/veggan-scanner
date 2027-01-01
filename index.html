@@ -5485,7 +5485,13 @@ function vvPSIdentityConflicts(rows){
  }
  return conflicts;
 }
+function vvPSBrandPriority(row,q){
+ if(vvPSCanonical(q)!=="ice cream")return 0;
+ const brand=String(row.brand||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+ return /^(?:benjerrys|benandjerrys|breyers|dreyers|edys|sodelicious|oatly|talenti|haagendazs|nadamoo)$/.test(brand)?1:0;
+}
 function vvPSRender(rows,q,filters){
+ rows=[...rows].sort((a,b)=>vvPSBrandPriority(b,q)-vvPSBrandPriority(a,q));
  const target=$("vvPSResults");target.replaceChildren();const seen=new Set();
  const identityConflicts=vvPSIdentityConflicts(rows);
  const conflicts=new Set(rows.filter(r=>normalizedStatus(r.vegan_status)==="Not Vegan"||(r._vvCategory?vvNonFoodResult(r.ingredients,{_vvType:r._vvCategory}):vvSharedClassify(r.ingredients||"")).status==="Not Vegan").map(r=>vvGs1Key(r.barcode)).filter(Boolean));
