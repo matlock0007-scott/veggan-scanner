@@ -334,7 +334,12 @@ def main(root=ROOT):
     count = 0
     name = 'verified-vegan-hourly-measured-improvements.yml'
     wf, events, steps = load(name)
-    assert events == {'workflow_dispatch': None, 'schedule': [{'cron': '0 * * * *'}]}
+    assert events == {'workflow_dispatch': None, 'schedule': [{'cron': '17 * * * *'}],
+                      'push': {'branches': ['main'], 'paths': [
+                          '.github/workflows/verified-vegan-hourly-measured-improvements.yml',
+                          'scripts/vv-catalog-screen-run.mjs',
+                          'supabase/functions/vv-live-product-lookup-v1/catalog-screen.mjs',
+                          'supabase/functions/vv-live-product-lookup-v1/screen-core.mjs']}}
     assert wf['permissions'] == {'contents': 'read'}
     assert wf['concurrency']['group'] == 'verified-vegan-bulk-catalog' and wf['concurrency']['cancel-in-progress'] is False
     count += syntax(steps, name)
