@@ -1,0 +1,21 @@
+name: Verified Vegan integration safety checks
+on:
+  push:
+    branches:
+      - integration/grok-v2-classifier-20261231
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-classifier-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check live classifier regression cases
+        run: node --test scripts/vv-production-regressions.test.mjs
+      - name: Run existing catalog classifier tests
+        run: node scripts/vv-catalog-screen-run.mjs --test

@@ -186,6 +186,15 @@ function explicitlyListedAnimal(raw){
 }
 export function screen(row){
  const raw=String(row.ingredients||''),n=normalizedExact(raw);
+ // A quantified "may contain 2% or less of" clause is an ingredient
+ // declaration, NOT an allergen cross-contact warning. Keep its animal
+ // ingredients visible to classification, including USDA candy labels.
+ if (!category(row.name)&&(!row.product_type||row.product_type==='food')&&
+     /\bmay\s+contain\s+\d+(?:\.\d+)?\s*%\s+or\s+less\s+of\s*:/i.test(raw)&&
+     /\bgelatin\b/i.test(raw)&&
+     !/\b(?:gelatin[\s-]*free|free\s+from\s+gelatin|no\s+gelatin)\b/i.test(raw)) {
+   return {status:'Not Vegan',reasons:['Gelatin explicitly listed in quantified ingredient declaration.'],warnings:[]};
+ }
  let current=baseScreen(row);
  const freeFrom=n.match(/^(.+?)[.;]\s*free from\s+(.+)$/iu);
  if(freeFrom&&freeFrom[2].split(/\s*(?:,|\band\b|&)\s*/i).every(x=>/^(?:milk|dairy|whey|egg|eggs|egg powder|fish|shellfish|soy|soya|gluten|wheat|nuts|peanuts|tree nuts|sesame|lupin|lupine)$/i.test(x.trim()))&&balanced(freeFrom[1])&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
