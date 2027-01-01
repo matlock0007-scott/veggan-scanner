@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v24';
+export const VERSION=RULE_VERSION+'-catalog-v25';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -548,7 +548,14 @@ function explicitlyListedAnimal(raw){
  // A precaution, "free from" statement, plant substitute or longer plant word
  // must not be converted into deliberate animal evidence.
  const continental=/(?:^|[,;(\[]|(?:zutaten|ingredients?|ingrédients|ingredientes|ingredienti|sastojci|składniki|složení|zloženie|sestavine)\s*:)\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:schweinefleisch|schweine\s*-\s*und rindfleisch|rindfleisch|schweinespeck|schweinedarm|hähnchenbrustfleisch|hähnchenfleisch|putenfleisch|rinderfleischfett|hühnervollei|hühnervolleipulver|hühnereigelb|hühnereiweiß|vollei|vollmilch(?:\s*-\s*|\s*)pulver|magermilch(?:\s*-\s*|\s*)pulver|vollmilch|rohmilch|heumilch|käsereimilch|ziegenmilchfrischkäse|ziegenmilch|kuhmilch|milchzucker|milcheiweiß(?:erzeugnis|konzentrat)?|milchprotein(?:konzentrat)?|molkenpulver|süßmolkenpulver|molke|butterreinfett|kondensmilch|sahnepulver|speck|tierisches lab|lait (?:entier|écrémé|pasteurisé|de vache|de chèvre)(?: en poudre)?|poudre de lait|lactosérum|protéines? de lait|viande de (?:porc|b[oœ]uf|poulet|dinde)|blanc d'œuf|jaune d'œuf|œuf entier|leche (?:entera|desnatada|en polvo|de vaca|condensada)|proteínas? de leche|suero lácteo|carne de (?:cerdo|pollo|vacuno|res|pavo)|clara de huevo|yema de huevo|latte (?:intero|scremato|in polvere|di vacca)|siero di latte|carne di (?:suino|pollo|bovino|tacchino)|pollo separata meccanicamente|merluzzo d'alaska in filetti|mleko (?:odtłuszczone|pasteryzowane|w proszku|krowie)|zagęszczona serwatka|serwatka(?: w proszku)?|podpuszczka cielęca|filety ze śledzia atlantyckiego|żelatyna(?: wieprzowa)?|sladka sirotka v prahu|posneto mleko v prahu|slatka surutka u prahu|pavlaka u prahu|sir u prahu|mleko v prahu|pasterizirano mlijeko|sušené mléko|mléko v prášku|syrovátka(?: v prášku)?|želatina|šelak|gelatina|gélatine|mælkeprotein|melkeprotein|weipoeder|melkpoeder|magere melkpoeder|volle melkpoeder|kippenei|eigeel)(?:\s+(?:gegart|gekocht|gebakken|gebrochen|pasteurisiert|z\.t\. fein zerkleinert))?(?:\s*\d+(?:[.,]\d+)?\s*%)?\s*(?!\(\s*(?:pflanzlich|vegetal|vegetale|végétal|plant[- ]based|vegan|rostlinn[áý]|roślinna|synthetic)(?![\p{L}\p{N}]))(?=[,;.(\)\]]|$)/iu;
- return seafood.test(value)||animal.test(value)||nordic.test(value)||continental.test(value);
+ // A second explicit component vocabulary for common international cuts and seafood.
+ // A whole component must be named, not a flavor, substitute, or precaution.
+ const translatedCuts=/(?:^|[,;\[(]|(?:ingredients?|ingrédients|ingredientes|ingredienti|zutaten|ingredienser|ingrediente)\s*:)\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:lomo de cerdo|jam[oó]n de cerdo|carne de cerdo|carne de porco|carne bovina|carne su[ií]na|carne de vit[ăa](?: black angus)?|carne di manzo|prosciutto cotto|prosciutto crudo|jambon cuit|viande bovine|gambas cuites|saumon atlantique|filets? de saumon|thon albacore|thon listao|lachs|lachsfilet|hähnchenbrustfilet|schweinefilet|merluzzo d'alaska in filetti|pollo separata meccanicamente|buffalo(?: meat)?|bison(?: meat)?|(?:boneless\s+skinless\s+|ground\s+|cooked\s+|fresh\s+)?(?:chicken|turkey|duck|goose|venison|elk|lamb|veal|beef|pork)(?:\s+(?:breast|thighs?|meat|pieces|fillets?|loin)(?:\s+meat)?(?:\s+with rib meat)?)?)(?:\s*\((?:crustacés|poisson|fish|crustaceans|fisch|salmo salar)\))?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*(?!\(\s*(?:pflanzlich|vegetal|plant[- ]based|vegan|synthetic)(?![\p{L}\p{N}]))(?=[,;.)\]]|$)/iu;
+ // A named flavor alone is not proof of the actual animal component. Do not
+ // treat a flavor-only parenthetical as a newly recognized cut; explicit
+ // ingredient or contains declarations remain intact.
+ const cutText=value.replace(/(?<![\p{L}\p{N}])(?:natural\s+|artificial\s+)?(?:flavou?rs?|flavou?ring|aromas?|arômes?)\s*\(\s*(?:chicken|beef|pork|turkey|duck|goose|venison|elk|bison|buffalo|lamb|veal)\s*\)/giu,'unspecified flavor');
+ return seafood.test(value)||animal.test(value)||nordic.test(value)||continental.test(value)||translatedCuts.test(cutText);
 }
 export function screen(row){
  const raw=String(row.ingredients||''),n=normalizedExact(raw);
@@ -557,6 +564,11 @@ export function screen(row){
  // and another declaration. An animal word in that damaged text is not positive
  // evidence unless the first intentional panel itself has a decisive ingredient.
  const firstNotice=catalogAdvisory.exec(n);
+ if(firstNotice&&firstNotice.index===0&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  const tail=n.slice(firstNotice[0].length);
+  const declaration=/(?<![\p{L}\p{N}])(?:ingredients?|ingrédients|ingredientes|ingredienti|zutaten|sastojci|składniki|složení|zloženie|sestavine|összetevők)\s*[:：]/iu.exec(tail);
+  if(declaration&&catalogAdvisory.test(tail.slice(declaration.index+declaration[0].length))&&!explicitlyListedAnimal(tail.slice(declaration.index+declaration[0].length)))return {status:'Needs Verification',reasons:['Incomplete or conflicting multilingual ingredient and precautionary panels require exact package review.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
+ }
  if(current.status==='Not Vegan'&&firstNotice&&!balanced(raw)&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
   const after=n.slice(firstNotice.index+firstNotice[0].length);
   if(catalogDeclaration.test(after)&&catalogAdvisory.test(after)&&!explicitlyListedAnimal(n.slice(0,firstNotice.index)))return {status:'Needs Verification',reasons:['Incomplete or conflicting multilingual ingredient and precautionary panels require exact package review.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
