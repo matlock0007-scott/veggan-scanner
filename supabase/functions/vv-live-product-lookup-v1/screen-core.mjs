@@ -188,7 +188,10 @@ function vvLabelScreen(raw,language=''){
 }
 
 function vvUntrustedFoodIssue(name,raw){
- const n=clean(name).toLowerCase().normalize('NFKC'), t=parseIngredients(raw).toLowerCase().trim();
+ const n=clean(name).toLowerCase().normalize('NFKC');let t=parseIngredients(raw).toLowerCase().trim();
+ // Translate only complete lists of exact known native-language ingredient terms.
+ const native=t.replace(/^\s*(?:ingrédients|zutaten|ingredientes|ingredienti|成分|原材料名|配料)\s*[:：]\s*/i,'').replace(/[。.;；]+$/,'').split(/[,;、，；]/).map(x=>x.trim()).filter(Boolean);
+ if(!/[,;、，；]\s*$|\.{3}|…/.test(t)&&native.length&&native.every(x=>vvSimpleLabelTerms.has(x)))t=native.map(x=>vvSimpleLabelTerms.get(x)).join(', ');
  if(!quality(t)||vvLabelMissing.test(t))return 'No complete ingredient list available.';
  // A curing solution alone is not the full formula of the product.
  if(/^\s*cured\s+with\b/i.test(String(raw??'')))return 'Only a curing solution is listed; the full product ingredient label is missing.';
