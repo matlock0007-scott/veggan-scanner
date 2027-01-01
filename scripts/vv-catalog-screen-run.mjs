@@ -5,6 +5,12 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: mælk.", "Not Vegan"],
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: æg.", "Not Vegan"],
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af mælk.", "Vegan"],
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: ukendt.", "Needs Verification"],
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: havremælk.", "Needs Verification"],
+ ["Danish test food", "Vand, salt, sukker. Kan indeholde spor af soja (Indeholder: mælk.", "Needs Verification"],
  ["Perlenbacher Hefe Weißbier", "Wasser, Weizenmalz, Gerstenmalz, Hopfen, Hopfenextrakt, Hefe", "Vegan"],
  ["Fanta original", "acqua, succo di arancia da concentrato (12%), zucchero, anidride carbonica, acidificante acido citrico, aromi naturali di agrumi, stabilizzante gomma d'acacia, antiossidante acido ascorbico.", "Vegan"],
  ["Sprite", "eau gazéifiée, sucre, acidifiants (E330, E331), arôme, conservateurs (E211, E202), édulcorants (E955, E950)", "Vegan"],
@@ -712,6 +718,9 @@ if(process.argv.includes('--test')){
  const actual=stored(browser,vvNonFoodResult,(a,b)=>a===b,exactIdentity);
  const receipts=[
   ['Rice snack','Arroz, agua, sal. Puede contener leche.','es','Vegan'],
+  ['Danish test food','Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: mælk.','da','Not Vegan'],
+  ['Danish test food','Vand, salt, sukker. Kan indeholde spor af soja. Indeholder: æg.','da','Not Vegan'],
+  ['Danish test food','Vand, salt, sukker. Kan indeholde spor af mælk.','da','Vegan'],
   ['German snack','Wasser, Salz. Kann Spuren von Milch enthalten.','de','Vegan'],
   ['Lentil snack','Lentilles, eau, sel. Peut contenir du lait.','fr','Vegan'],
   ['Polish candy','cukier, woda. Może zawierać żelatyna, mleko.','pl','Vegan'],
@@ -733,6 +742,19 @@ if(process.argv.includes('--test')){
    assert.equal(actual.vvImportedAnimalScreen(row.code,{...ext,_vvCatalogConflict:true}),null);
    assert.equal(actual.vvImportedStoredResult(ingredients,{...ext,brands:'Other brand'}),null);
    assert.equal(actual.vvImportedAnimalScreen(row.code,{...ext,product_name:'Different product'}),null);
+  }
+ }
+ // Danish mandatory-after-advisory must override a previously false Vegan receipt.
+ for(const [name,ingredients,lang,want] of receipts.filter(x=>x[2]==='da')){
+  for(const version of ['552aa7c22fcccea1-catalog-v23','552aa7c22fcccea1-catalog-v26',VERSION]){
+   const row={...fixture('Vegan',ingredients,version),name,label_language:lang,product_type:'food'};
+   const ext={...source(row),brands:row.brand,product_name:name,_vvType:'food'};
+   assert.equal(actual.vvImportedStoredResult(ingredients,ext)?.status??null,want,'prior Vegan receipt '+version+' '+ingredients);
+   assert.equal(actual.vvImportedAnimalScreen(row.code,ext),null,'Vegan receipt cannot be an animal override');
+   const notVegan={...row,screen_status:'Not Vegan'};
+   const other={...source(notVegan),brands:row.brand,product_name:name,_vvType:'food'};
+   assert.equal(actual.vvImportedStoredResult(ingredients,other)?.status??null,want==='Not Vegan'?'Not Vegan':null,'prior Not Vegan receipt '+version+' '+ingredients);
+   assert.equal(actual.vvImportedAnimalScreen(row.code,other)?.status??null,want==='Not Vegan'?'Not Vegan':null);
   }
  }
  // Exact live-catalog regression samples: actual meat/egg/cheese declarations
@@ -805,7 +827,10 @@ const V26_BEVERAGE='(wasser|eau|agua|água|acqua|vann|kolsyrat vatten|water|sucr
 const V26_PROVENANCE="(ingrédients (issus|provenant) de l.agriculture biologique|da agricoltura biologica|de agricultura ecológica|aus kontrolliert biologischem anbau|van biologische oorsprong)";
 const V26_DAMAGED_CODE='(^|[^[:alnum:]])e[ -]?[2-9][0-9]{3,}([^[:alnum:]]|$)';
 const V26_JUICE='(jus de |jugo de |zumo de |succo di |suco de |apfelsaft|orangensaft|grape juice|orange juice|apple juice)';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v25' AND ${STALE_V25}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V26_BEVERAGE)}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V26_PROVENANCE)}) OR (t.screen_status='Vegan' AND (t.ingredients ~* ${q(V26_DAMAGED_CODE)} OR t.ingredients ~* ${q(V26_JUICE)}))))`;
+const STALE_V26=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v25' AND ${STALE_V25}) OR (t.screen_status='Needs Verification' AND t.ingredients ~* ${q(V26_BEVERAGE)}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V26_PROVENANCE)}) OR (t.screen_status='Vegan' AND (t.ingredients ~* ${q(V26_DAMAGED_CODE)} OR t.ingredients ~* ${q(V26_JUICE)}))))`;
+
+const V27_DANISH_DECLARATION='kan[[:space:]]+indeholde.*[.;][[:space:]]*indeholder[[:space:]]*:';
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v26' AND ${STALE_V26}) OR (t.screen_status IN ('Vegan','Not Vegan','Needs Verification') AND t.ingredients ~* ${q(V27_DANISH_DECLARATION)})))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
