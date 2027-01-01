@@ -1,0 +1,54 @@
+name: Verified Vegan hourly measured catalog improvements
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: verified-vegan-bulk-catalog
+  cancel-in-progress: false
+jobs:
+  measured-classification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install PostgreSQL client
+        run: command -v psql >/dev/null || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+      - name: Validate classification rules
+        run: node scripts/vv-catalog-screen-run.mjs --test
+      - name: Apply improvements and report actual persisted changes
+        env:
+          VV_DATABASE_URL: ${{ secrets.VV_DATABASE_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '20'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VV_DATABASE_URL"
+          node scripts/vv-catalog-screen-run.mjs 2>&1 | tee "$RUNNER_TEMP/vv-measured.log"
+          node - "$RUNNER_TEMP/vv-measured.log" <<'NODE'
+          const fs=require('fs');
+          const lines=fs.readFileSync(process.argv[2],'utf8').split(/\r?\n/);
+          const total=lines.findLast(x=>/^Total newly saved public source rows: \d+ Previously unresolved now classified: \d+$/.test(x));
+          if(!total)throw Error('No final database-write summary; cannot claim productive run');
+          const m=total.match(/rows: (\d+) Previously unresolved now classified: (\d+)/);
+          const saved=Number(m[1]),resolved=Number(m[2]);
+          const primary=lines.findLast(x=>x.startsWith('{"primary_generic_resolved":'));
+          const promoted=primary?JSON.parse(primary).primary_generic_resolved:0;
+          const hold=lines.filter(x=>x.includes('"totalIntakePromoted"')).reduce((n,x)=>n+JSON.parse(x).totalIntakePromoted,0);
+          const meaningful=resolved+promoted+hold;
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            '## Verified database results\n'+
+            '- Source classifications saved: '+saved+'\n'+
+            '- Previously unresolved classifications resolved: '+resolved+'\n'+
+            '- Primary products resolved: '+promoted+'\n'+
+            '- Held products promoted: '+hold+'\n'+
+            '- **Newly resolved or promoted products: '+meaningful+'**\n');
+          console.log('MEASURED_RESULT saved='+saved+' resolved='+resolved+' primary='+promoted+' promoted='+hold);
+          if(saved===0 && meaningful===0)throw Error('ZERO VERIFIED CHANGES: no productive database work this hour');
+          NODE
