@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v23';
+export const VERSION=RULE_VERSION+'-catalog-v24';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -9,8 +9,8 @@ export function category(name=''){
  return '';
 }
 function balanced(s){const a=[];for(const c of s){if('([{'.includes(c))a.push(c);else if(')]}'.includes(c)&&a.pop()!=='([{'.charAt(')]}'.indexOf(c)))return false;}return a.length===0;}
-const catalogAdvisory=/\b(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati)\b/i;
-const catalogDeclaration=/\b(?:contains|ingredients?|contient|ingredientes|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci)\b/i;
+const catalogAdvisory=/(?<![\p{L}\p{N}])(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|traces? of|peut contenir|peuvent contenir|traces? de|puede contener|pueden contener|trazas? de|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|může obsahovat|môže obsahovať|lahko vsebuje|tartalmazhat|sadrži tragove|kan spår|sporen van)(?![\p{L}\p{N}])/iu;
+const catalogDeclaration=/(?<![\p{L}\p{N}])(?:contains|ingredients?|ingrédients|ingredientes|ingredienti|contient|contiene|enthält|zutaten|inneholder|indhold|innehåller|bevat|sadrži|sastojci|składniki|složení|zloženie|sestavine|összetevők)(?![\p{L}\p{N}])/iu;
 function baseScreen(row){
  const raw=String(row.ingredients??'').trim(),name=row.name||'', inferred=category(name);
  // Imported language metadata is frequently defaulted to English; use the actual label text.
@@ -462,6 +462,7 @@ for(const term of ("farine de maïs|farine de lentilles noires|amidon|amidon de 
 for(const term of ("pienas|pieno baltymai|maito|maitoproteiini|pastöroitu maito|maitojauhe|susu bubuk|susu sapi|polotučně mléko|mléko|sušené mléko|frischei|milcheiweißkonzentrat|milchproteinkonzentrat|schlagsahne|magerquark|sahnepulver|butterfett|laktose|molkenfett|hühnereiweiß|hühnereiklar|hühnereigelb|vollmilchpulver|ejemplo|susu|ไข่ไก่|นมโค|เวย์โปรตีน|mleko krowie|śmietanka pasteryzowana|koncentrat białek mleka|ryba-filety śledziowe|κρέας κοτόπουλου|πρωτεΐνη γάλακτος|σκόνη αυγού|μέλι").split("|"))if(term!=="ejemplo")multilingualAnimalTerms.add(term);
 for(const term of ["lait de coco","lait d'amande","lait d'avoine","lait de soja","lait de riz","boisson d'avoine","boisson de soja","beurre de cacao","beurre de cacahuète","crème de coco","leche de coco","leche de almendras","leche de avena","leche de soja","manteca de cacao","kokosmilch","hafermilch","mandelmilch","sojamilch","kakaobutter","kokosnötmjölk","kokosmelk"])multilingualPlantTerms.add(term);
 for(const term of ["myse","geitemyse","geitemelk","geitmelk","pasteurisert geitemelk","pasteurisert geitmelk","pasteurisert melk","pasteurisert fløte","pasteurisert geitefløte","kremfløte","helmelk","fløte","naturlig honning","pasteuriseret mælk","mælkeprotein","fløde","hønseæg","rømme","svinekjøtt","oksekød","kalvekød","kyllingekød"])multilingualAnimalTerms.add(term);
+for(const term of ["plant-derived gelling agent","milchsäure","kwas mlekowy","acide lactique","mliječna kiselina","mlečna kiselina","cukr","voda","pitná voda","sůl","jedlá sůl","rostlinný olej","kyselina citronová","pflanzliches fett","palm"])multilingualPlantTerms.add(term);
 const multiGroups=/^(?:acidifiants?|correcteur[s]? d.acidité|antioxydants?|antioxidants?|colorants?|stabilisants?|gélifiants?|épaississants?|denrées alimentaires colorantes|concentré de légume et fruit|säuerungsmittel|säureregulator|antioxidationsmittel|farbstoffe?|stabilisator|verdickungsmittel|gewürzzubereitung|gewürze|rauchsalz|acidulantes?|acidificantes?|regulador(?:es)? de acidez|antioxidantes?|colorantes?|estabilizantes?|espesantes?|substancje słodzące|substancje zagęszczające|regulatory kwasowości|barwniki|fortykningsmiddel|surhetsregulerende middel|emulgator|emulgatore|emulgatoren|emulsificante|emulsionante|emulgatorer|konservierungsstoff|konservierungsstoffe|backtriebmittel|geliermittel|süßungsmittel|stabilisatoren|acidulante|regulador kyslosti|agent levant|agent de conservation|vitamines|vitaminas|anti - oxidant|antioxidant|voedingszuur|surhetsregulerende middel|fargestoff|søtstoff|färbende lebensmittel|eau|natürliche aromaer)$/iu;
 const multiAmbiguous=new Map([["l-cystéine","L-cysteine"],["l-cysteine","L-cysteine"],["tocopherols","Tocopherols"],["tocophérols","Tocopherols"],["glycérol","Glycerol"],["glicerina","Glycerin"],["mono - et diglycérides","Mono- and diglycerides"],["mono- und diglyceride","Mono- and diglycerides"],["mono - og diglycerider av fettsyrer","Mono- and diglycerides"],["natürliches aroma","Natural flavor"],["natürliche aromen","Natural flavor"],["arôme","Unspecified flavor"],["arômes","Unspecified flavor"],["aroma","Unspecified flavor"],["aromen","Unspecified flavor"]]);
 for(const [term,label] of [["mono - und diglyceride von speisefettsäuren","Mono- and diglycerides"],["mono-und diglyceride von speisefettsäuren","Mono- and diglycerides"],["mono- und diglyceride von speisefettsäuren","Mono- and diglycerides"],["e471","Mono- and diglycerides"],["e472","Fatty-acid ester source"],["mono et diglycérides","Mono- and diglycerides"],["arôme de vanille","Flavoring"],["arôme naturel d'ananas avec autres arômes naturels","Natural flavor"],["aroma naturale","Natural flavor"],["arômes naturels","Natural flavor"],["wittetruffelaroma","Flavoring"],["natürliche aromaer","Natural flavor"],["vitamine d","Vitamin D"],["vitamin d","Vitamin D"],["joghurtkulturen","Culture medium source"],["natürliches orangenaroma mit anderen natürlichen aromen","Natural flavor"],["arômes naturels","Natural flavor"],["aromas naturales","Natural flavor"],["sabores naturales","Natural flavor"],["taurina","Taurine"],["l-carnitina l-tartrato","L-carnitine"],["stéarate de magnésium","Magnesium stearate"],["vitamine b12","Vitamin B12"],["vitamina b12","Vitamin B12"],["cianocobalamina","Vitamin B12"]])multiAmbiguous.set(term,label);
@@ -536,18 +537,53 @@ function repairBracketGlyphs(raw){
  return stack.length||!repairs?null:out;
 }
 function explicitlyListedAnimal(raw){
- const boundary=/\b(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|might contain|could contain|may include|may have traces|traces?\s+of|cross[- ]contact|cross[- ]contamination|shared\s+(?:equipment|facility)|manufactured\s+in|processed\s+in|allerg(?:y|en)\s+(?:advice|information|warning)|free\s+from|does\s+not\s+contain|contains\s+no|no\s+(?:animal\s+ingredients|milk|dairy|eggs?|fish|gelati[en]e?|whey|honey)|without|peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|võib sisaldada|uten|uden|utan|fri for)\b/iu.exec(raw);
+ const boundary=/(?<![\p{L}\p{N}])(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|might contain|could contain|may include|may have traces|traces?\s+of|cross[- ]contact|cross[- ]contamination|shared\s+(?:equipment|facility)|manufactured\s+in|processed\s+in|allerg(?:y|en)\s+(?:advice|information|warning)|free\s+from|does\s+not\s+contain|contains\s+no|no\s+(?:animal\s+ingredients|milk|dairy|eggs?|fish|gelati[en]e?|whey|honey)|without|peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|võib sisaldada|může obsahovat|môže obsahovať|lahko vsebuje|tartalmazhat|sadrži tragove|kan spår|sporen van|traces? de|trazas? de|uten|uden|utan|fri for|sans|sin|senza|ohne|bez|zonder|nie zawiera|ne contient pas|non contiene)(?![\p{L}\p{N}])/iu.exec(raw);
  const value=(boundary?raw.slice(0,boundary.index):raw).toLowerCase();
  // Exact separate declared ingredients, never a substring of a plant-based or flavor claim.
  // This is decisive positive animal evidence, not a claim that the remainder is complete.
  const seafood=/(?:^|[,;(\[])\s*(?:(?:ingredients?|ingredient list)\s*:\s*)?(?:(?:wild[- ]caught|farmed|fresh|frozen|alaskan|alaska|atlantic|pacific|norwegian|wild)\s+){0,2}(?:catfish|tilapia|halibut|salmon|trout|herring|anchovies|anchovy|sardines|cod|pollock|mackerel|haddock|sole|flounder|bass|swordfish|tuna|shrimp|prawns|crab|lobster|scallops|oysters|clams|mussels|octopus|squid)(?:\s+(?:fillets?|fish|flesh|meat|pieces|chunks|steaks?|loins?))?\s*(?:\((?:wild|wild caught|farmed|alaska|usa|canada)\)\s*)?(?:\d+(?:[.,]\d+)?\s*%)?\s*(?=[,;.)\]]|$)/iu;
  const animal=/(?:^|[,;(\[])\s*(?:(?:ingredients?|ingredient list)\s*:\s*)?(?:(?:dried|pasteuri[sz]ed|cultured|reconstituted|unsalted|salted|sweetened|organic|fresh)\s+){0,2}(?:(?:whole|skimmed|skim|nonfat|non-fat|low-fat|full fat|condensed)\s+)?(?:milk powder|milk solids|milkfat|milk fat|milk protein(?: concentrate| isolate)?|whey(?: powder| protein(?: concentrate| isolate)?| permeate(?: powder)?)?|casein|caseinate|buttermilk powder|butterfat|egg whites?|egg yolks?|egg powder|whole eggs?|powdered eggs?|gelati[en]e?|shellac|beeswax|honey|lard|tallow|pork|beef|chicken breast|chicken meat|poultry meat|turkey meat|bacon|fish oil|fish meal|fishmeal|krill oil)(?:\s*\((?:from )?(?:milk|egg|eggs|cow milk|beef|pork)\))?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*(?=[,;.)\]]|$)/iu;
  const nordic=/(?:^|[,;(:\[])\s*(?:(?:ingredienser|ingredients?)\s*:\s*)?(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:myse(?:pulver)?|geitemyse|geitemelk|geitmelk|pasteurisert (?:geitemelk|geitmelk|geitefløte|melk|fløte)|pasteuriseret mælk|kremfløte|helmelk(?:spulver|pulver)?|skummetmelkpulver|melkefett|fløte|mælkeprotein(?:er|flager)?|mælke-\/melkeprotein(?:er)?|mjölk-\/melke-\/mælkeprotein(?:er)?|mjölk-\/melkeprotein(?:er)?|melkeprotein(?:er)?|naturlig honning|hønseæg|svinekjøtt|oksekød|kalvekød|kyllingekød)(?:\s*\d+(?:[.,]\d+)?\s*%(?:\s*fett)?)?\s*(?=[,;.(\)\]]|$)/iu;
- return seafood.test(value)||animal.test(value)||nordic.test(value);
+ // Exact continental-European ingredients, including a bounded nested component.
+ // A precaution, "free from" statement, plant substitute or longer plant word
+ // must not be converted into deliberate animal evidence.
+ const continental=/(?:^|[,;(\[]|(?:zutaten|ingredients?|ingrédients|ingredientes|ingredienti|sastojci|składniki|složení|zloženie|sestavine)\s*:)\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:schweinefleisch|schweine\s*-\s*und rindfleisch|rindfleisch|schweinespeck|schweinedarm|hähnchenbrustfleisch|hähnchenfleisch|putenfleisch|rinderfleischfett|hühnervollei|hühnervolleipulver|hühnereigelb|hühnereiweiß|vollei|vollmilch(?:\s*-\s*|\s*)pulver|magermilch(?:\s*-\s*|\s*)pulver|vollmilch|rohmilch|heumilch|käsereimilch|ziegenmilchfrischkäse|ziegenmilch|kuhmilch|milchzucker|milcheiweiß(?:erzeugnis|konzentrat)?|milchprotein(?:konzentrat)?|molkenpulver|süßmolkenpulver|molke|butterreinfett|kondensmilch|sahnepulver|speck|tierisches lab|lait (?:entier|écrémé|pasteurisé|de vache|de chèvre)(?: en poudre)?|poudre de lait|lactosérum|protéines? de lait|viande de (?:porc|b[oœ]uf|poulet|dinde)|blanc d'œuf|jaune d'œuf|œuf entier|leche (?:entera|desnatada|en polvo|de vaca|condensada)|proteínas? de leche|suero lácteo|carne de (?:cerdo|pollo|vacuno|res|pavo)|clara de huevo|yema de huevo|latte (?:intero|scremato|in polvere|di vacca)|siero di latte|carne di (?:suino|pollo|bovino|tacchino)|pollo separata meccanicamente|merluzzo d'alaska in filetti|mleko (?:odtłuszczone|pasteryzowane|w proszku|krowie)|zagęszczona serwatka|serwatka(?: w proszku)?|podpuszczka cielęca|filety ze śledzia atlantyckiego|żelatyna(?: wieprzowa)?|sladka sirotka v prahu|posneto mleko v prahu|slatka surutka u prahu|pavlaka u prahu|sir u prahu|mleko v prahu|pasterizirano mlijeko|sušené mléko|mléko v prášku|syrovátka(?: v prášku)?|želatina|šelak|gelatina|gélatine|mælkeprotein|melkeprotein|weipoeder|melkpoeder|magere melkpoeder|volle melkpoeder|kippenei|eigeel)(?:\s+(?:gegart|gekocht|gebakken|gebrochen|pasteurisiert|z\.t\. fein zerkleinert))?(?:\s*\d+(?:[.,]\d+)?\s*%)?\s*(?!\(\s*(?:pflanzlich|vegetal|vegetale|végétal|plant[- ]based|vegan|rostlinn[áý]|roślinna|synthetic)(?![\p{L}\p{N}]))(?=[,;.(\)\]]|$)/iu;
+ return seafood.test(value)||animal.test(value)||nordic.test(value)||continental.test(value);
 }
 export function screen(row){
  const raw=String(row.ingredients||''),n=normalizedExact(raw);
  let current=baseScreen(row);
+ // An unreadable multi-language panel may interleave two precautionary statements
+ // and another declaration. An animal word in that damaged text is not positive
+ // evidence unless the first intentional panel itself has a decisive ingredient.
+ const firstNotice=catalogAdvisory.exec(n);
+ if(current.status==='Not Vegan'&&firstNotice&&!balanced(raw)&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  const after=n.slice(firstNotice.index+firstNotice[0].length);
+  if(catalogDeclaration.test(after)&&catalogAdvisory.test(after)&&!explicitlyListedAnimal(n.slice(0,firstNotice.index)))return {status:'Needs Verification',reasons:['Incomplete or conflicting multilingual ingredient and precautionary panels require exact package review.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
+ }
+
+
+ // A full ingredient declaration after a precaution is not part of the
+ // precaution. Never discard a later intentional panel; direct animal evidence
+ // in that panel is decisive if the source identity itself is trustworthy.
+ if(firstNotice&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  const tail=n.slice(firstNotice.index+firstNotice[0].length);
+  const nextDeclaration=/(?<![\p{L}\p{N}])(?:ingredients?|ingrédients|ingredientes|ingredienti|zutaten|sastojci|składniki|složení|zloženie|sestavine|összetevők)\s*[:：]/iu.exec(tail);
+  if(nextDeclaration){
+   const later=tail.slice(nextDeclaration.index+nextDeclaration[0].length);
+   if(balanced(raw)&&explicitlyListedAnimal(later)&&!vvUntrustedFoodIssue(row.name,raw))return {status:'Not Vegan',reasons:['Explicit animal-derived component listed in an intentional ingredient declaration after a precaution.'],warnings:[]};
+   if(current.status==='Vegan')return {status:'Needs Verification',reasons:['Ingredient declarations after a precautionary statement require complete label review.'],warnings:[]};
+  }
+ }
+ // The original label is retained. In the classifier only, identify a fully
+ // qualified plant-origin gelling agent as such; do not erase other ingredients.
+ const qualifiedGelatin=/(?<![\p{L}\p{N}])(?:(?:gelatina|gélatine|želatina|żelatyna|gelatine?)\s*(?:\(\s*(?:vegetal(?:e)?|végétale?|rostlinn[áý]|roślinna|pflanzlich(?:e)?|plant[- ]based|plant[- ]derived|vegan[aeo]?)\s*\)|\s+(?:vegetal(?:e)?|végétale?|rostlinn[áý]|roślinna|pflanzlich(?:e)?|plant[- ]based|plant[- ]derived|vegan[aeo]?))|(?:rostlinná|roślinna|pflanzliche|plant[- ]based|plant[- ]derived|vegan)\s+(?:želatina|żelatyna|gelatine?|gélatine))(?=\s*(?:[,;.)\]]|$))/giu;
+ if(qualifiedGelatin.test(n)&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
+  qualifiedGelatin.lastIndex=0;
+  const identified=n.replace(qualifiedGelatin,'plant-derived gelling agent');
+  if(identified!==n){const checked=screen({...row,ingredients:identified});return {...checked,reasons:[...checked.reasons,'Explicitly identified plant-origin gelling agent is not animal gelatin.']};}
+ }
+
  const fraction=n.match(/^(.+?)\s*\(?\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?$/u);
  if(current.status!=='Not Vegan'&&fraction&&Number(fraction[2].replace(',','.'))!==100&&plainBotanicalPart(fraction[1],false)&&!category(row.name)&&(!row.product_type||row.product_type==='food'))return {status:'Needs Verification',reasons:['Only a single ingredient/component was identified; confirm the full formula and exact product identity.'],warnings:[]};
 
@@ -570,7 +606,7 @@ export function screen(row){
  if(current.status==='Not Vegan'&&/\b(?:lait de coco|lait d'amande|lait d'avoine|lait de soja|lait de riz|beurre de cacao|beurre de cacahuète|crème de coco|leche de coco|leche de almendras|leche de avena|leche de soja|kokosmilch|hafermilch|mandelmilch|sojamilch|kokosmelk)\b/iu.test(n)&&!category(row.name)&&(!row.product_type||row.product_type==='food')){const fullyRead=multilingualComplete(row,n,false);if(fullyRead)return fullyRead;}
  // A known foreign precaution is not a declared ingredient. Screen the whole
  // intentional prefix, but never drop an ingredient / mandatory declaration after it.
- const foreignPrecaution=/\b(?:peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati)\b/iu.exec(n);
+ const foreignPrecaution=/(?<![\p{L}\p{N}])(?:peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|může obsahovat|môže obsahovať|lahko vsebuje|tartalmazhat|sadrži tragove|kan spår|sporen van)(?![\p{L}\p{N}])/iu.exec(n);
  if(foreignPrecaution&&!catalogDeclaration.test(n.slice(foreignPrecaution.index+foreignPrecaution[0].length))&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
    const prefix=n.slice(0,foreignPrecaution.index).replace(/[.,;\s]+$/,'').trim();
    // Foreign advice must not turn an incompletely interpreted intentional recipe
