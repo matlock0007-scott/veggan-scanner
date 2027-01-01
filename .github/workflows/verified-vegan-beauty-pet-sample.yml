@@ -5,8 +5,6 @@ name: Verified Vegan beauty and pet food sample intake
     branches: [main]
     paths:
       - '.github/workflows/verified-vegan-beauty-pet-sample.yml'
-  schedule:
-    - cron: '11 * * * *'
 permissions:
   contents: read
 concurrency:
