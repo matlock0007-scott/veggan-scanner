@@ -5,6 +5,8 @@ import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen} from '../su
 import {readFileSync} from 'node:fs';
 
 const TESTS=[
+ ["Instant Noodles", "Wheat Flour (70%) (Gluten), Vegetable Oil (Palm Fruit with Antioxidant TBHQ (E319)), Chicken\nSeasoning [Maize Flour*, Flavouring (Chicken), Maltodextrin, Salt, Sugar, Potassium Chloride (E508), Flavour Enhancers (MSG (E621), Disodium Inosinate (E631), Disodium Guanylate (E627)),\nAnticaking Agents (Calcium Phosphate (E341), Silicon Dioxide (E551), Aidity Requlator (Citric Acid (E330)), Yeast Extract, Colourants (Caramel Colour (E150), Curcurmin (E100)), Herbs and\nSpices, Vegetable Fat (Palm Fruit with Antioxidant TBHQ (E319))], Salt, Potassium Chloride (E508),\nBaking Powder, Stabilizers (Sodium Polyphosphate (E452), Sodium Carbonate (E500), Potassium\nCarbonate (ES01)), Thickener (Guar Gum (E412)), Vitamins (Vitamin B1, B2, B3, 86).\nCortains Allergens: Gluten (Wheat) and Celery. May Contain Traces of Milk Protein.\n*May Contain GMO.", "Needs Verification"],
+ ["Sandwich-Toast", "Peut contenir des traces de soja, de moutarde, de lait de lupin Pšeničný chléb Složení:65% pšeničná mouka, pitná voda, řepkový olej, cukr, kvasnice, jedlá sůl, regulátor kyselosti octan sodný, fazolová mouka. Může obsahovat stopy sóji, hořčice, mléka a vlčího bobu. Bo", "Needs Verification"],
  ["Bison Jerky", "Bison, water, salt", "Not Vegan"],
  ["Buffalo Jerky", "Buffalo, sugar, water, soy sauce (water, wheat, soybeans, salt), spices", "Not Vegan"],
  ["Salmon fillets", "99% Lachs, Speisesalz, Buchenholzrauch.", "Not Vegan"],
@@ -779,7 +781,7 @@ const STALE_V24=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.
 
 
 const V25_CUTS='(lomo de cerdo|jam[oó]n de cerdo|carne de porco|carne bovina|carne su[ií]na|carne de vit[ăa]|carne di manzo|prosciutto cotto|prosciutto crudo|jambon cuit|viande bovine|gambas cuites|saumon atlantique|filets? de saumon|thon albacore|thon listao|lachs|hähnchenbrustfilet|schweinefilet|merluzzo d.alaska|pollo separata meccanicamente|buffalo|bison|venison|elk|chicken|turkey|duck|goose|lamb|veal|beef|pork|salmon|tilapia|cod|tuna|shrimp|crab)';
-const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v24' AND ${STALE_V24}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V25_CUTS)})))`;
+const STALE=`(coalesce(t.screen_version,'') NOT LIKE 'manual-audit-%' AND t.screen_version IS DISTINCT FROM ${q(VERSION)} AND ((coalesce(t.screen_version,'') IS DISTINCT FROM '552aa7c22fcccea1-catalog-v24' AND ${STALE_V24}) OR (t.screen_status IN ('Vegan','Needs Verification') AND t.ingredients ~* ${q(V25_CUTS)}) OR (t.screen_status='Not Vegan' AND t.ingredients ~* '^[[:space:]]*(peut contenir|puede contener|kann spuren|może zawierać|může obsahovat|may contain)')))`;
 
 function sql(statement){
  const p=spawnSync('psql',[url,'-X','-w','-qAt','-v','ON_ERROR_STOP=1'],{input:'SET standard_conforming_strings=on;\n'+statement+'\n',encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
