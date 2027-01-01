@@ -28,3 +28,7 @@ jobs:
           python scripts/vv_validate_import_workflows.py
       - name: Run ingredient photo, multilingual and scanner regression tests
         run: for f in scripts/vv_test_tara_*.mjs; do node "$f"; done
+      - name: Check generated classifier and mocked live evidence
+        run: |
+          node --expose-internals scripts/vv_generate_live_screen_core.cjs --check
+          for f in scripts/vv_test_live_*.mjs scripts/vv_test_nested_advisory.mjs scripts/vv_test_identity_photos.cjs; do node "$f"; done

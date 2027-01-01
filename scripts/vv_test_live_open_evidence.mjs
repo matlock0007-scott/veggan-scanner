@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {RULE_VERSION} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
+import {createHash} from 'node:crypto';
+import {vvNonFoodResult} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
+for(const [label,want] of [['Aqua, synthetic beeswax','Vegan'],['Aqua, synthetic beeswax, beeswax','Not Vegan'],['Aqua, plant-based keratin','Vegan'],['Aqua, plant-based keratin, lanolin','Not Vegan']])assert.equal(vvNonFoodResult(label,{_vvType:'beauty'}).status,want,label);
+const classifierRoot=new URL('../supabase/functions/vv-live-product-lookup-v1/',import.meta.url);
+const RULE_VERSION=createHash('sha256').update(fs.readFileSync(new URL('screen-core.mjs',classifierRoot))).update(fs.readFileSync(new URL('catalog-screen.mjs',classifierRoot))).digest('hex').slice(0,16);
 const gtin=n=>{const prefix='301762042'+String(n).padStart(3,'0');const sum=[...prefix].reverse().reduce((v,x,i)=>v+Number(x)*(i%2?1:3),0);return prefix+((10-sum%10)%10);};
 const projects={food:'world.openfoodfacts.org',beauty:'world.openbeautyfacts.org',product:'world.openproductsfacts.org',petfood:'world.openpetfoodfacts.org'};
 const fixtures=[
@@ -42,7 +46,7 @@ for(const [code,f] of fake){
  assert.equal(!!r.photo_url,!!f.photo);assert.equal(r.ingredients_text,f.label==='Ingredients not available'?null:f.label);
  assert.deepEqual(r.traces_tags,f.traces||[]);assert.equal(r.source_modified_at,'2023-11-14T22:13:20.000Z');assert(!('ingredients_text'in data.products[0]));
 }
-console.log('PASS: 10 source enrichment fixtures, screening, no upstream claims, photo identity/licensing, cross-contact, missing evidence, wrong barcode');
+console.log('PASS: exact-source enrichment fixtures, screening, no upstream claims, photo identity/licensing, cross-contact, missing evidence, wrong barcode');
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const cut=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)+1));
 const code='3017620422003',key=code.padStart(14,'0');
@@ -60,3 +64,4 @@ current={...row,conflict:true};cached=await ctx.vvSavedOpenEvidence(code);assert
 current={...row,label_observed_at:'2020-01-01T00:00:00Z'};cached=await ctx.vvSavedOpenEvidence(code);assert(!('ingredients_text'in cached));assert.equal(cached.image_front_url,row.photo_url);
 current={...row,source_url:'https://evil.test/product/'+code};assert.equal(await ctx.vvSavedOpenEvidence(code),null);
 console.log('PASS: cached evidence read, freshness, fallback, matching, label changes, category conflict, stale labels, source rejection');
+

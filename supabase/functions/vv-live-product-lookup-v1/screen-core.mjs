@@ -20,6 +20,7 @@ function stripPlant(s){return String(s??'').normalize('NFKC')
  .replace(/\b(?:almond|oat|soy|soya|coconut|rice|cashew|pea|hemp|flax|hazelnut|macadamia|pistachio|sunflower)[-–](?:milk|cream|creamer|cheese|butter|yogurt|yoghurt)\b/gi,'plant alternative')
  .replace(/\b(?:cocoa|cacao|shea|peanut|almond|cashew|apple|sunflower)[-–]butter\b/gi,'plant fat')
  .replace(/\bcream of tartar\b/gi,'tartar')
+ .replace(/\bsynthetic\s+beeswax\b|\b(?:plant[ -]based|plant[ -]derived|synthetic|vegan)\s+(?:collagen|keratin|silk(?: protein)?)\b/gi,'non-animal alternative')
  .replace(/\b(?:vegan|plant[ -]based)\s+(?:butter|cheese|yogurt|yoghurt|chicken|beef|pork|meat|eggs?)\b(?!\s+(?:fat|oil|stock|broth|meal|extract|protein|gelatin|collagen|powder|solids|drippings|tallow)\b)/gi,'plant alternative');}
 
 function vvOriginWarning(raw){
@@ -227,6 +228,7 @@ function vvNonFoodResult(raw,ext){
  const recognized=part=>{
   const normalized=part.replace(/\s*\([^)]*\)\s*$/,'').replace(/^(?:vegetable|plant[ -]derived|olive[ -]derived|microbial|synthetic)\s+/i,'').trim();
   if(safe.test(part)||safe.test(normalized))return true;
+  if(!pet&&/^(?:synthetic\s+beeswax|(?:plant[ -]based|plant[ -]derived|synthetic|vegan)\s+(?:collagen|keratin|silk(?: protein)?))$/i.test(part))return true;
   if(!pet&&(cosmeticINCI.test(part)||cosmeticINCI.test(normalized)))return true;
   return pet&&(petKnown.test(part)||petKnown.test(normalized))&&!vvExplicitAdditionalAnimal(stripPlant(part)).length;
  };
@@ -236,5 +238,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="188be4f44963fdb4";
-
+export const RULE_VERSION="552aa7c22fcccea1";

@@ -35,6 +35,7 @@ console.log('PASS: persistence, exact barcode, service-only write, cache reuse, 
 
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {screen as catalogScreen} from '../supabase/functions/vv-live-product-lookup-v1/catalog-screen.mjs';
 import {classify,vvUntrustedFoodIssue,vvExternalIngredientConflict} from '../supabase/functions/vv-live-product-lookup-v1/screen-core.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const fn=html.slice(html.indexOf('async function vvExistingSourceLookup(b)'),html.indexOf('// Non-food labels require a separate conservative screen'));
@@ -44,6 +45,7 @@ const ctx=vm.createContext({
  vvCacheExternalEvidence:async()=>{persistCalls++;return 'saved';},vvOpenPhotoSource:()=>false,
  vvImportedBarcodeLookup:async()=>({matches:bulk,nutritionRows:[],errors:0}),
  externalLookup:async()=>direct,vvPublicImportedIdentity:async()=>{identityReads++;return local;},
+ vvSharedClassify:(raw,name,lang)=>{const r=catalogScreen({name,ingredients:raw,label_language:lang});return {...r,ambiguityWarnings:r.warnings}},
  classify,vvUntrustedFoodIssue,vvExternalIngredientConflict,
  quality:x=>!!x,vvSupplementalIdentityLookup:()=>null,vvNutritionValues:()=>({}),nutritionAmount:x=>x??null,
  vvLiveServerLookup:async()=>{fullCalls++;return full;},vvMergeLiveServer:(base,live)=>base||live[0],
@@ -62,3 +64,4 @@ found=await ctx.vvExistingSourceLookup(barcode);assert.equal(found.product,direc
 direct={...direct,ingredients_text:''};full=[{...direct,ingredients_text:'Water'}];
 found=await ctx.vvExistingSourceLookup(barcode);assert.equal(fullCalls,2);assert.equal(persistCalls,2);
 console.log('PASS: direct nonfood and food persistence, saved identity reuse, source failure fallback, incomplete label live route');
+
