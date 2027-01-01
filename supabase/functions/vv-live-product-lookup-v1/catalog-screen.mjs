@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v22';
+export const VERSION=RULE_VERSION+'-catalog-v23';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -128,16 +128,304 @@ auditedLabelPairs.set("Peanut Butter 100% Crunchy\u0000Peanuts (100%) (23% granu
 auditedLabelPairs.set("Arôme naturel de fleur d'oranger\u0000Eau, eau de fleur d'oranger,arôme naturel.", {"status": "Vegan", "warning": "Natural or unspecified flavoring: source unspecified; check manufacturer if needed."});
 auditedLabelPairs.set("Organic Apple Sauce\u0000ORGANIC APPLES, ASCORBIC ACID (ΤΟ MAINTAIN COLOR)", {"status": "Vegan", "warning": ""});
 auditedLabelPairs.set("Kania Orégano Picado\u0000oregano rubbed (south america)", {"status": "Vegan", "warning": ""});
+
+// Audit 261: individually reviewed full labels, separate from reusable grammar.
+auditedLabelPairs.set("Organic Turkish Apricots Dried Fruit\u0000ORGANIC TURKISH APRICOTS.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("THOMPSON SEEDLESS RAISINS\u0000thompson raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("organic creamy peanut butter\u0000ORGANIC VALENCIA PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("British Curled leaf parsley\u0000Curled leaf parsley", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika Edelsüß gemahlen\u0000Paprika edelsüß gemahlen", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano Kruidig & Aromatisch\u0000gedroogde oregano", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Relax Chamomile Blend\u0000Chamomile (Egypt), peppermint", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Lagg's, herbal tea, chamomile * mint\u0000Chamomile spearmint.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Salted Roasted Peanuts In The Shell\u0000SALTED ROASTED PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("WALNUTS HALVES & PIECES\u0000WALNUT HALVES AND PIECES.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Walnut Halves & Pieces\u0000RAW WALNUTS (USA)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Baby Ramaine\u0000ORGANIC BABY ROMAINE LEAVES", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("All Natural, Italian Farro\u0000Pre-cooked farro (spelt).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano leaves by tones\u0000OREGANO SWEET LEAF", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Roasted Virginia Jumbo Peanuts\u0000ROASTED IN-SHELL VIRGINIA PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000Organic peanuts CONTAINS: PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano leaves\u0000oregano leaves (only)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Dried Apricots\u0000Apricots, sulphite", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000(Dry roasted organic) Peanuts.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("PEANUT BUTTER\u0000100% (select) roasted peanuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Sunripe, Large Pecans\u0000Contents: pecans.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wolff's, Cream Of Buckwheat, 100% All Natural Cereal\u0000100% certified buckwheat", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wolff's, whole buckwheat groats\u0000100% pure buckwheat.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Tops, deluxe hazelnuts\u0000Hazelnuts (filberts)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Farro\u0000Organic pearled farro (spelt).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic buckwheat groats\u0000Organic toasted buckwheat groats.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Chopped pecans\u0000PECANS. CONTAINS: TREE NUTS (PECANS)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Purely Peppermint\u0000Organic Peppermint Leaf", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic raw, halves & pieces walnuts\u0000Organic unroasted walnuts.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raw halves pecans\u0000Organic unroasted pecans.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wegmans, organic sprouted walnuts\u0000Sprouted walnuts*.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanuts, Roasted Salted In Shell\u0000Peanuts, Roasted Salted In Shell", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Manasul international, chamomile-anise tea\u0000Chamomile flower, anise.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raw peanuts blanched\u0000(Natural & Raw) Blanched Peanuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Tadin, Chamomile Tea\u0000Chamomile flower.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Manzanilla chamomile\u0000Chamomile flower.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Roasted Salted Pistachios\u0000Product contains: pistachios, salt.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Snak club, salted pistachios\u0000Product contains: pistachios, salt.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Salted Pistachios\u0000Product contains: pistachios, salt", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Snak club, raw almonds\u0000Product contains: almonds.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Sweet Vine Pitted Prunes\u0000Pitted Prunes 99%, Preservative 202", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raw Walnut Halves and Pieces\u0000U.S. #1 grade walnuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Org Dry Roasted Peanuts\u0000ORG DRY ROASTED PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Flave!, Unsalted Pistachios\u0000Dry roasted pistachios kernels.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Tisane mélange de  menthe\u0000Peppermint and spearmint leaves.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic San Mateo Yerba Mate\u0000Organic yerba mate", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Products organic hazelnuts\u0000Organic hazelnuts (not roasted).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Natural Hazelnuts\u0000Hazelnuts (filberts).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Ahold, roasted unsalted pistachios\u0000Pistachios (dry roasted).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Shelled Hemp Seeds\u0000Raw, organic shelled hempseeds", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Red Barn, Chandler Walnuts\u0000Chandler walnuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Meijer, raw pumpkin seeds\u0000Pumpkin kernels.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Saffron Tea Saffron Fusion Chamomile\u0000Chamomile and saffron.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Prunes Pitted\u0000Prunes without pits", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Prunes Pitted\u0000Prunes without pits.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Dried Apricots\u0000ORGANIC UNSULFURED PITTED APRICOTS.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Jewel osco, raw pumpkin kernels\u0000Pumpkin kernels.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Whole foods market, dry roasted unsalted in-shell pistachios\u0000Pistachio in-shell.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Whole foods market, dry roasted unsalted pistachio kernels\u0000Pistachio kernels.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Whole foods market, organic raw pecan halves\u0000Organic raw pecan halves.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nature's place, organic walnuts\u0000Organic walnuts (not roasted).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farro Pearled Emmer & Spelt\u0000Farro (emmer, spelt)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Carrington Tea, Caffeine Free Tea, Peppermint\u0000100% natural peppermint.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pitted Prunes\u0000PITTED PRUNES, (DRIED PRUNES)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Salted and baked Peanuts\u0000SALTED & BAKED PEANUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Tuchten, Shelled Walnuts\u0000Walnuts, halves & pieces.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raw, Fancy Pecans\u0000Pecans (product of usa).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Sesame Seed Oil\u0000Sesame Seed Oil, Huile de sésame", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Valued naturals, raw pistachio kernels\u0000Raw shelled pistachios.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Walnut Light Halves\u0000Walnuts halves & pieces", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Amaz!n Prunes\u0000pitted prunes, preservative (202)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Blanched Hazelnuts\u0000filberts (hazelnuts).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("World food products, hazelnuts in shell\u0000In shell hazelnuts.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("100% Cacao Mint Dark Chocolate\u0000Cacao paste, Cacao butter, Peppermint", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Fairway, unsalted pistachios\u0000Dried roasted california pistachios.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nature's garden, chopped walnuts\u0000Natural shelled chopped walnuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nature's garden, chopped pecans\u0000Natural chopped pecans", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("The Original Coconut Peanut Butter\u0000PEANUTS, COCONUTS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Peppermint LeF\u0000Organic Peppermint leaf", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Runa, guayusa tea, mint\u0000Organic guayusa, organic peppermint.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farro Piccolo\u0000Einkorn (Farro Piccolo)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Deglet noor organic pitted dates\u0000DEGLET NOOR. ORGANIC PITTED DATES", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Black Chia Seeds - Ground\u0000Organic chia (salvia hispanica).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregon hazelnut\u0000Organic, raw hazelnuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Buckwheat Flakes\u0000Organic instant buckwheat flakes", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Pecans\u0000Organic Pecans. CONTAINS: Pecans.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika moulu BIO\u0000Paprika moulu biologique", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika de hongrie\u0000Paprika de Hongrie", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Jus de raisin bio\u0000Jus de raisins rouges.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farine de quinoa\u0000Farine de quinoa", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Umébosis\u0000Prunes umé, sel feuilles de shiso.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Buckwheat flakes\u0000pre-steamed whole buckwheat flakes", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("FARINE DE QUINOA EQUITABLE\u0000Farine de quinoa biologique", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("100% pur jus raisin biologique\u0000jus de raisins bio", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Jus de Raisins blancs\u0000jus de raisins* (demeter**), (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farine de Sarrasin complète bio\u0000organic buckwheat not shelled", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisins de Corinthe\u0000100 % raisins de corinthe.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Huile de pépins de raisin 1l\u0000Huile de pépins de raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Mini organic buckwheat cakes nature\u0000buckwheat* 99.5%, seasalt", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("PAPRIKA DOUX de Hongrie \"éco recharge COOK\" 40g*\u0000Paprika doux de hongrie", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pruneaux\u0000Pruneaux, eau, conservateur: E200.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pruneaux d'Agen très gros\u0000agen prunes", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pruneaux D’Agen entiers\u0000Pruneaux", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("100 % Pur Jus Pasteurisé de Raisin Rouges\u0000Jus de raisins bio.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisin sec sultanine\u0000Raisins sec", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pur jus de raisin\u0000Jus de raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Huile de pépins de raisins\u0000Huile de pépins de raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farine de quinoa\u0000farine de quinoa", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Graine de chia\u0000Graines de chia (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Noix de pécan\u0000Noix de pecan (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Bio Zobene / Ovsene Pahuljice Sitne\u0000100% wholegrainoat flakes, organic", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisins de Corinthe\u0000Raisins de Corinthe", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Getrocknete Aprikosen\u0000apricots, antioxidant sulphur dioxide", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Marokkanische Minze\u0000Moroccan mint 90%, peppermint 10%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisins blancs sans pépins\u0000Raisins blancs sans pépins.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Roasted Chana with skin\u0000Roasted chickpeas with skin", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika Rosenscharf\u0000Paprika gemahlen 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Kichererbsen\u0000chickpeas (dried)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika geräuchert gemahlen\u0000Paprika geräuchert", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Arachidi in guscio tostate\u0000peanuts in shell", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika Rosenscharf\u0000Paprika gemahlen 100%.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika Edelsüß\u0000Bio Paprika edelsüß 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Erdnussmehl\u0000Ground defatted peanuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika edelsüß, gemahlen\u0000Paprika edelsüß gemahlen", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peppermint Leaves Pyramid Infusion Bags\u0000Peppermint Leaves 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farro perlato\u0000_grano farro_ perlato.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Cashew & Date Natural Bar\u000051% gehackte Cashewnüsse, 49% Datteln", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika, gemahlen scharf\u0000Paprika gemahlen", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Rum raisins\u0000Raisins, 20% genuine Jamaica rum.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Erdnüsse in der Schale geröstet\u0000peanuts roasted in shell", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika edelsüß gemelen\u0000Paprika edelsüß, gemahlen", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano gerebelt\u0000Oregano gerebelt", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Crunchy Organic Peanut Butter with Seasalt\u0000Organic peanuts, seasalt", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Katas Kaledad Seedless Raisins\u0000California Dried Raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Porridge Oats\u0000Wholegrain oatflakes", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Creamy Superfast Oats\u0000Mornflake OATFLAKES (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Porridge Oats\u0000OATFLAKES (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wholegrain Traditional Oats\u0000mornflake oatflakes (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Mighty Oats Wholegrain Traditional Oats\u0000OATFLAKES (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Mighty Oats\u0000OATFLAKES (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Hot Smoked Paprika\u0000Paprika piquant", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Crunchy Peanut Butter\u0000Roasted peanuts (whole skin on) 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Roasted Buckwheat\u0000Buckwheat* *100% Organically grown", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Sweet&Tart physalis\u0000Physalis", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Red Skin Peanuts.\u0000Red Skin Peanuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Raw Hemp Seed Butter\u0000hempseeds* (81%), hempseedoil*.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000100%  peanuts  (whole skin on)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Puffed Buckwheat (Gluten Free)\u0000Organic Puffed buckwheat 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter Crunchy\u0000Roasted Peanuts with Skin", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("peppermint & licorice herbal tea\u0000Peppermint leaf, liquorice root", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("peppermint & licorice\u0000peppermint 60%, licorice root 40%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic Pepermint Tea\u0000Organic Peppermint leaves.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Chamomile\u0000100% Dried Chamomile\r\nORIGIN: Egypt", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Smooth Peanut Butter\u0000Roasted Whole Skin _Peanuts_ (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisin\u0000Raisins SANS PÉPINS", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Noix de cajou à tartiner\u0000trocken geröstete Cashewnüsse", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("WITTE DRUIVEN RAISINS BLANCS\u0000RAISINS BLANCS SANS PÉPINS 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika\u0000gedroogde paprika", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisins secs\u0000raisins secs huile de coton", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Chunky 100% Peanut Butter\u0000Toasted _peanuts_.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000_PEANUTS_ (Arachis hypogaea) (100%).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000_Peanuts_ (Arachis) (100%).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Sementes de Chia\u0000Sementes de Chia (Sálvia hispânica L)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("So Good Peanut Butter Crunchy\u0000Roasted _peanuts_ (100% ).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano suszone\u0000liście oregano", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika affumicata\u0000Paprika affumicata", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Arahide în coajă, coapte\u0000In-shell peanuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Freshly's organic oregano jar - 17 grammes\u0000Organic oregano (dried)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Makea suippopaprika\u0000MAKEA SUIPPOPAPRIKA", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Crunchy Peanut Butter\u0000Peanuts (100%, non-EU)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Smoked paprika powder\u0000100% luomu savutettu paprika", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Cashew nuts\u0000Tørrøstede cashewnøtter.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Cashewnøtter Ferdig Kutta u/Salt 180g Dln\u0000Cashewnøtter/-nötter/-nødder.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Det Glutenfrie Verksted Quinoamel 350g\u0000Sammalt quinoamel", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Santa Maria Pizzakrydder 16g\u0000Oregano, basilikum, merian.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pizzakräuter 57g\u0000Oregano, basilikum, merian.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika\u0000Paprika molida", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika doux\u0000paprika soft, ground", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Oregano\u0000Oregano getrocknet", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Organic chamomile tea\u0000organic chamomile (Europe, Egypt)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Mint Infusion\u0000peppermint (Europe, United States).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Raisins sultanines\u0000raisins sultanines", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farine de sarrasin\u0000organic buckwheat (china)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Red plums\u0000Prunes rouges", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Yerba mate Serena\u0000Yerba mate ground leaves.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("La merced, yerba mate con palo tea\u0000Yerba mate.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika Dolce\u0000PAPRIKA DOLCE ESSICCATA MACINATA.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Peanut butter\u0000toasted peanut", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Fiocchi di avena\u0000oatflakes", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Huile de pepins de raisins\u0000Huile de pépins de raisins.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("El avion, smoked hot peppika\u0000Smoked hot paprika.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Harina de quinoa\u0000Harina de quinoa 100%.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("La Chinata Smoked Paprika Sweet Powder\u0000smoked paprika sweet", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Dried Apricots\u0000Dried apricots, sulphure dioxide.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprika uzená\u0000Paprika uzená mletá", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Tadım Double-Roasted Yellow Chickpeas 180 g\u0000Double-roasted yellow chickpeas.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Kasha, roasted buckwheat\u0000Organic kasha (roasted buckwheat)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pecannoten\u0000Pecans* (100%). Of organic origin.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprikapoeder gerookt\u0000100% gerookte paprika", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Ongezouten cashewnoten\u000099% CASHEWNOOT, zonnebloemolie", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Spitzpaprika Mix\u0000Spitzpaprika (Paprika)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Cashewnoten\u0000CASHEWNOTEN*, *=biologisch", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pecans\u0000pecannoten.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pasta with quinoa\u0000farine de blé/ Farine de Quinoa (10%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Quinoa Farine\u0000Farine de quinoa bio", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Ongebrande walnoten\u0000unsalted unroasted walnuts", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wok Cambodjaans\u0000Paprika, peulen, gele wortel, taugé", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Bio Paprika Rood\u0000rode paprika.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Creative tea comapany, roast yerba mate tea\u0000Yerba mate.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Creative Tea Company, Green Yerba Mate Tea, Green\u0000Yerba mate.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Kabuli Chana\u0000Chickpeas (Kabuli Chana)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nutty Dates with Pistachios -13g\u0000Dates and Pistachios", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nutraj Round Raisins 500g\u0000Raisins (Kishmish)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Nutraj California Walnut Inshell 1kg\u0000Walnut Inshell", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Premium Afghani Seedless Black Raisins\u0000Afgani Seedless Black Raisins", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Wonderland California In-Shell Walnuts 1kg\u0000Walnuts (Whole)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Black Raisins [Seedless]\u0000BLACK RAISINS [SEEDLESS]", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farmley Broken Walnuts\u0000Walnut Kernels (Akhrot Giri)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Farmley Premium Raisins\u0000Raisins (Kishmish)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Roasted Pistachio\u0000PISTACHIO ROASTED & SALTED", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Kotanyi Paprika\u0000Paprika gemahlen, getrocknet", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Cashew Kerne\u0000Bio-Cashewkerne", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Paprikapulver Edelsüß\u0000Paprika gemahlen.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Dried Prunes Pitted\u0000Pitted Prunes, Preservative (202)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Natural Crunchy Peanut Butter\u0000freshly roasted peanuts (100%)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Hungarian Style Sweet Paprika\u0000Hungarian style sweet paprika.", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Australian pitted prunes\u0000PRUNES (99.9%), PRESERVATIVE (202).", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Turkish Apricots\u0000Certified Organic Turkish Apricots", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Pitted Prunes\u0000Pitted prunes, preservative (E202)", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Crunchy Peanut Butter\u0000Hi oleic _peanuts_ 100%", {"status": "Vegan", "warning": ""});
+auditedLabelPairs.set("Crazy Jack Organic Soft Dried Apricots 200g\u0000Partially rehydrated organic dried apricots", {"status": "Vegan", "warning": ""});
 // A plain dried-fruit recipe may have water restored during processing. Only
 // fixed fruit identities and an entire one-ingredient declaration qualify.
 function rehydratedFruit(row,n){
  const name=normalizedExact(String(row.name||''));
- const label=n.match(/^partially rehydrated (?:pitted |dried )?(prunes|plums|dates|figs|apricots?)\.?$/iu);
+ const label=n.match(/^partially rehydrated (?:(?:organic|pitted|dried) )*(prunes|plums|dates|figs|apricots?)(?:\s*[,.-]?\s*(?:(?:antioxidant|preservative)\s*:?\s*)?(?:e202|e220|sulphur dioxide|sulfur dioxide)(?:\s*\(sul(?:ph|f)ites\))?|\s*,\s*preservative\s*\(sulphur dioxide\))?\.?$/iu);
  if(!label)return null;
  const fruit=label[1].replace(/apricot$/,'apricots');
  const alias=fruit==='plums'?'prunes|plums':fruit;
- if(!new RegExp('^(?:(?:so|organic|soft|eating|pitted|dried|partially rehydrated) )*(?:'+alias+')$','iu').test(name))return null;
- return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Matching plain rehydrated dried-fruit identity and full one-ingredient declaration.'],warnings:[]};
+ if(!new RegExp('^(?:(?:so|organic|soft|perfectly|succulently|succulents|eating|pitted|dried|partially rehydrated) )*(?:'+alias+')$','iu').test(name))return null;
+ return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Matching plain rehydrated dried-fruit identity and full declaration with only identified plant or mineral components.'],warnings:[]};
+}
+// A strictly matched one-component preparation, not an inference from product name.
+// Both the *entire* declared label and the entire product identity must resolve to
+// the same specific botanical food. No loose substring, partial percentage, unknown
+// ingredient, flavoring, recipe, or animal context is accepted by this grammar.
+const botanicalFamilies=[
+ ['romaine','romaine(?: lettuce)?','(?: hearts?| heart leaves| salad hearts| leaves)?','(?:hearts of )?'],
+ ['almond','almonds?','(?: kernels?| halves?| pieces?)?',''],
+ ['walnut','walnuts?','(?: kernels?| halves?| halves and pieces| pieces| in shell)?',''],
+ ['pecan','pecans?','(?: kernels?| halves?| pieces| halves and pieces)?',''],
+ ['hazelnut','(?:hazelnuts?|filberts)','(?: kernels?| in shell)?',''],
+ ['pistachio','pistachios?','(?: kernels?| in shell)?',''],
+ ['cashew','cashews?|cashew nuts?|cashewnoten|cashewnötter','(?: kernels?)?',''],
+ ['peanut','peanuts?','(?: in shell| with skin)?',''],
+ ['pumpkin','pumpkin (?:seeds?|kernels?)','',''],
+ ['chia','chia(?: seeds?)?','',''],
+ ['hemp','hemp ?seeds?','',''],
+ ['oats','oats?|oat ?flakes','',''],
+ ['buckwheat','buckwheat','(?: groats?| kernels?| flakes)?',''],
+ ['farro','farro','',''],
+ ['physalis','physalis|cape gooseberr(?:y|ies)','',''],
+ ['raisins','raisins?|sultanas?','',''],
+ ['dates','dates?','',''],
+ ['prunes','prunes?','',''],
+ ['apricots','apricots?','',''],
+ ['figs','figs?','',''],
+ ['oregano','oregano','(?: leaves| leaf| flakes)?',''],
+ ['parsley','parsley','(?: leaves| leaf| flakes)?',''],
+ ['peppermint','peppermint','(?: leaves| leaf)?',''],
+ ['chamomile','chamomile|camomile','(?: flowers?| leaves| leaf)?',''],
+ ['yerba mate','yerba mate','(?: leaves| leaf)?',''],
+ ['paprika','paprika','',''],
+ ['quinoa','quinoa','',''],
+ ['chickpeas','chickpeas?','',''],
+ ['lentils','lentils?','','']
+];
+function plainBotanicalPart(raw,isName){
+ let s=normalizedExact(raw).replace(/^100\s*%\s*/,'').replace(/\s*\(\s*100\s*%\s*\)$/,'').replace(/\s+100\s*%$/,'').trim();
+ if(!isName)s=s.replace(/^product contains:\s*/,'');
+ // Only explicit, harmless terminal qualifiers. Never remove arbitrary parentheticals.
+ s=s.replace(/\s*\((?:raw|not roasted|dry roasted|dried|whole|usa|salvia hispanica)\)$/,'').trim();
+ if(!s||/[\d%():;!?\[\]{}+&/]/.test(s))return null;
+ s=s.replace(/in-shell/g,'in shell').replace(/dry-roasted/g,'dry roasted').replace(/whole-grain/g,'whole grain');
+ const prep='(?:organic|bio|natural|pure|raw|unroasted|unsalted|dry roasted|roasted|sprouted|shelled|in shell|whole grain|wholegrain|whole|ground|dried|dehydrated|pitted|seedless|black|green|red|golden|white|baby|fresh|frozen|chopped|blanched|pearled|california|turkish|sweet|smoked|hot|soft|traditional|curled leaf|flat leaf)';
+ for(const [id,core,suffix,lead] of botanicalFamilies){
+  const extra=isName&&id==='peanut'?'(?: butter)?':isName&&['peppermint','chamomile','yerba mate'].includes(id)?'(?: herbal tea| tea| infusion| loose leaf| bags)?':'';
+  if(new RegExp('^'+lead+'(?:'+prep+' )*(?:'+core+')'+suffix+'(?: '+prep+')*'+extra+'$','i').test(s))return id;
+ }
+ return null;
+}
+function plainBotanical(row,raw){
+ if(/[<>]|\.\.\.|…/.test(raw)||!balanced(raw)||(/^product contains:/i.test(normalizedExact(raw))&&!/\b(?:raw|unsalted|plain)\b/i.test(row.name)))return null;
+ const a=plainBotanicalPart(raw,false),b=plainBotanicalPart(row.name,true);
+ if(!a||a!==b)return null;
+ return {status:'Vegan',reasons:['Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Exact plain botanical declaration and matching product identity.'],warnings:[]};
 }
 const extendedPlantTerms=new Set(["besan","chickpea flour","gram flour","semoule de blé dur","semola di grano duro","durum wheat flour","flaxseeds","psyllium husks","roasted chana","black seedless grapes","chestnuts","chia","fenugreek","kanel","basilic","kamille","rucola","cashewkerne","eplemost","appelsinjuice","estragon","carote","susan","volkorentarwemeel","hvedemel","solsikkeolie","gær","havsalt","hvedemaltmel","vand","æblejuice","sukker","citronsyre","rapsöl","rapsolja","kolsyrat vatten","socker","citronsyra","sitronsyre","kartoffeln","kartoffelmehl","kartoffelstärke","reismehl","tomatenmark","apfelpüree","weinessig","traubenmost","maltodextrin","hefeextrakt","speisesalz","kakaomasse","kakaobutter","kakaopulver","fettarmer kakao","fettarmes kakaopulver","stark entöltes kakaopulver","kokosnussextrakt","kokosmilch","dattelsirup","linsen","sonnenblumenöl","rapsöl","schwarze bohnen","modifizierte maisstärke","chilipulver","leinsamen","rosmarin","knoblauch","zwiebeln","pfeffer","paprikaextrakt","gewürze","gewürzextrakte","getrocknete tomaten","pimentón en polvo","ajo en polvo","cebolla en polvo","pimienta negra","cúrcuma","comino","hinojo","laurel","clavo","fenogreco","macis","semilla de mostaza","semilla de cilantro","ajo deshidratado","cebolla deshidratada","pimienta de cayena","pimienta de jamaica","concentrado de tomate","concentrado de avena","aceite alto oleico 100% de girasol","aceite de oliva extra virgen","aceite de maravilla","aceite vegetal de girasol alto oleico","harina de trigo","harina de trigo integral","harina de espelta","harina de arroz","harina de papa","almidón de papa","almidón de maíz","almidón modificado de maíz","aceite vegetal","sal marina","ácido acético","ácido cítrico","ácido sórbico","benzoato de sodio","carbonato de calcio","fosfato dipotásico","extracto de levadura","pasta de cacao","manteca de cacao","lecitina de soya","lecitina de girasol","proteína de arveja","proteína de arroz integral","proteína de chía","proteína de soya","cacao en polvo","semillas de chía","inulina","cloruro de sodio","extracto de stevia","aceite de girasol","jugo de limón","pommes de terre déshydratées","farine de riz","sirop de glucose","amidon transformé","concentré de tomate","purée de tomate","herbes de provence","huile de canola","huile de tournesol","jus de citron concentré","citrates de sodium","citrates de calcium","acide malique","farine de graines de caroube","extrait de pomme","protéines de féverole","protéines de soja","fruits","carottes","céleri","carottes déshydratées","levure","sésame","vinaigre de vin","raisin","riz brun","pois chiches cuits","petits pois","oignons grelots","farine di grano di farro","olio di girasole","fiocchi d'avena","semi di lino","semi di zucca","semi di sesamo","malto d'orzo","lievito di birra","farina di grano tenero","semola di grano duro","acido citrico","pomodoro","pomodori","acqua","sale","suiker","cacaomassa","cacaopoeder","zeezout","sojalecithine","appels","limoensap","knoflookpoeder","abrikozen","rietsuiker","geconcentreerd citroensap","vruchtenpectine","oignon","pois chiches","panais","betteraves","huile d'olive","sel"]);
 function exactPlantPart(part){
@@ -173,6 +461,7 @@ for(const term of ("magermilch|milchprotein|milcheiweiß|rahm|sahne|butterreinfe
 for(const term of ("farine de maïs|farine de lentilles noires|amidon|amidon de blé|farine de blé malté|gluten de blé|huile d'olive vierge extra|huile d'olive extra vierge|protéines de soja|psyllium|hydroxypropylméthylcellulose|acide tartrique|pommes de terre déshydratées|huiles végétales|tournesol|sel de guérande|petits pois très fins|carottes rondelles|sirop de sucre caramélisé|acide carbonique|caféine|extrait de maté|sucre|jus de fruits à base de concentrés|ananas|mangue|extrait de paprika|niacine b3|farine|seigle|levain de seigle déshydraté et désactivé|levure en poudre|rocou|melocotón|azúcar|maní|carbonato de calcio|vitamina b1|tiamina|jengibre|almidon de arroz|almidón de arroz|tomatillos|cebollas|jalapeño|cilantro|sal de mar|jugo de lima|comino|orégano|maíz desgerminado|aceite de maravilla|fibra de lupino|harina|gluten|almidón|cacao en polvo|almidón modificado de maíz|harina de arroz extruida|dextrosa|pirofosfato ácido de sodio|bicarbonato de sodio|goma xanthana|aceite vegetal de maravilla|almendra laminada|manteca de cacao|pasta de cacao|lecitina de soja|chocolate negro|xylit|weizenprotein|weizenstärke|palmfett|weizenhalm|kartoffel|flohsamenschalen|erbsenstärke|natriummetabisulfit|kräuter|sellerie|sojabohnen|modifizierte stärke|stärke|joghurtkulturen|kichererbsen|erdnuss|weisskohl|weißkohl|weizenmehl|fettarmes kakaopulver|ammoniumcarbonate|natriumcarbonate|gomme d'acacia|ammoniumkarbonat|appel|suiker|ascorbinezuur|extra vierge olijfolie|voda|jemne mletý koreň konjaka|kullsyreholdig vann|kolsyrat vatten|aspartam|acesulfam k|e150d|e202|e211|e220|e224|e228|e296|e300|e330|e331|e334|e338|e353|e414|e415|e440|e460|e464|e500|e503|e621|sulfur dioxide|sulphur dioxide|sulphites|added as a preservative|watermelon|cantaloupe|honeydew|pears|strawberries|guava|mint tops|camomile flower|rose hips|linden flower|rose flower|calcium carbonate").split("|"))multilingualPlantTerms.add(term);
 for(const term of ("pienas|pieno baltymai|maito|maitoproteiini|pastöroitu maito|maitojauhe|susu bubuk|susu sapi|polotučně mléko|mléko|sušené mléko|frischei|milcheiweißkonzentrat|milchproteinkonzentrat|schlagsahne|magerquark|sahnepulver|butterfett|laktose|molkenfett|hühnereiweiß|hühnereiklar|hühnereigelb|vollmilchpulver|ejemplo|susu|ไข่ไก่|นมโค|เวย์โปรตีน|mleko krowie|śmietanka pasteryzowana|koncentrat białek mleka|ryba-filety śledziowe|κρέας κοτόπουλου|πρωτεΐνη γάλακτος|σκόνη αυγού|μέλι").split("|"))if(term!=="ejemplo")multilingualAnimalTerms.add(term);
 for(const term of ["lait de coco","lait d'amande","lait d'avoine","lait de soja","lait de riz","boisson d'avoine","boisson de soja","beurre de cacao","beurre de cacahuète","crème de coco","leche de coco","leche de almendras","leche de avena","leche de soja","manteca de cacao","kokosmilch","hafermilch","mandelmilch","sojamilch","kakaobutter","kokosnötmjölk","kokosmelk"])multilingualPlantTerms.add(term);
+for(const term of ["myse","geitemyse","geitemelk","geitmelk","pasteurisert geitemelk","pasteurisert geitmelk","pasteurisert melk","pasteurisert fløte","pasteurisert geitefløte","kremfløte","helmelk","fløte","naturlig honning","pasteuriseret mælk","mælkeprotein","fløde","hønseæg","rømme","svinekjøtt","oksekød","kalvekød","kyllingekød"])multilingualAnimalTerms.add(term);
 const multiGroups=/^(?:acidifiants?|correcteur[s]? d.acidité|antioxydants?|antioxidants?|colorants?|stabilisants?|gélifiants?|épaississants?|denrées alimentaires colorantes|concentré de légume et fruit|säuerungsmittel|säureregulator|antioxidationsmittel|farbstoffe?|stabilisator|verdickungsmittel|gewürzzubereitung|gewürze|rauchsalz|acidulantes?|acidificantes?|regulador(?:es)? de acidez|antioxidantes?|colorantes?|estabilizantes?|espesantes?|substancje słodzące|substancje zagęszczające|regulatory kwasowości|barwniki|fortykningsmiddel|surhetsregulerende middel|emulgator|emulgatore|emulgatoren|emulsificante|emulsionante|emulgatorer|konservierungsstoff|konservierungsstoffe|backtriebmittel|geliermittel|süßungsmittel|stabilisatoren|acidulante|regulador kyslosti|agent levant|agent de conservation|vitamines|vitaminas|anti - oxidant|antioxidant|voedingszuur|surhetsregulerende middel|fargestoff|søtstoff|färbende lebensmittel|eau|natürliche aromaer)$/iu;
 const multiAmbiguous=new Map([["l-cystéine","L-cysteine"],["l-cysteine","L-cysteine"],["tocopherols","Tocopherols"],["tocophérols","Tocopherols"],["glycérol","Glycerol"],["glicerina","Glycerin"],["mono - et diglycérides","Mono- and diglycerides"],["mono- und diglyceride","Mono- and diglycerides"],["mono - og diglycerider av fettsyrer","Mono- and diglycerides"],["natürliches aroma","Natural flavor"],["natürliche aromen","Natural flavor"],["arôme","Unspecified flavor"],["arômes","Unspecified flavor"],["aroma","Unspecified flavor"],["aromen","Unspecified flavor"]]);
 for(const [term,label] of [["mono - und diglyceride von speisefettsäuren","Mono- and diglycerides"],["mono-und diglyceride von speisefettsäuren","Mono- and diglycerides"],["mono- und diglyceride von speisefettsäuren","Mono- and diglycerides"],["e471","Mono- and diglycerides"],["e472","Fatty-acid ester source"],["mono et diglycérides","Mono- and diglycerides"],["arôme de vanille","Flavoring"],["arôme naturel d'ananas avec autres arômes naturels","Natural flavor"],["aroma naturale","Natural flavor"],["arômes naturels","Natural flavor"],["wittetruffelaroma","Flavoring"],["natürliche aromaer","Natural flavor"],["vitamine d","Vitamin D"],["vitamin d","Vitamin D"],["joghurtkulturen","Culture medium source"],["natürliches orangenaroma mit anderen natürlichen aromen","Natural flavor"],["arômes naturels","Natural flavor"],["aromas naturales","Natural flavor"],["sabores naturales","Natural flavor"],["taurina","Taurine"],["l-carnitina l-tartrato","L-carnitine"],["stéarate de magnésium","Magnesium stearate"],["vitamine b12","Vitamin B12"],["vitamina b12","Vitamin B12"],["cianocobalamina","Vitamin B12"]])multiAmbiguous.set(term,label);
@@ -247,17 +536,21 @@ function repairBracketGlyphs(raw){
  return stack.length||!repairs?null:out;
 }
 function explicitlyListedAnimal(raw){
- const boundary=/\b(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|might contain|could contain|may include|may have traces|traces?\s+of|cross[- ]contact|cross[- ]contamination|shared\s+(?:equipment|facility)|manufactured\s+in|processed\s+in|allerg(?:y|en)\s+(?:advice|information|warning)|free\s+from|does\s+not\s+contain|contains\s+no|no\s+(?:animal\s+ingredients|milk|dairy|eggs?|fish|gelati[en]e?|whey|honey)|without|peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|võib sisaldada)\b/iu.exec(raw);
+ const boundary=/\b(?:may\s+(?:also\s+)?contain(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|might contain|could contain|may include|may have traces|traces?\s+of|cross[- ]contact|cross[- ]contamination|shared\s+(?:equipment|facility)|manufactured\s+in|processed\s+in|allerg(?:y|en)\s+(?:advice|information|warning)|free\s+from|does\s+not\s+contain|contains\s+no|no\s+(?:animal\s+ingredients|milk|dairy|eggs?|fish|gelati[en]e?|whey|honey)|without|peut contenir|peuvent contenir|puede contener|pueden contener|kann spuren|kann enthalten|può contenere|pode conter|kan inneholde|kan indeholde|kan innehålla|kan sporen|może zawierać|može sadržavati|moze sadrzavati|võib sisaldada|uten|uden|utan|fri for)\b/iu.exec(raw);
  const value=(boundary?raw.slice(0,boundary.index):raw).toLowerCase();
  // Exact separate declared ingredients, never a substring of a plant-based or flavor claim.
  // This is decisive positive animal evidence, not a claim that the remainder is complete.
  const seafood=/(?:^|[,;(\[])\s*(?:(?:ingredients?|ingredient list)\s*:\s*)?(?:(?:wild[- ]caught|farmed|fresh|frozen|alaskan|alaska|atlantic|pacific|norwegian|wild)\s+){0,2}(?:catfish|tilapia|halibut|salmon|trout|herring|anchovies|anchovy|sardines|cod|pollock|mackerel|haddock|sole|flounder|bass|swordfish|tuna|shrimp|prawns|crab|lobster|scallops|oysters|clams|mussels|octopus|squid)(?:\s+(?:fillets?|fish|flesh|meat|pieces|chunks|steaks?|loins?))?\s*(?:\((?:wild|wild caught|farmed|alaska|usa|canada)\)\s*)?(?:\d+(?:[.,]\d+)?\s*%)?\s*(?=[,;.)\]]|$)/iu;
  const animal=/(?:^|[,;(\[])\s*(?:(?:ingredients?|ingredient list)\s*:\s*)?(?:(?:dried|pasteuri[sz]ed|cultured|reconstituted|unsalted|salted|sweetened|organic|fresh)\s+){0,2}(?:(?:whole|skimmed|skim|nonfat|non-fat|low-fat|full fat|condensed)\s+)?(?:milk powder|milk solids|milkfat|milk fat|milk protein(?: concentrate| isolate)?|whey(?: powder| protein(?: concentrate| isolate)?| permeate(?: powder)?)?|casein|caseinate|buttermilk powder|butterfat|egg whites?|egg yolks?|egg powder|whole eggs?|powdered eggs?|gelati[en]e?|shellac|beeswax|honey|lard|tallow|pork|beef|chicken breast|chicken meat|poultry meat|turkey meat|bacon|fish oil|fish meal|fishmeal|krill oil)(?:\s*\((?:from )?(?:milk|egg|eggs|cow milk|beef|pork)\))?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*(?=[,;.)\]]|$)/iu;
- return seafood.test(value)||animal.test(value);
+ const nordic=/(?:^|[,;(:\[])\s*(?:(?:ingredienser|ingredients?)\s*:\s*)?(?:\d+(?:[.,]\d+)?\s*%\s*)?(?:myse(?:pulver)?|geitemyse|geitemelk|geitmelk|pasteurisert (?:geitemelk|geitmelk|geitefløte|melk|fløte)|pasteuriseret mælk|kremfløte|helmelk(?:spulver|pulver)?|skummetmelkpulver|melkefett|fløte|mælkeprotein(?:er|flager)?|mælke-\/melkeprotein(?:er)?|mjölk-\/melke-\/mælkeprotein(?:er)?|mjölk-\/melkeprotein(?:er)?|melkeprotein(?:er)?|naturlig honning|hønseæg|svinekjøtt|oksekød|kalvekød|kyllingekød)(?:\s*\d+(?:[.,]\d+)?\s*%(?:\s*fett)?)?\s*(?=[,;.(\)\]]|$)/iu;
+ return seafood.test(value)||animal.test(value)||nordic.test(value);
 }
 export function screen(row){
  const raw=String(row.ingredients||''),n=normalizedExact(raw);
  let current=baseScreen(row);
+ const fraction=n.match(/^(.+?)\s*\(?\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?$/u);
+ if(current.status!=='Not Vegan'&&fraction&&Number(fraction[2].replace(',','.'))!==100&&plainBotanicalPart(fraction[1],false)&&!category(row.name)&&(!row.product_type||row.product_type==='food'))return {status:'Needs Verification',reasons:['Only a single ingredient/component was identified; confirm the full formula and exact product identity.'],warnings:[]};
+
  const freeFrom=n.match(/^(.+?)[.;]\s*free from\s+(.+)$/iu);
  if(freeFrom&&freeFrom[2].split(/\s*(?:,|\band\b|&)\s*/i).every(x=>/^(?:milk|dairy|whey|egg|eggs|egg powder|fish|shellfish|soy|soya|gluten|wheat|nuts|peanuts|tree nuts|sesame|lupin|lupine)$/i.test(x.trim()))&&balanced(freeFrom[1])&&!category(row.name)&&(!row.product_type||row.product_type==='food')){
   const prefix=screen({...row,ingredients:freeFrom[1]});
@@ -303,7 +596,7 @@ export function screen(row){
    return {status:'Needs Verification',reasons:['The ingredient text or language could not be reliably interpreted.'],warnings:['Precautionary cross-contact statement present; does not change vegan status.']};
  }
  if(current.status!=='Needs Verification'||!current.reasons.some(r=>r==='The ingredient text or language could not be reliably interpreted.'||r==='The ingredient language could not be reliably interpreted.'))return current;
- if(!category(row.name)&&(!row.product_type||row.product_type==='food')){const fruit=rehydratedFruit(row,n);if(fruit)return fruit;}
+ if(!category(row.name)&&(!row.product_type||row.product_type==='food')){const fruit=rehydratedFruit(row,n);if(fruit)return fruit;const plant=plainBotanical(row,raw);if(plant)return plant;}
  const audited=auditedLabelPairs.get(String(row.name||'')+'\u0000'+raw.trim());
  if(audited&&(!row.product_type||row.product_type==='food')&&!category(row.name))return {status:audited.status,reasons:[audited.status==='Not Vegan'?'Explicit animal-derived ingredient identified from the declared label.':audited.warning.startsWith('Natural or unspecified flavoring:')?'Complete declared ingredient list contains identified plant or mineral ingredients and unspecified-origin flavorings only.':'Complete declared ingredient list consists solely of identified plant or mineral ingredients.','Individual multilingual label review; exact ingredient text and matching product identity checked.'],warnings:audited.warning?[audited.warning]:[]};
  if(/^(?:undefined|null|n\/?a|no visible(?: en la imagen)?|not visible|unreadable|unknown|not available|no information|ingredients unavailable|ingredients not listed|not provided)\.?$/i.test(n))return {status:'Needs Verification',reasons:['No reliable ingredient list available; source contains only a placeholder or unreadable-label notice.'],warnings:[]};
