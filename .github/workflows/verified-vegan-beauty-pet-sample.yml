@@ -1,6 +1,10 @@
 name: Verified Vegan beauty and pet food sample intake
 'on':
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verified-vegan-beauty-pet-sample.yml'
   schedule:
     - cron: '11 * * * *'
 permissions:
