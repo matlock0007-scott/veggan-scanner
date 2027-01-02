@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v46';
+export const VERSION=RULE_VERSION+'-catalog-v47';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -490,6 +490,17 @@ for (const [term,label] of [["arôme","Flavoring"],["enzimas","Enzymes"],["lecit
 for(const term of ["granos de elote","sal yodada","riso arborio italiano","aceite de maravilla","pasta de almendra","almendra laminada","limón en polvo","harina integral de maíz","pasta de sésamo","duraznos en cubitos","frutilla","frutillas","frambuesas","duraznos","plátano verde","chile picante","pasta de cacao","grasa de cacao","azúcar panela de caña integral","sucre de canne","cœurs d'artichauts","farine de blé noir","farine de blé malté","farine de blé type 55","extrait de noix de coco","purée de fraise","purée de pommes","purée de poires","jus de carotte pourpre","épeautre","concentré de spiruline","concentré de carthame","extrait de menthe poivrée","farine de maïs","malt d'orge","houblon","levures","sultaninen","geschälte erbsen","trinkwasser","gerstenmalz","hopfenextrakt","datteln","kokosflocken","rohrzucker","äpfel","junge erbsen","bio sojabohnen","bio weizen","vetemjöl","durumvete","morská soľ","kukurica","jemne mletý koreň konjaka","broskve","pitná voda","oljušteni pečeni kikiriki bez opne","suncokretovo ulje","herneproteiini","vesi","rapsiöljy","chilihiutaleet","suola","knoflook","tarwemeel","palmolie","haver","rozijnen","pompoenpitten","walnoten","vörösáfonya","nádcukor","napraforgó olaj","óleo de girassol","sal marinho","goma gelana","suco de maçã reconstituído","suco de maçã verde reconstituído","succo di mela da concentrato","succo di limone da concentrato","allulose","steviol glycosides","organic steviol glycosides","clover sprouts","chinese cabbage sprouts","green peppercorns","pink peppercorns","white peppercorns","white peppercorn","black peppercorn","green peppercorn","pink peppercorn","allspice","carragena","carrageenan","farine de riz"])multilingualPlantTerms.add(term);
 for(const term of ["kumelk","pastörize ve homojenize inek sütü","pastörize inek sütü","högpastöriserad mjölk","høypasteurisert og homogenisert melk","høypasteurisert og homogenisert kremfløte","nýmjólk","pasterované podmáslí","pasterované mléko","lapte de vacă pasteurizat","gedeeltelijk afgeroomde melk","echtes karmin","svinjsko mastno tkivo","svinjsko meso","svinjska jetra","ser twarogowy","tørrmelk","gepasteriseerde melk","gepasteuriseerde melk","speisequark magerstufe","atún claro","atún","carne de peru","toucinho","escalope de dinde","lait de vache pasteurisé"])multilingualAnimalTerms.add(term);
 for(const [term,label] of [["naturlig citronaroma","Natural lemon flavor"],["arôme citron","Lemon flavor"],["arôme naturel de vanille","Natural vanilla flavor"],["biscuit aroma","Biscuit flavor"],["aroma natural","Natural flavor"],["sabor toffee","Toffee flavor"],["humectante glicerina ins 422","Glycerin"]])multiAmbiguous.set(term,label);
+
+// v47: exact Nordic ingredient components and additive roles, independent of product name or language metadata.
+const v47NordicPlants=["ananasjuice", "mangopuré", "guavapuré", "askorbinsyra", "betakaroten", "xantangummi", "soyabønner", "solsikkeolje", "fermentert hvete", "havsalt", "hvitløk", "kullsyret vann", "natriumcyklamate", "natriumsakkarin", "kikärter", "kikärtor", "tomatjuice", "vitlök", "kornmalt", "bygmalt", "maltet bygg", "vetemalt", "hvedemalt", "maltet hvete", "kuldioxid", "invertsukkersirup", "humle", "glukosesirup", "ascorbinsyre", "vatn", "aprikoser", "bambusskudd", "karbondioksid", "humleolje", "melkesyre", "askorbinsyre", "konsentrat av eple", "poteter", "pærer", "cashewnøtter", "rapsolje", "kokosnøtt ekstrakt", "sukrose", "rørsukkersirup", "solbær", "blåbær", "lakrispulver", "ammoniumklorid", "druesukker", "modificeret stivelse", "glukose-fruktosesirup", "lakridsekstrakt", "maisstivelse", "hakkede mandler", "karragenan", "johannesbrødkjernemel", "kurkumin", "anattoekstrakter", "sesamfrø", "råris", "sitronsyre", "kaliumsorbat", "natriumbenzoat", "glykosesirup", "invertsukker", "durumhvetemel", "søtpotet", "gulrot", "maismel", "hvedemel", "olivenolie", "gær", "hvedemaltmel", "solsikkeolie", "mandler", "tomater", "løk", "chilipulver", "paprika", "hvetemel", "tomatpurè", "chili", "selleri", "gulrøtter", "purre", "jodsalt", "sukralose", "acesulfam k", "glukose"];
+const v47NordicAnimals=["fiskekraft", "fisk", "tunfisk", "laktose", "pastöriserad mjölk", "eggehviter", "kylling", "bovint kollagen", "svinegelatin", "kyllingkraft", "storfeprotein", "oksekød", "svinekød", "fløde", "smør", "honning", "råmælk", "mælkepulver", "mælkeprotein", "helmelk", "melkepulver", "skummetmælkspulver", "kondenseret mælk"];
+v47NordicPlants.push(...["konsentrert druemost", "hvitvinseddik", "eplejuice", "sweet baby cucumbers", "pfeffer weiss", "pfeffer schwarz", "paprike", "pfeffer grün", "erbsenprotein", "reisprotein", "hanfprotein", "porkkana", "lanttu", "palsternakka", "purjo", "cannellini", "sweetcorn kernels", "cantaloupemeloen", "harina de maíz tostado", "valnøttkjerner", "hibiscus flower", "pulpe de tomate", "semoule de blé dur semi-complète", "lentilles vertes", "erbsenproteinpulver", "jackfruchtpulver", "chicharo", "elote dorado", "cloruro de calcio", "hartweizengries", "farine complète blé", "mangopüree", "zitronenpulver", "saftpulver zitrone", "vollkorn-hafer", "figues séchées", "mouka z cizmy", "pasta de tamarindo", "jus de raisin à base de concentré", "bêta-glucane", "phosphate dipotassique", "proteine di pisello", "kakaomasse", "volkoren griesmeel van volwaardige tarwe", "tarwemoutmeel", "peterselie", "knoflook", "tarwemeel", "olijfolie", "palmolie", "gist", "protéines de pois", "chía negra", "pitná voda", "ječné slady", "upravený chmel", "chmelové produkty", "kaaliumsorbaat", "suhkur", "pomidorų tyrė", "spirito actas", "cukrus", "vanduo", "druska", "prieskonių ekstraktai", "diphosphate disodique", "sojalecithin", "miolo de castanha-de-caju torrado", "avellana tostada", "sésame", "chickpea flour", "chilli crushed", "guyabano leaves (anona muricata)", "cacao nibs", "traubensaft", "raw walnuts", "fresh frozen artichoke bottoms", "groundnut kernels", "raisin blanc sans pépin", "riz basmati long grain", "appelsinråsaft fra konsentrat", "kullsyreholdig vann", "søtpotet", "soyalecitin", "solsikkelecitin", "kikærter", "kikärter", "kikärtor"]);
+v47NordicAnimals.push(...["filtrirani bagremov med", "bagremov med", "sahnejoghurt", "varškė", "miele", "viande de canard", "kohupiim", "munad", "hapukoor", "skummetmelk", "filet de maquereaux", "saumon", "gepasteriseerde melk", "gepasteuriseerde melk", "a blend of eu and non-eu honeys", "haddock (melanogrammus aeglefinus)", "skinless and boneless cod fillets (gadus morhua)"]);
+for(const term of v47NordicPlants)multilingualPlantTerms.add(term);
+for(const term of v47NordicAnimals)multilingualAnimalTerms.add(term);
+for(const [term,label] of [["naturlige aromaer", "Natural flavor"], ["naturlig aroma", "Natural flavor"], ["naturlig humlearom", "Natural hop flavor"], ["maltarom", "Malt flavor"], ["aromer", "Flavoring"], ["aroma", "Flavoring"], ["invertase", "Invertase"], ["ystenzym", "Cheese-making enzyme"], ["kefircultuur", "Culture"], ["e470b", "Fatty-acid salt source"], ["e435", "Polysorbate source"], ["e153", "Carbon black source"], ["krydder", "Spices"], ["kinin", "Quinine source"]])multiAmbiguous.set(term,label);
+multiAmbiguous.set("aromaer","Flavoring");
+const v47NordicRole=/^(?:surhetsregulerende middel|surhetsregulerande middel|surhedsregulerende middel|konserveringsmiddel|konserveringsmedel|konservering|stabiliseringsmiddel|stabiliseringsmedel|stabiliseringsmidler|fortykningsmiddel|fortykningsmidler|emulgeringsmiddel|emulgator|fargestoff|fargestoffer|färgämne|farvestof|geleringsmiddel|antioksidant|antioxidant|søtstoff|søtstoffer|sødemiddel|syre|fuktighetsbevarer)$/iu;
 function splitMulti(s){
  const out=[];let depth=0,start=0;
  for(let i=0;i<s.length;i++){const ch=s[i];if(ch==='(')depth++;else if(ch===')')depth--;else if(!depth&&(/[;,•·]/.test(ch)||ch==='.'&&!/\d/.test(s[i-1]||'')&&/\s/.test(s[i+1]||'')||ch==='-'&&/\s/.test(s[i-1]||'')&&/\s/.test(s[i+1]||''))){out.push(s.slice(start,i).trim());start=i+1;}}
@@ -520,6 +531,7 @@ function multilingualComplete(row,text,advisory){
   if(depth>5)return false;
   let s=str.trim().replace(/^\d+(?:\.\d+)?\s*%\s*/,'').replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/,'').replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();
   if(!s)return false;
+  s=s.replace(/^(?:økologisk(?:e)?|ekologisk(?:a)?|økol(?:ogisk)?\.)\s+/iu,'').trim();
   const exactCode=s.replace(/^e[ -]?(\d{3,4}[a-z]?)$/i,'e$1');
   if(exactBeverageAdditives.has(exactCode)){foreign=true;return true;}
   // Country-of-origin qualifier is not an unknown subingredient, only when exact animal term and exact country.
@@ -530,8 +542,8 @@ function multilingualComplete(row,text,advisory){
   if(role&&!multilingualPlantTerms.has(s)&&!multilingualAnimalTerms.has(s)&&!multiAmbiguous.has(s)){foreign=true;return token(role[2],depth+1);}
   // Parenthetical composition is accepted only with a recognized base/group and every subingredient recognized.
   const par=s.match(/^([^()]+?)\s*\((.+)\)$/s);
-  if(par){const prefix=par[1].trim().replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();if(!multiGroups.test(prefix)&&!beverageRole.test(prefix)&&!multilingualPlantTerms.has(prefix)&&!exactPlantPart(prefix))return false;foreign=true;return splitMulti(par[2]).every(x=>token(x,depth+1));}
-  const colon=s.match(/^([^:]+):\s*(.+)$/s);if(colon){if(!multiGroups.test(colon[1].trim())&&!beverageRole.test(colon[1].trim()))return false;foreign=true;return token(colon[2],depth+1);}
+  if(par){const prefix=par[1].trim().replace(/\s*\d+(?:\.\d+)?\s*%\s*$/,'').trim();if(!multiGroups.test(prefix)&&!beverageRole.test(prefix)&&!v47NordicRole.test(prefix)&&!multilingualPlantTerms.has(prefix)&&!exactPlantPart(prefix))return false;foreign=true;return splitMulti(par[2]).every(x=>token(x,depth+1));}
+  const colon=s.match(/^([^:]+):\s*(.+)$/s);if(colon){if(!multiGroups.test(colon[1].trim())&&!beverageRole.test(colon[1].trim())&&!v47NordicRole.test(colon[1].trim()))return false;foreign=true;return token(colon[2],depth+1);}
   if(multilingualAnimalTerms.has(s)){animal=true;foreign=true;return true;}
   if(multiAmbiguous.has(s)||unspecifiedFlavor.test(s)){warnings.add((multiAmbiguous.get(s)||'Natural or unspecified flavoring')+': source unspecified; check manufacturer if needed.');foreign=true;return true;}
   if(multilingualPlantTerms.has(s)){foreign=true;return true;}
@@ -539,7 +551,7 @@ function multilingualComplete(row,text,advisory){
   // recognized role and a fully parsed remainder can pass.
   const spaceRole=s.match(/^(.+?)\s+(.+)$/u);
   if(spaceRole){
-   for(let i=s.indexOf(' ');i>0;i=s.indexOf(' ',i+1)){const prefix=s.slice(0,i);if(beverageRole.test(prefix)){foreign=true;return token(s.slice(i+1),depth+1);}}
+   for(let i=s.indexOf(' ');i>0;i=s.indexOf(' ',i+1)){const prefix=s.slice(0,i);if(beverageRole.test(prefix)||v47NordicRole.test(prefix)){foreign=true;return token(s.slice(i+1),depth+1);}}
   }
   // Conjunctions are separators only if BOTH complete components are recognized.
   const joined=s.split(/\s+(?:and|und|et|y|e|og|och)\s+/iu);
@@ -630,7 +642,7 @@ function v32IntentionalAnimal(row){
  const label=prefix.replace(/^(?:ingrediente|ingredientes|složení|zloženie|składniki|ainekset|összetevők|içindekiler|ingredienti)\s*[:：]\s*/iu,'');
  const normalized=label.replace(/(\d),(\d)(?=\d*\s*%)/g,'$1.$2');
  const terms=splitMulti(normalized).map(x=>x.replace(/^\s*\d+(?:[.,]\d+)?\s*%\s*/,'').replace(/\s*\(\s*\d+(?:[.,]\d+)?\s*%\s*\)\s*$/,'').replace(/\s+\d+(?:[.,]\d+)?\s*%\s*$/,'').trim());
- const term=terms.find(t=>v32AnimalComponents.has(t));
+ const term=terms.find(t=>v32AnimalComponents.has(t)||v47NordicAnimals.includes(t));
  if(!term)return null;
  return {status:'Not Vegan',reasons:['Explicit animal-derived ingredient declared: '+term+'.','Exact intentional multilingual ingredient component; precautionary text excluded.'],warnings:end<n.length?['Precautionary or separate allergen statement present; not used as intentional ingredient evidence.']:[]};
 }
@@ -669,7 +681,14 @@ function v46AdditionalSourceWarnings(row,result){
  const warnings=[...result.warnings];
  const add=(regex,label,already,qualified)=>{for(const m of deliberate.matchAll(regex)){
   const near=deliberate.slice(Math.max(0,m.index-32),m.index+m[0].length+46);
-  if(qualified&&qualified.test(near))continue;
+  if(qualified){
+   if(label.startsWith("Vitamin D:")){
+    const before=deliberate.slice(0,m.index),after=deliberate.slice(m.index+m[0].length);
+    const same=/(?:^|[,;(])\s*(?:vegan|plant[- ]derived|lichen[- ]derived)\s*$/iu.test(before)
+      ||/^\s*(?:\(\s*(?:as\s+|from\s+)?(?:lichen|vegan|plant[- ]derived|ergocalciferol|d[23]\s+(?:as|from)\s+(?:lichen|ergocalciferol|plant[- ]derived))|(?:from|as)\s+(?:lichen|ergocalciferol|plant[- ]derived)\b)/iu.test(after);
+    if(same)continue;
+   }else if(qualified.test(near))continue;
+  }
   if(!warnings.some(x=>already.test(x)))warnings.push(label);
  }};
  add(/\bnatural\s+(?:and|&|\/)\s+artificial\s+flavou?r(?:s|ings?)?\b/giu,"Natural and artificial flavoring: source unspecified.",/flavou?r/i);
