@@ -1,6 +1,6 @@
 import {vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,quality} from "./screen-core.mjs";
 import {screen as screenCatalog} from "./catalog-screen.mjs";
-const LIVE_SCREEN_VERSION="4217fc70f0979eb3";
+const LIVE_SCREEN_VERSION="2ddc3768f4d3f66e";
 const allowedOrigins=new Set(["https://verifiedvegan.app","https://www.verifiedvegan.app","https://matlock0007-scott.github.io"]);
 function corsFor(req:Request):Record<string,string>{
  const origin=req.headers.get("Origin")||"";
