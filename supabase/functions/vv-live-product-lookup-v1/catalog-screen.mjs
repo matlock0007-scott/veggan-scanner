@@ -1,5 +1,5 @@
 import {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvLabelScreen,RULE_VERSION} from './screen-core.mjs';
-export const VERSION=RULE_VERSION+'-catalog-v50';
+export const VERSION=RULE_VERSION+'-catalog-v51';
 export function category(name=''){
  const q=String(name).toLowerCase().normalize('NFKC');
  if(/\b(?:dog|cat|pet)\s+(?:food|treats?|kibble)\b/.test(q))return 'petfood';
@@ -763,7 +763,34 @@ function v46AdditionalSourceWarnings(row,result){
 export function screen(row){
  return v46AdditionalSourceWarnings(row,screenDecision(row));
 }
+
+function v51Vinegar(row){
+ if(category(row.name)||(row.product_type&&row.product_type!=='food'))return null;
+ const name=normalizedExact(row.name),raw=String(row.ingredients||'');
+ if(!/(?:\b(?:vinegar|balsamic|balsamico|vinaigre|vinagre|aceto|azijn|essig)\b|weinessig)/iu.test(name)||!balanced(raw)||/[<>]|\.\.\.|…/.test(raw)||vvUntrustedFoodIssue(row.name,raw))return null;
+ let text=normalizedExact(raw);
+ const sulphite=/\b(?:sul(?:ph|f)ites?|antioxidant\s*:?\s*(?:e\s*)?(?:220|224)|antioxydant\s*:?\s*e\s*220)\b/iu.test(text);
+ text=text.replace(/\s*\(\s*contains\s+sul(?:ph|f)ites?\s*\)/giu,', sulfites')
+  .replace(/(?:[,.;]\s*|\s+)acidity\s*\d+(?:[.,]\d+)?\s*%\s*$/iu,'')
+  .replace(/(?:[,.;]\s*|\s+)\d+(?:[.,]\d+)?\s*%\s+acidity\s*$/iu,'')
+  .replace(/\s+(?:and|et|und)\s+/giu,', ').replace(/\s*\.\s*/g,', ').replace(/[,;\s]+$/,'').trim();
+ const parts=text.split(/[,;]/).map(t=>t.trim());
+ if(!parts.length||parts.some(t=>!t)||parts.length>7)return null;
+ const vin=/^(?:(?:100\s*%|organic|aged|french|premium|raw|unfiltered|barrel aged|reserve|red|white|champagne|grande champagne|prosecco|cava|cabernet|raspberry|sherry|chianti|pinot noir|moscatel|pedro ximenez)\s+)*wine vinegar(?: made from chianti wine)?$/iu;
+ const must=/^(?:(?:organic|concentrated|cooked|red|white)\s+)*grape musts?$/iu;
+ const add=/^(?:caramel(?: colou?r(?:ing)?)?|sul(?:ph|f)ites?|(?:antioxidant|antioxydant)\s*:?\s*(?:e\s*)?(?:220|224)|e\s*(?:150[ad]?|220|224))$/iu;
+ if(!parts.some(t=>vin.test(t))||!parts.every(t=>vin.test(t)||must.test(t)||add.test(t)))return null;
+ if(/\bwhite wine vinegar\b/i.test(name)&&parts.some(t=>/\bred wine vinegar\b/i.test(t))||/\bred wine vinegar\b/i.test(name)&&parts.some(t=>/\bwhite wine vinegar\b/i.test(t)))return null;
+ return {status:'Vegan',reasons:['Complete declared vinegar formula consists exclusively of identified plant or mineral components.','Exact declared ingredients and matching vinegar product identity; no manufacturer certification inferred.'],warnings:['Wine vinegar processing and fining agents are not specified on the supplied label.',...(sulphite?['Sulfite preservative declared.']:[])]};
+}
+
 function screenDecision(row){
+
+ const v51Trace=/(,\s*)trace\s+of\s+(lime|lemon|salt|black pepper|citric acid)(\s*\.\s*(?:[\p{L}][\p{L} -]{0,60}\s+)?(?:dressing|sauce|filling|topping|seasoning|coating|glaze|dip|crust|batter|seeds?|packet)\s*:\s*)(?=\p{L})/giu;
+ if(!category(row.name)&&(!row.product_type||row.product_type==='food')&&v51Trace.test(String(row.ingredients||''))){
+  const preserved=String(row.ingredients||'').replace(v51Trace,'$1$2$3');
+  if(preserved!==row.ingredients){const r=screen({...row,ingredients:preserved});if(r.status!=='Needs Verification')return {...r,reasons:[...r.reasons,'Intentional small-quantity plant ingredient before a separately named ingredient section; original declaration retained.']};}
+ }
  const result=screenCore(row);
  if(result.status!=='Not Vegan'){const translated=v32IntentionalAnimal(row);if(translated)return translated;}
 
@@ -784,6 +811,7 @@ function screenDecision(row){
    if(remaining&&remaining!==raw){const parsed=screen({...row,ingredients:remaining});if(parsed.status!=='Needs Verification')return {...parsed,reasons:[...parsed.reasons,'Recognized terminal organic-origin or added-sugar/salt nutrition statement excluded from ingredient parsing; original evidence retained.']};}
   }
  }
+ if(result.status==='Needs Verification'){const vinegar=v51Vinegar(row);if(vinegar)return vinegar;}
  const warnings=reviewed&&reviewed[0]==='Vegan'?reviewed[1]:v30ReviewedLabels.get(key);
  if(!warnings){
  if(result.status==='Needs Verification'&&!category(row.name)&&(!row.product_type||row.product_type==='food')){

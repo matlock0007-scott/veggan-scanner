@@ -50,7 +50,12 @@ function vvAdvisoryIndex(raw){
  depth[t.length]=stack.length;
  const re=/\b(?:may\s+(?:also\s+)?contain\b(?!\s+\d+(?:[.,]\d+)?\s*%\s+or\s+less\s+of\s*:?)|traces?\s+of\b|(?:made|manufactured|processed|packaged|produced|prepared)\s+(?:in|on|using)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b|(?:shared|same)\s+(?:facility|equipment)\b|(?:facility|equipment)\s+(?:that\s+)?(?:also\s+)?(?:processes|handles|manufactures)\b)/gi;
  const rev=/(?:^|[.;\n])\s*((?:[a-z ,&-]+?)\s+(?:are|is)\s+(?:also\s+)?(?:processed|handled|used|manufactured)\s+(?:in|on)\s+(?:(?:a|an|the|same|shared)\s+){0,3}(?:facility|equipment|plant|factory|line|lines)\b)/gi;
- let first=-1;for(const m of t.matchAll(re))if(depth[m.index]===0){first=m.index;break;}
+ let first=-1;for(const m of t.matchAll(re))if(depth[m.index]===0){
+  // An explicitly listed trace quantity of a named botanical/mineral before
+  // a separately named ingredient section is not a precautionary allergen notice.
+  if(/^trace\s+of$/i.test(m[0])&&/,\s*$/.test(t.slice(0,m.index))&&/^\s+(?:lime|lemon|salt|black pepper|citric acid)\s*\.\s*(?:[\p{L}][\p{L} -]{0,60}\s+)?(?:dressing|sauce|filling|topping|seasoning|coating|glaze|dip|crust|batter|seeds?|packet)\s*:\s*(?=\p{L})/iu.test(t.slice(m.index+m[0].length)))continue;
+  first=m.index;break;
+ }
  for(const m of t.matchAll(rev)){const j=m.index+m[0].indexOf(m[1]);if(depth[j]===0&&(first<0||j<first))first=j;}
  return first;
 }
@@ -238,4 +243,4 @@ function vvNonFoodResult(raw,ext){
  return {status:'Vegan',reasons:['No explicitly animal-derived ingredients detected.'],explanation:'Vegan by ingredient-text screening.',ambiguityWarnings:[...new Set(warnings)],caution:(warnings.length?'Ingredient-source notice: '+[...new Set(warnings)].join(', ')+'. Source is unspecified; confirm with the manufacturer if needed. ':'')+'This is ingredient screening, not manufacturer certification, cruelty-free verification or confirmation of nutritional suitability.'};
 }
 export {classify,vvNonFoodResult,vvUntrustedFoodIssue,vvExternalIngredientConflict,vvLabelScreen,quality};
-export const RULE_VERSION="552aa7c22fcccea1";
+export const RULE_VERSION="8b18610f4565fc55";
